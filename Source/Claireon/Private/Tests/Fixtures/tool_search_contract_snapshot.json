@@ -1,0 +1,165 @@
+=== case 0 ===
+{
+	"data":
+	{
+		"not_found": [
+			"definitely_not_a_real_tool_xyz"
+		],
+		"select": true,
+		"tools": [
+			{
+				"category": "chooser",
+				"description": "Create a new empty ChooserTable asset. Optionally set the result type and output class. Stateless / non-session: writes a new asset directly to the supplied path.",
+				"input_schema":
+				{
+					"properties":
+					{
+						"output_class":
+						{
+							"description": "Class path for the output object type (e.g. /Script/Engine.AnimSequence)",
+							"type": "string"
+						},
+						"path":
+						{
+							"description": "Target asset path (e.g. /Game/Data/Choosers/CHT_NewChooser)",
+							"type": "string"
+						},
+						"result_type":
+						{
+							"description": "Result type: 'ObjectResult' or 'ClassResult'",
+							"enum": [
+								"ObjectResult",
+								"ClassResult"
+							],
+							"type": "string"
+						}
+					},
+					"required": [
+						"path"
+					],
+					"type": "object"
+				},
+				"name": "chooser_create",
+				"signature": "chooser_create(path: str, result_type: str = None, output_class: str = None) -> dict"
+			},
+			{
+				"category": "chooser",
+				"description": "Duplicate an existing ChooserTable asset to a new path. Stateless / non-session: writes a new asset directly to the supplied path without opening a session.",
+				"input_schema":
+				{
+					"properties":
+					{
+						"dest_path":
+						{
+							"description": "Destination asset path",
+							"type": "string"
+						},
+						"source_path":
+						{
+							"description": "Path to the source ChooserTable",
+							"type": "string"
+						}
+					},
+					"required": [
+						"source_path",
+						"dest_path"
+					],
+					"type": "object"
+				},
+				"name": "chooser_duplicate",
+				"signature": "chooser_duplicate(dest_path: str, source_path: str) -> dict"
+			}
+		]
+	},
+	"error_message": "",
+	"is_error": false,
+	"summary": "Selected 2 tool(s); 1 not found"
+}
+=== case 1 ===
+{
+	"data":
+	{
+		"deep_inspect": true,
+		"tool":
+		{
+			"brief_description": "Create a new empty ChooserTable asset.",
+			"category": "chooser",
+			"description": "Create a new empty ChooserTable asset. Optionally set the result type and output class. Stateless / non-session: writes a new asset directly to the supplied path.",
+			"full_description": "Create a new empty ChooserTable asset. Optionally set the result type and output class. Stateless / non-session: writes a new asset directly to the supplied path.",
+			"input_schema":
+			{
+				"properties":
+				{
+					"output_class":
+					{
+						"description": "Class path for the output object type (e.g. /Script/Engine.AnimSequence)",
+						"type": "string"
+					},
+					"path":
+					{
+						"description": "Target asset path (e.g. /Game/Data/Choosers/CHT_NewChooser)",
+						"type": "string"
+					},
+					"result_type":
+					{
+						"description": "Result type: 'ObjectResult' or 'ClassResult'",
+						"enum": [
+							"ObjectResult",
+							"ClassResult"
+						],
+						"type": "string"
+					}
+				},
+				"required": [
+					"path"
+				],
+				"type": "object"
+			},
+			"name": "chooser_create",
+			"signature": "chooser_create(path: str, result_type: str = None, output_class: str = None) -> dict"
+		}
+	},
+	"error_message": "",
+	"is_error": false,
+	"summary": "Deep inspect: chooser_create"
+}
+=== case 2 ===
+{
+	"data":
+	{
+		"deep_inspect": true,
+		"tool":
+		{
+			"brief_description": "Duplicate an existing ChooserTable asset to a new path.",
+			"category": "chooser",
+			"description": "Duplicate an existing ChooserTable asset to a new path. Stateless / non-session: writes a new asset directly to the supplied path without opening a session.",
+			"full_description": "Duplicate an existing ChooserTable asset to a new path. Stateless / non-session: writes a new asset directly to the supplied path without opening a session.",
+			"input_schema":
+			{
+				"properties":
+				{
+					"dest_path":
+					{
+						"description": "Destination asset path",
+						"type": "string"
+					},
+					"source_path":
+					{
+						"description": "Path to the source ChooserTable",
+						"type": "string"
+					}
+				},
+				"required": [
+					"source_path",
+					"dest_path"
+				],
+				"type": "object"
+			},
+			"name": "chooser_duplicate",
+			"signature": "chooser_duplicate(dest_path: str, source_path: str) -> dict"
+		}
+	},
+	"error_message": "",
+	"is_error": false,
+	"summary": "Deep inspect: chooser_duplicate"
+}

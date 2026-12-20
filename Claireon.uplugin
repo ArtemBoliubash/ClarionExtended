@@ -1,0 +1,39 @@
+{
+	"FileVersion": 3,
+	"Version": 1,
+	"VersionName": "2.2.0",
+	"FriendlyName": "Claireon",
+	"Description": "Model Context Protocol server for Unreal Editor automation",
+	"Category": "Editor",
+	"CreatedBy": "The Believer Company",
+	"EnabledByDefault": true,
+	"CanContainContent": true,
+	"IsBetaVersion": true,
+	"Installed": false,
+	"Plugins": [
+		{ "Name": "PythonScriptPlugin", "Enabled": true },
+		{ "Name": "ModularGameplay", "Enabled": true },
+		{ "Name": "GameplayAbilities", "Enabled": true },
+		{ "Name": "StateTree", "Enabled": true },
+		{ "Name": "GameplayStateTree", "Enabled": true },
+		{ "Name": "Niagara", "Enabled": true },
+		{ "Name": "Untested", "Enabled": true, "Optional": true },
+		{ "Name": "BlueprintAssist", "Enabled": true, "Optional": true },
+		{ "Name": "PCG", "Enabled": true },
+		{ "Name": "ModelViewViewModel", "Enabled": true },
+		{ "Name": "PropertyBindingUtils", "Enabled": true },
+		{ "Name": "Chooser", "Enabled": true },
+		{ "Name": "MotionWarping", "Enabled": true },
+		{ "Name": "Metasound", "Enabled": true },
+		{ "Name": "GameplayCameras", "Enabled": true, "Optional": true },
+		{ "Name": "SQLiteCore", "Enabled": true },
+		{ "Name": "NNERuntimeORT", "Enabled": true }
+	],
+	"Modules": [
+		{
+			"Name": "Claireon",
+			"Type": "Editor",
+			"LoadingPhase": "Default"
+		}
+	]
+}

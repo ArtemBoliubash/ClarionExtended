@@ -1,0 +1,309 @@
+{
+  "_meta": {
+    "source_of_truth": ".claude/areas/apply-spec.md",
+    "source_lines": "apply_spec table (per-family entries derived from each tool's GetInputSchema and applicator)",
+    "schema_version": 4,
+    "entry_count": 18,
+    "tools_must_match_registered": true,
+    "keying_convention": "top-level keys equal each tool's GetCategory(); look up via tool_search(name=<family>_apply_spec, detail=\"full\") for entries with a top-level `tool`, or tool_search(name=<family>_apply_delta, detail=\"full\") for apply_delta_only entries that have no top-level `tool` (see apply_delta_field)",
+    "apply_delta_field": "schema_version >= 3: every entry carries an apply_delta object describing per-family imperative-batch support. When supported==true, the entry names the registered <family>_apply_delta tool and lists supported_phases (subset of [\"disconnect\",\"remove_nodes\",\"nodes\",\"connect\"]). When supported==false, the entry carries a reason string. The 8 in-scope apply_delta families ship with the per-family apply_delta work (behaviortree, eqs, level_sequence, material, niagara, pcg, statetree, widgetbp); bp_apply_delta is registered independently as ClaireonTool_ApplyBlueprintDelta. schema_version >= 4: an entry MAY be apply_delta_only (apply_delta_only==true, no top-level `tool` field) for a family that ships an apply_delta tool with no corresponding apply_spec tool at all. Today `animbp` (ClaireonAnimGraphTool_ApplyDelta) is the only one; its apply_delta object is still fully populated with supported==true."
+  },
+  "animbp": {
+    "apply_delta_only": true,
+    "note": "No animbp_apply_spec tool exists -- this family ships apply_delta only, so this entry has no top-level `tool` field. Look up via tool_search(name=\"animbp_apply_delta\", detail=\"full\") rather than the apply_spec convention used by the other entries below.",
+    "calling_convention": "session-mode only: animbp_open first to obtain session_id, then animbp_apply_delta with that session_id; there is no one-shot/asset_path form",
+    "gotchas": [
+      "New nodes are referenced by local 'id' within the same call; existing nodes by GUID or title",
+      "Execution order is fixed: disconnect -> remove_nodes -> nodes (create) -> connections",
+      "Returns full graph state with id_map of local-id -> GUID"
+    ],
+    "apply_delta": {
+      "supported": true,
+      "tool": "animbp_apply_delta",
+      "supported_phases": ["disconnect", "remove_nodes", "nodes", "connect"],
+      "notes": "Operates on the AnimGraph's UEdGraph nodes/pins (UAnimGraphNode_Base and UK2Node subclasses); same four-phase shape as the bp family's apply_delta"
+    }
+  },
+  "attenuation": {
+    "tool": "attenuation_apply_spec",
+    "spec_entry_types": ["properties"],
+    "calling_convention": "flat: kind=\"Attenuation\", asset_path, properties at top-level; one-shot stateless apply",
+    "creates_asset_if_missing": true,
+    "id_mapping_pattern": "n/a -- single asset target identified by asset_path",
+    "gotchas": [
+      "Non-session: no session_id required and no editor session is opened",
+      "Properties go through FProperty::ImportText_Direct; struct properties accept either nested objects or canonical text form",
+      "Asset is auto-created at asset_path if absent"
+    ],
+    "apply_delta": {
+      "supported": false,
+      "reason": "flat property set; not graph-shaped"
+    }
+  },
+  "behaviortree": {
+    "tool": "behaviortree_apply_spec",
+    "spec_entry_types": ["nodes[]"],
+    "calling_convention": "params={asset_path, spec}",
+    "creates_asset_if_missing": false,
+    "id_mapping_pattern": "spec ids are looked up in id_mappings, not by name",
+    "gotchas": [
+      "BT property values go through FProperty::ImportText_Direct; FValueOrBBKey_* properties auto-wrap a bare scalar as (DefaultValue=X), so 'WaitTime': '0.5' works",
+      "Class names are fuzzy-resolved (drop U/F prefix; partial matches allowed)",
+      "Spec is additive: applying to a BT that already has a root selector results in two trees under the BT root",
+      "Non-session behaviortree_inspect only walks the primary root child; use session-mode (open->structure->close) to see additions"
+    ],
+    "apply_delta": {
+      "supported": true,
+      "tool": "behaviortree_apply_delta",
+      "supported_phases": ["disconnect", "remove_nodes", "nodes", "connect"],
+      "notes": "connect = attach child-to-parent"
+    }
+  },
+  "blackboard": {
+    "tool": "blackboard_apply_spec",
+    "spec_entry_types": ["keys[]"],
+    "calling_convention": "params={asset_path, spec}",
+    "creates_asset_if_missing": false,
+    "id_mapping_pattern": "spec ids are looked up in id_mappings, not by name",
+    "gotchas": [
+      "Each key requires id, name, type",
+      "type must be a valid blackboard key type string (Object, Bool, Float, Int, String, Vector, Rotator, Name, Class, Enum)"
+    ],
+    "apply_delta": {
+      "supported": false,
+      "reason": "flat key list; no graph shape. Use bb_add_key / bb_remove_key for incremental edits."
+    }
+  },
+  "bp": {
+    "tool": "bp_apply_spec",
+    "spec_entry_types": ["nodes[]", "connections[]", "variables[]"],
+    "calling_convention": "flat: asset_path, spec passed at top-level (matches the existing schema)",
+    "creates_asset_if_missing": true,
+    "id_mapping_pattern": "spec ids are looked up in id_mappings, not by name",
+    "gotchas": [
+      "This is the ONLY apply_spec tool that auto-creates the asset; the other tools require the asset to already exist (duplicate first)",
+      "Connection pin names are fuzzy-resolved: 'exec' (input) and 'then' (output) work without knowing the canonical pin name",
+      "Class names are fuzzy-resolved (drop U/F prefix; partial matches allowed)",
+      "spec.graph names the target graph (e.g. 'EventGraph')"
+    ],
+    "apply_delta": {
+      "supported": true,
+      "tool": "bp_apply_delta",
+      "supported_phases": ["disconnect", "remove_nodes", "nodes", "connect"],
+      "notes": "bp apply_delta is the existing ClaireonTool_ApplyBlueprintDelta; operates on UEdGraph nodes/pins; not authored by this catalog row but registered separately"
+    }
+  },
+  "concurrency": {
+    "tool": "concurrency_apply_spec",
+    "spec_entry_types": ["properties"],
+    "calling_convention": "flat: kind=\"Concurrency\", asset_path, properties at top-level; one-shot stateless apply",
+    "creates_asset_if_missing": true,
+    "id_mapping_pattern": "n/a -- single asset target identified by asset_path",
+    "gotchas": [
+      "Non-session: no session_id required and no editor session is opened",
+      "Properties go through FProperty::ImportText_Direct"
+    ],
+    "apply_delta": {
+      "supported": false,
+      "reason": "flat property set; not graph-shaped"
+    }
+  },
+  "eqs": {
+    "tool": "eqs_apply_spec",
+    "spec_entry_types": ["options[]"],
+    "calling_convention": "params={asset_path, spec}",
+    "creates_asset_if_missing": false,
+    "id_mapping_pattern": "spec ids are looked up in id_mappings, not by name",
+    "gotchas": [
+      "Each option requires id, generator, and tests[]",
+      "Generator and test type strings are fuzzy-resolved (e.g. 'EnvQueryGenerator_SimpleGrid', 'EnvQueryTest_Distance')"
+    ],
+    "apply_delta": {
+      "supported": true,
+      "tool": "eqs_apply_delta",
+      "supported_phases": ["remove_nodes", "nodes"],
+      "notes": "options[] + tests[]; remove+create only; no disconnect/connect phases (no inter-option wiring)"
+    }
+  },
+  "level_sequence": {
+    "tool": "level_sequence_apply_spec",
+    "spec_entry_types": ["playback_range", "bindings[]", "tracks[]", "sections[]", "keyframes[]"],
+    "calling_convention": "params={asset_path, spec, optional session_id}; opens its own session when session_id is not provided",
+    "creates_asset_if_missing": false,
+    "id_mapping_pattern": "spec ids are looked up in id_mappings, not by name",
+    "gotchas": [
+      "Asset must already exist; apply is non-destructive in that bindings/tracks/sections/keyframes are added/modified atomically",
+      "spec.playback_range is optional; omit to keep the existing range"
+    ],
+    "apply_delta": {
+      "supported": true,
+      "tool": "level_sequence_apply_delta",
+      "supported_phases": ["remove_nodes", "nodes"],
+      "notes": "remove+create only; composite identity (binding_label, track_name, row_index, start_frame); no disconnect/connect phases"
+    }
+  },
+  "material": {
+    "tool": "material_apply_spec",
+    "spec_entry_types": ["expressions[]", "connections[]", "attribute_connections[]", "parameter_defaults[]", "shading_model", "blend_mode"],
+    "calling_convention": "params={asset_path, spec, optional session_id}; opens its own session when session_id is not provided",
+    "creates_asset_if_missing": false,
+    "id_mapping_pattern": "spec ids are looked up in id_mappings, not by name",
+    "gotchas": [
+      "Asset must already exist; duplicate a template first if you need a new material",
+      "Connection endpoints reference expressions by spec id; pin names are matched as authored"
+    ],
+    "apply_delta": {
+      "supported": true,
+      "tool": "material_apply_delta",
+      "supported_phases": ["disconnect", "remove_nodes", "nodes", "connect"],
+      "notes": "UMaterial expression graph; connect phase handles both expr-to-expr and expr-to-material-attribute wires"
+    }
+  },
+  "material_instance": {
+    "tool": "material_instance_instance_apply_spec",
+    "spec_entry_types": ["parent", "parameter_overrides", "clears"],
+    "calling_convention": "params={asset_path, spec, optional session_id}; opens its own session when session_id is not provided",
+    "creates_asset_if_missing": false,
+    "id_mapping_pattern": "n/a -- single asset target identified by asset_path",
+    "gotchas": [
+      "Operation is instance_apply_spec; composed wire name is material_instance_instance_apply_spec (doubled instance is intentional under current category+operation naming)",
+      "Asset must already exist; instance pointing at the named parent is created by spec.parent",
+      "Clearing a parameter and overriding it in the same call: clears run first"
+    ],
+    "apply_delta": {
+      "supported": false,
+      "reason": "flat parameter-override set; not graph-shaped. Use the discrete material_instance_* tools for incremental edits."
+    }
+  },
+  "metasound": {
+    "tool": "metasound_apply_spec",
+    "spec_entry_types": ["graph", "inputs[]", "outputs[]", "interfaces[]"],
+    "calling_convention": "flat: kind=\"MetaSoundSource\", asset_path, spec body at top-level; one-shot stateless apply",
+    "creates_asset_if_missing": true,
+    "id_mapping_pattern": "spec ids are looked up in id_mappings, not by name",
+    "gotchas": [
+      "Non-session: no session_id required and no editor session is opened",
+      "Creates or locates the asset, then routes the spec body to the MetaSound applicator"
+    ],
+    "apply_delta": {
+      "supported": false,
+      "reason": "MetaSound graph apply_delta out of scope this PR; revisit when MetaSound family lands incremental editing"
+    }
+  },
+  "niagara": {
+    "tool": "niagara_apply_spec",
+    "spec_entry_types": ["parameters[]"],
+    "calling_convention": "params={asset_path, spec}",
+    "creates_asset_if_missing": false,
+    "id_mapping_pattern": "spec ids are looked up in id_mappings, not by name",
+    "gotchas": [
+      "Niagara emitters[] is NOT yet implemented; only parameters[] mutates the asset (emitter creation requires Niagara template-system integration)",
+      "The applicator returns no error for emitters[] entries today; treat them as a stub",
+      "Each parameter requires id, name, type, value (where type is float, FLinearColor, FVector, etc.)"
+    ],
+    "apply_delta": {
+      "supported": true,
+      "tool": "niagara_apply_delta",
+      "supported_phases": ["remove_nodes", "nodes"],
+      "notes": "parameters-only delta; emitters[] not yet supported (stub); no disconnect/connect phases (see F1 follow-up)"
+    }
+  },
+  "pcg": {
+    "tool": "pcg_apply_spec",
+    "spec_entry_types": ["nodes[]", "connections[]"],
+    "calling_convention": "params={asset_path, spec}",
+    "creates_asset_if_missing": false,
+    "id_mapping_pattern": "spec ids are looked up in id_mappings, not by name",
+    "gotchas": [
+      "PCG connection pin names are EXACT-match (no fuzzy resolution yet for PCG-specific port aliases)",
+      "Each connection requires source_node, source_pin, target_node, target_pin"
+    ],
+    "apply_delta": {
+      "supported": true,
+      "tool": "pcg_apply_delta",
+      "supported_phases": ["disconnect", "remove_nodes", "nodes", "connect"],
+      "notes": "PCG pin names are exact-match; no fuzzy resolution"
+    }
+  },
+  "soundclass": {
+    "tool": "soundclass_apply_spec",
+    "spec_entry_types": ["properties", "child_classes[]"],
+    "calling_convention": "flat: kind=\"SoundClass\", asset_path, properties, child_classes at top-level; one-shot stateless apply",
+    "creates_asset_if_missing": true,
+    "id_mapping_pattern": "n/a -- single asset target identified by asset_path; child_classes by SoundClass path",
+    "gotchas": [
+      "Non-session: no session_id required and no editor session is opened",
+      "child_classes references SoundClass asset paths that must exist"
+    ],
+    "apply_delta": {
+      "supported": false,
+      "reason": "flat property set; not graph-shaped"
+    }
+  },
+  "soundcue": {
+    "tool": "soundcue_apply_spec",
+    "spec_entry_types": ["nodes[]", "connections[]"],
+    "calling_convention": "flat: kind=\"SoundCue\", asset_path, nodes/connections at top-level; one-shot stateless apply",
+    "creates_asset_if_missing": true,
+    "id_mapping_pattern": "spec ids are looked up in id_mappings, not by name",
+    "gotchas": [
+      "Non-session: no session_id required and no editor session is opened",
+      "Two-pass cross-reference handling is preserved: referenced assets load first, then the cue graph is wired"
+    ],
+    "apply_delta": {
+      "supported": false,
+      "reason": "SoundCue graph apply_delta out of scope this PR"
+    }
+  },
+  "soundmix": {
+    "tool": "soundmix_apply_spec",
+    "spec_entry_types": ["envelope", "class_adjusters[]"],
+    "calling_convention": "flat: kind=\"SoundMix\", asset_path, envelope, class_adjusters at top-level; one-shot stateless apply",
+    "creates_asset_if_missing": true,
+    "id_mapping_pattern": "n/a -- single asset target identified by asset_path; class_adjusters by SoundClass path",
+    "gotchas": [
+      "Non-session: no session_id required and no editor session is opened",
+      "class_adjusters references SoundClass asset paths that must exist"
+    ],
+    "apply_delta": {
+      "supported": false,
+      "reason": "flat envelope + class-adjusters; not graph-shaped"
+    }
+  },
+  "statetree": {
+    "tool": "statetree_apply_spec",
+    "spec_entry_types": ["states[]", "transitions[]", "evaluators[]", "global_tasks[]"],
+    "calling_convention": "params={asset_path, spec}",
+    "creates_asset_if_missing": false,
+    "id_mapping_pattern": "spec ids are looked up in id_mappings, not by name",
+    "gotchas": [
+      "Transitions can be authored either per-state (states[i].transitions) or top-level (spec.transitions[]) -- both forms are equivalent and resolve from/to via id_mappings",
+      "Top-level transitions are useful when authoring transitions independently of state definitions",
+      "Each state requires id, name, type, parent (null for root)"
+    ],
+    "apply_delta": {
+      "supported": true,
+      "tool": "statetree_apply_delta",
+      "supported_phases": ["disconnect", "remove_nodes", "nodes", "connect"],
+      "notes": "transitions = connect phase; accepts both top-level transitions[] and per-state nested transitions (dedupe by id, then by from->to pair)"
+    }
+  },
+  "widgetbp": {
+    "tool": "widgetbp_apply_spec",
+    "spec_entry_types": ["widgets[]", "animations[]"],
+    "calling_convention": "params={asset_path, spec, optional parent_class}",
+    "creates_asset_if_missing": true,
+    "id_mapping_pattern": "spec ids are looked up in id_mappings, not by name",
+    "gotchas": [
+      "Auto-creates the Widget Blueprint when asset_path does not exist (closes F2 gap); optional spec.parent_class selects the UUserWidget subclass (defaults to UserWidget)",
+      "slot_properties values must be engine flat-struct strings (e.g. \"(Minimum=(X=0,Y=0),Maximum=(X=1,Y=1))\"); nested JSON objects are rejected with a warning (C13)",
+      "Each widget requires id, type, parent (null for root), and optional children[] / properties / slot_properties"
+    ],
+    "apply_delta": {
+      "supported": true,
+      "tool": "widgetbp_apply_delta",
+      "supported_phases": ["remove_nodes", "nodes", "connect"],
+      "notes": "connect phase = reparent (move widget to new parent+slot); no disconnect phase (widgets always parented)"
+    }
+  }
+}
