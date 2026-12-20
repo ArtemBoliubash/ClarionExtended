@@ -22,6 +22,12 @@ void FClaireonLogCapture::Serialize(const TCHAR* V, ELogVerbosity::Type Verbosit
 	{
 		return;
 	}
+	// A tool reading an optional field the caller left out warns under LogJson, nothing to act on
+	static const FName LogJsonCategory(TEXT("LogJson"));
+	if (Category == LogJsonCategory && Verbosity == ELogVerbosity::Warning)
+	{
+		return;
+	}
 
 	FScopeLock Lock(&CaptureCS);
 

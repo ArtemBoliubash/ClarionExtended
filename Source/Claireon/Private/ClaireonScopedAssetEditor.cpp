@@ -6,6 +6,7 @@
 #include "ClaireonLog.h"
 #include "Editor.h"
 #include "Framework/Application/SlateApplication.h"
+#include "Misc/App.h"
 #include "Subsystems/AssetEditorSubsystem.h"
 #include "Toolkits/AssetEditorToolkit.h"
 #include "UObject/Object.h"
@@ -19,8 +20,8 @@ namespace ClaireonAssetEditorWindow
 			return EClaireonEditorAvailability::NoEditorEngine;
 		}
 
-		// GEditor can exist without a Slate application.
-		if (!FSlateApplication::IsInitialized())
+		// GEditor can exist without Slate, and a null renderer has Slate whose windows break on the first layout save
+		if (!FSlateApplication::IsInitialized() || !FApp::CanEverRender())
 		{
 			return EClaireonEditorAvailability::NoSlateApplication;
 		}

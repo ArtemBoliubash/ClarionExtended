@@ -1,319 +1,218 @@
-<p align="center">
-  <h1 align="center">Claireon</h1>
-  <p align="center">
-    Model Context Protocol server for Unreal Editor automation
-  </p>
-</p>
+<h1 align="center">Clarion Extended</h1>
+<p align="center">An MCP server inside the Unreal Editor plus automatic Blueprint graph formatting for AI agents</p>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
-  <img src="https://img.shields.io/badge/Unreal%20Engine-5.x-black?logo=unrealengine" alt="Unreal Engine 5">
+  <img src="https://img.shields.io/badge/Unreal%20Engine-5.7-black?logo=unrealengine" alt="Unreal Engine 5.7">
   <img src="https://img.shields.io/badge/platform-Win64-lightgrey" alt="Platform: Win64">
   <img src="https://img.shields.io/badge/MCP-Streamable%20HTTP-green" alt="MCP: Streamable HTTP">
-  <img src="https://img.shields.io/badge/status-beta-orange" alt="Status: Beta">
 </p>
 
 ---
 
-Claireon is an Unreal Engine editor plugin that runs a [Model Context Protocol](https://modelcontextprotocol.io/) (MCP) server inside the editor, exposing hundreds of editor automation tools for AI-assisted development workflows behind a deliberately small MCP surface (`tool_search` + `python_execute`). It enables AI assistants like [Claude Code](https://docs.anthropic.com/en/docs/claude-code) to read, search, inspect, and edit Unreal assets directly.
+Clarion Extended is an Unreal Engine editor plugin. It runs an [MCP](https://modelcontextprotocol.io/) server inside the editor, so an AI agent (Claude Code or any MCP client) can read, search and edit assets, and it lays out Blueprint graphs so a human can read them.
 
-## Features
+The plugin is based on [Claireon 2.2.0](https://github.com/believer-oss/claireon) (MIT). Most of the work went into the Blueprint tools: they are faster, use far fewer tokens, and leave a tidy graph behind instead of a mess.
 
-- **Hybrid Tool Discovery** — `tool_search` ranks the full tool catalog with SQLite FTS5 + a vendored embedding model, so agents find the right tool without a giant tool list
-- **Blueprint Editing** — Read and modify Blueprint graphs, properties, components, and connections
-- **Animation Authoring** — Anim sequences, montages, notifies, blend spaces/aim offsets, and AnimBP graphs
-- **State Tree Editing** — Inspect and edit State Tree assets, nodes, and runtime state
-- **Behavior Tree & EQS** — Inspect and edit Behavior Trees, Blackboards, and Environment Query Systems
-- **Widget Blueprint Editing** — Read and modify UMG widget hierarchies and animations
-- **Niagara & PCG** — Inspect and edit Niagara particle systems and PCG graphs
-- **Data Tables** — Full CRUD operations on Data Table assets with CSV/JSON import/export
-- **Audio & MetaSounds** — Sound placement, attenuation, audio components, and MetaSound inspection
-- **Sequences, Cameras & More** — Level Sequences (incl. actor rebinding), camera assets, chooser/proxy tables, gameplay tags, Enhanced Input, landscape/terrain
-- **Asset Management** — Search, list, validate, resave, cook, and fix up redirectors
-- **PIE Integration** — Start/stop Play-In-Editor, query actors, spawn enemies, test abilities, take screenshots
-- **Trace Analysis** — Open and analyze Unreal Insights trace files for performance profiling
-- **Blueprint Diffing** — Compare Blueprint and State Tree assets between revisions
-- **Python Execution** — Run arbitrary Python scripts in the editor with audit logging
-- **Built-in REPL** — In-editor AI chat assistant with Claude integration (optional)
-- **Session Management** — Exclusive-per-asset locking with automatic timeout cleanup
+## Contents
 
-## Requirements
-
-- Unreal Engine 5.x (tested with 5.5+)
-- Windows (Win64) — other platforms may work but are untested
-- Python 3 plugin enabled in the editor
-- [Claude Code](https://docs.anthropic.com/en/docs/claude-code) or any MCP-compatible client
+- [Installation](#installation)
+- [What changed compared to Claireon](#what-changed-compared-to-claireon)
+- [Before and after: numbers](#before-and-after-numbers)
+- [Formatting: before and after](#formatting-before-and-after)
+- [Reading a graph: JSON vs text](#reading-a-graph-json-vs-text)
+- [Editing a graph in one call](#editing-a-graph-in-one-call)
+- [Blueprint search](#blueprint-search)
+- [Console commands](#console-commands)
 
 ## Installation
 
-### As a Plugin (recommended)
+1. Clone the repository into the project's `Plugins` folder:
+   ```
+   git clone https://github.com/ArtemBoliubash/ClarionExtended Plugins/ClarionExtended
+   ```
+2. Regenerate project files and build the editor.
+3. On editor start the server writes a ready MCP config to `Saved/Claireon/claude-code-mcp.json`. Put its address into the client's `.mcp.json`.
 
-1. Clone this repository directly into your project's `Plugins/` folder (the plugin lives at
-   the repository root): `git clone <repo-url> Plugins/Claireon`
-2. Regenerate project files and build
+Requirements: Unreal Engine 5.7, Windows, Python Editor Script Plugin enabled.
 
-```
-YourProject/
-  Plugins/
-    Claireon/
-      Claireon.uplugin
-      Source/
-      Content/
-      ...
-```
+Internal names are kept from Claireon: module `Claireon`, Python module `claireon`, log category `LogClaireon`, folder `Saved/Claireon`. Old content paths `/Claireon/...` are redirected to `/ClarionExtended/...`.
 
-3. Enable the plugin in the editor under **Edit > Plugins > Claireon**
+## What changed compared to Claireon
 
-### Starting the Server
+### Graph formatting
+- **Own layout** instead of plain node placement. Exec chains run left to right on straight rows, and a node's main exec output (`then`, `True`) keeps the row. Side branches go down.
+- **Data inputs** sit left of the node that reads them, at the height of their pin.
+- **No crossings:** pins and wires do not overlap, nodes do not cover other wires.
+- **Shared variable getters and pure nodes** are copied to each reader, so no long wires run across the whole graph.
+- **Event binding** (the red wire into `Bind Event`) goes through `Create Event` instead of a wire across half the graph.
+- **Only what the agent changed is laid out.** `bp_apply_delta` places new and rewired nodes and shifts their neighbours. Manual layout elsewhere in the graph is left alone.
+- **Comment boxes** wrap their nodes after layout.
 
-The MCP server can be started in two ways:
+### Tokens
+- **`bp_get_graph` returns compact text** instead of JSON: one line per node, then its input sources, changed defaults and exec targets. Graphs are 10-26 times shorter.
+- **`bp_inspect_node`** returns text by default too. The old output is available with `format=json`.
+- **Edit replies** list only the changed nodes, at most 40. With `response_mode=status` only a one-line status is left.
+- **Reading part of a graph:**
+  - `comment=` - one comment block only;
+  - `anchor_node_guid` + `traversal_depth` - the neighbourhood of one node;
+  - `changed_only=true` - only what changed since the last read.
 
-- **Command line**: Launch the editor with `-StartMCPServer` to auto-start on load
-- **Toolbar button**: Click the **Claireon** button in the editor toolbar to open the Claireon panel, which also starts the server
+### Speed
+- **No ~280 ms wait** on every call. The editor throttled its frame rate in the background, and each request waited for the next tick.
+- **Fixed the hang when compiling a BP through MCP.** It was a Python GIL deadlock during garbage collection.
+- **Edits in one call:** `bp_apply_delta` takes a text script and creates all nodes, links, defaults and variables at once.
+- **`bp_search` with plain text** searches only the Blueprints that contain the text instead of parsing the whole project. See [Blueprint search](#blueprint-search).
 
-The server binds a deterministic per-worktree port: SHA-256 of the canonicalized project root, folded into the ephemeral range `49152-65535`. Every checkout gets a stable, collision-free port with no configuration, and multiple worktrees on one machine never fight over a shared default. The live port and PID are written to `Saved/Claireon/MCPServer.json` on startup. `-MCPServerPort=<port>` remains as a developer escape hatch to force a specific port.
+### Reliability and convenience
+- **`dry_run=true`** on `bp_apply_delta`: everything runs and is checked, the result is reported, then rolled back.
+- **A failed edit** rolls back completely: the package is not left marked as modified, and no empty pinless nodes stay in an open graph.
+- **Variables in the same script:** `var X` and `get X` in one script now work together.
+- **Node types:**
+  - aliases are understood (`DynamicCast`, `Switch`, class names without `K2Node_`);
+  - a typo gets a "Did you mean" suggestion.
+- **Compile errors** name the node id in the same format as `bp_get_graph`.
+- **`python_execute`** no longer breaks multiline strings in the sent code, and traceback line numbers match the code.
+- **No crash without rendering (`-nullrhi`):** under automation the plugin does not open asset editor windows.
 
-#### Optional MCP proxy
+## Before and after: numbers
 
-For workflows where the editor restarts often (rebuilds, crashes, live-coding reloads), an optional always-on proxy (`Content/Python/claireon_proxy.py`, run with UE's vendored Python) can front the editor: Claude Code stays connected to the worktree's deterministic port while editors come and go behind it. Opt in with `-EnableMCPProxy` on the command line, or via **Editor Preferences > Plugins > Claireon > MCP Proxy > Enable MCP Proxy** (off by default). When enabled, the proxy holds the worktree port, and the editor binds an ephemeral port and registers with the proxy; editor ingress is then gated by a per-session bearer token so the proxy is the sole entry point. A single proxy instance serves all worktrees on the machine (registration port `43017`). Even with the setting off, an editor that finds its port already held by a Claireon proxy auto-promotes into proxy-attached mode.
+Measured in the same UE 5.7 project: 2249 Blueprints, the largest EventGraph has 1057 nodes.
 
-**Editor death is attributable only in proxy mode.** When the editor dies, the proxy is the only party that outlives it, so only proxy mode can say *why*. On a call whose forwards are refused or reset, the proxy classifies the session and answers with a named `editorState` plus an `editorTermination` record of the signals that decided it: `editor_closed` (the editor deregistered cleanly), `editor_crashed` (the process is gone and a crash report under `Saved/Crashes` names its process id), `editor_listener_stopped` (the process is alive and identity-matched -- do not relaunch it), or `editor_terminated_unknown` when none of those decide. The last is a real answer, not a fallback: a killed process leaves no crash report, and reporting one as a crash would send you hunting a callstack nobody wrote. In **direct-connect mode** none of this is available -- the client talks to the editor's own port, nothing survives the editor to attribute anything, and a killed editor is observable only as an unattributed transport disconnect. The tool call's own log line names the asset and the phase (`resolve`, `scrub`, `compile`, `save`) it was in, which is what a post-mortem over a multi-asset session has to work from there.
+| What | Claireon | Clarion Extended |
+|---|---|---|
+| Empty call (`ping`) | ~280 ms | 5-15 ms |
+| `python_execute` with no tools | ~290 ms | 30-70 ms |
+| 10-node graph, reply size | 18,627 chars of JSON | 714 chars of text |
+| 40-node graph, reply size | 43,150 chars of JSON | 4,417 chars of text |
+| 5 nodes + a variable + links | 5-10 calls, 2-3 s | 1 call, ~20 ms |
+| Same with compile | compile could hang | 140 ms |
+| `bp_search`, first search of a session | timed out after 30 s | 0.14-0.4 s |
+| `bp_search`, repeated | 3.4 s | 0.14-0.4 s |
+| Searching for text that is nowhere | 3.4-27 s | 0.2 s |
+| Layout after an agent edit | a mess, manual cleanup needed | tidy, only the changed part |
 
-The proxy can also run without any editor: `Scripts/Utilities/Start-MCPProxy.ps1` spawns (or attaches to) the singleton and binds the current worktree's port, no Unreal launch required. Editor-less, the proxy serves the `proxy` meta-tool and the file-backed prompts (e.g. `workflow`) directly from disk; `tool_search` and `python_execute` answer once an editor registers (start one from the client with `proxy(command='launch_editor')`).
+## Formatting: before and after
 
-`proxy(command='launch_editor')` is project-agnostic: the plugin ships no editor build/launch script. The hosting project declares its own in `<worktree>/.claireon/launch_editor.json` (location overridable via the `CLAIREON_LAUNCH_EDITOR_CONFIG` environment variable):
+An agent built the graph with nodes placed at random, then `bp_format` laid it out.
+
+**Example 1. BeginPlay, Sequence, health check**
+
+| Before | After |
+|---|---|
+| ![Before](Docs/Images/format_before_1.jpg) | ![After](Docs/Images/format_after_1.jpg) |
+
+**Example 2. Tick with vector math and a branch**
+
+The shared `float * float` and the `Speed` getter are copied to each reader, so no long wires cross the graph.
+
+| Before | After |
+|---|---|
+| ![Before](Docs/Images/format_before_2.jpg) | ![After](Docs/Images/format_after_2.jpg) |
+
+## Reading a graph: JSON vs text
+
+The same graph as in example 1. `bp_get_graph` used to return 18,627 characters of JSON. Here is its beginning, one node out of ten:
 
 ```json
 {
-  "command": ["{powershell}", "-NoProfile", "-File",
-              "{worktree_root}/Scripts/LaunchEditor.ps1",
-              "-ProjectPath", "{project_path}"],
-  "skip_build_args": ["-SkipBuild"]
+  "node_id": "887F9090-492F-62E4-1213-4A9FABCAF4F6",
+  "node_class": "K2Node_Event",
+  "node_type_alias": "EventOverride",
+  "node_title": "Event BeginPlay",
+  "position": { "x": 0, "y": 0 },
+  "event_reference": {
+    "member_name": "ReceiveBeginPlay",
+    "member_parent": "/Script/Engine.Actor",
+    "self_context": false
+  },
+  "is_override": true,
+  "pins": [
+    { "pin_name": "OutputDelegate", "pin_type": "delegate", "direction": "output", "connection_count": 0 },
+    { "pin_name": "then", "pin_type": "Exec", "direction": "output", "connection_count": 1,
+      "linked_to": [ { "node_id": "96C4D81E-466D-6AFE-568B-8F8EEDF8C245", "pin_name": "execute" } ] }
+  ]
 }
 ```
 
-Placeholders substituted per argument: `{worktree_root}` (absolute worktree root), `{project_path}` (the worktree's `.uproject`), `{powershell}` (resolved `pwsh.exe`/`powershell.exe`). `skip_build_args` is appended when the caller passes `skip_build: true`.
-
-### Connecting Claude Code
-
-Once the server is running, configure Claude Code to connect. Take the port from `Saved/Claireon/MCPServer.json` -- it is stable for a given checkout path, so the config can be committed to your project's `.mcp.json` once and forgotten:
-
-```json
-{
-  "mcpServers": {
-    "claireon": {
-      "type": "http",
-      "url": "http://127.0.0.1:<port>/mcp"
-    }
-  }
-}
-```
-
-The MCP surface is intentionally two tools: `tool_search` to discover what is available, and
-`python_execute` to run editor Python (where every catalog tool is callable as
-`claireon.<tool_name>(...)`). Discover tools with:
+Now the whole graph takes 714 characters:
 
 ```
-> tool_search blueprint
-> tool_search state tree
-> tool_search(tool_name="bp_apply_delta")   # full detail for one tool
+887F9090 Event BeginPlay event=ReceiveBeginPlay
+  then -> 96C4D81E
+E72A714C Get Health get=Health pure
+554D7922 Get MaxHealth get=MaxHealth pure
+1381777E float / float fn=KismetMathLibrary.Divide_DoubleDouble pure
+  A <- E72A714C.Health
+  B <- 554D7922.MaxHealth
+B420E9B3 float < float fn=KismetMathLibrary.Less_DoubleDouble pure
+  A <- 1381777E.ReturnValue
+  B = 0.25
+2330A598 Branch {Branch}
+  Condition <- B420E9B3.ReturnValue
+  then -> 527EA6EA
+  else -> A9478C1E
+527EA6EA Print String fn=KismetSystemLibrary.PrintString
+  InString = Low health
+72AAA265 Delay fn=KismetSystemLibrary.Delay
+  Duration = 0.5
+A9478C1E Set bIsDead set=bIsDead
+96C4D81E Sequence {Sequence}
+  then_0 -> 2330A598
+  then_1 -> 72AAA265
 ```
 
-#### One-click launch from the editor
+This text can be pasted back into `bp_apply_delta` as a script.
 
-Once the plugin is loaded, open the **Claireon** panel (toolbar button, or **Window > General > Miscellaneous > Claireon**); its status strip exposes a **Claude Code** launch button (toggleable via the `Show Claude Code Button` setting). Clicking it:
+## Editing a graph in one call
 
-1. Resolves the live MCP server port (from the in-process server, falling back to `Saved/Claireon/MCPServer.json`).
-2. Writes a per-launch MCP config to `Saved/Claireon/claude-code-mcp.json` so the committed `.mcp.json` stays untouched.
-3. Spawns a PowerShell window at the project root and runs `claude --mcp-config <path>` against that config. On Windows 11 with Windows Terminal as the default console host, the new window automatically opens in Terminal.
+Previously every node, link and pin value took its own call (`bp_add_node`, `bp_connect_pins`, `bp_set_pin_value`...). Each call cost ~280 ms plus tokens for the reply. Now it is one script:
 
-Two optional settings under **Editor Preferences > Plugins > Claireon > Claude Code Launch** let teams customize the flow:
-
-- **Initial Prompt** — string sent to Claude Code on launch (typically a slash command like `/mcp-connect-claireon` to auto-fire a project-specific init skill). Empty by default.
-- **Skip Permission Prompts on Launch** — when true, passes `--dangerously-skip-permissions` so the initial-prompt skill can run unattended. Off by default.
-
-Project-wide defaults can be committed via `Config/DefaultEditorPerProjectUserSettings.ini`:
-
-```ini
-[/Script/Claireon.ClaireonSettings]
-LaunchInitialPrompt=/mcp-connect-claireon
-bLaunchSkipPermissions=True
+```python
+claireon.bp_apply_delta(asset_path="/Game/BP_Enemy", graph_name="EventGraph", compile=True, script='''
+var Health float default_value=100
+e = event ReceiveBeginPlay
+g = get Health
+b = Branch
+p = KismetSystemLibrary.PrintString
+  InString = Low health
+e -> b -> p
+g.Health -> b.Condition
+''')
 ```
 
-**First-run requirements (per machine):**
+- New nodes are laid out in place, no separate `bp_format` needed.
+- `dry_run=True` checks the script and changes nothing.
+- `compile=True` compiles right away, errors come with node ids.
+- The reply lists only the changed nodes, in the same text format.
 
-- Install Claude Code: <https://docs.anthropic.com/en/docs/claude-code/quickstart>
-- Run `claude /login` once to authenticate against your Claude.ai subscription. Inference then bills against your Pro/Max/Team seat instead of the Anthropic API.
+## Blueprint search
 
-## Optional Dependencies
+`bp_search` with plain text:
 
-Claireon works standalone, but can integrate with these plugins when present:
-
-| Plugin | Purpose | Detection |
-|--------|---------|-----------|
-| [Untested](https://github.com/believer-oss/untested) | Unit test framework for Claireon's test suite | Optional plugin dependency |
-| BlueprintAssist | Enhanced Blueprint editor integration | Optional plugin dependency |
-| LyraGame | Lyra framework init state checking in PIE tools | Auto-detected via filesystem |
-
-## Architecture
+1. Uses the search data already saved in each asset to pick the Blueprints that contain every word of the query. About 0.2 s for the whole project, nothing is loaded.
+2. Opens only those Blueprints and searches nodes, pins, values, variables and components. Blueprints that are already open are searched as they are, unsaved edits included.
 
 ```
-<repository root>/
-  Source/Claireon/
-    Public/
-      ClaireonModule.h          # Module entry point, server lifecycle
-      ClaireonServer.h          # HTTP server, JSON-RPC dispatch
-      ClaireonSessionManager.h  # Per-asset exclusive locking
-      IClaireonToolProvider.h   # Modular-feature interface for external tool providers
-      Tools/
-        IClaireonTool.h         # Tool interface — implement this to add tools
-    Private/
-      Tools/                    # Tool implementations (hundreds of operations)
-      Tests/                    # Unit tests (requires Untested)
-  Content/
-    Python/                     # Multi-worktree MCP proxy (claireon_proxy.py)
-    MCP/Instructions/           # Instruction documents served as MCP resources
-  Resources/
-    Models/                     # Vendored bge-small-en-v1.5-int8 embedding model (MIT)
+/Game/Blueprints/AI/BTT_Attack (2)
+  var AttackCooldown Blackboard Key Selector Structure
+  EventGraph BB7E45D9 Get AttackCooldown
 ```
 
-### Registering External Tools
+- `assets_only=true` - only the list of Blueprints and match counts.
+- `asset_path` - search one Blueprint.
+- `path_filter` - search one folder.
+- `Nodes("Name")` / AND / OR / NOT syntax, the `functions`/`macros`/`properties` filters and `engine=true` use the standard Find in Blueprints.
 
-Other modules contribute tools without including server internals by implementing the
-modular-feature provider interface:
+## Console commands
 
-```cpp
-#include "IClaireonToolProvider.h"
-#include "Tools/IClaireonTool.h"
+Layout can be run by hand from the editor console, without an agent or tokens:
 
-class FMyToolProvider : public IClaireonToolProvider
-{
-public:
-    TArray<TSharedPtr<IClaireonTool>> GetTools() const override;
-    FName GetProviderName() const override { return TEXT("MyPlugin"); }
-};
-
-// In your module's StartupModule():
-IModularFeatures::Get().RegisterModularFeature(IClaireonToolProvider::FeatureName, &MyProvider);
-```
-
-Providers are discovered at server start and dynamically as they register/unregister at
-runtime. A provider can also extend bare-name resolution with project-specific module names
-and class-prefix conventions via the optional `GetKnownModules()` / `GetClassPrefixMap()`
-overrides. For one-off registrations, `FClaireonModule::Get().RegisterExternalTool()` also
-works; tools registered before the server starts are queued and flushed on startup.
-
-## Development
-
-### Building
-
-Claireon builds as a standard Unreal Engine editor plugin. No special build steps are required beyond the usual:
-
-```bash
-# Generate project files (if using a .uproject)
-UnrealBuildTool -projectfiles -project="YourProject.uproject" -game -engine
-
-# Build
-UnrealBuildTool YourProjectEditor Win64 Development -project="YourProject.uproject"
-```
-
-### Adding a New Tool
-
-1. Create a class implementing `IClaireonTool` (see `Tools/IClaireonTool.h`)
-2. Implement `GetCategory()`, `GetOperation()`, `GetDescription()`, `GetInputSchema()`, and
-   `Execute()` — the tool name is always `<category>_<operation>` (`GetName()` is sealed)
-3. Register it with the built-in provider in `ClaireonModule.cpp` (or via your own
-   `IClaireonToolProvider` if it lives in another module)
-
-```cpp
-class MyTool : public IClaireonTool
-{
-public:
-    FString GetCategory() const override { return TEXT("custom"); }
-    FString GetOperation() const override { return TEXT("my_tool"); }   // name: "custom_my_tool"
-    FString GetDescription() const override { return TEXT("Does something useful"); }
-
-    TSharedPtr<FJsonObject> GetInputSchema() const override
-    {
-        auto Schema = MakeShared<FJsonObject>();
-        Schema->SetStringField(TEXT("type"), TEXT("object"));
-        // ... define properties
-        return Schema;
-    }
-
-    FToolResult Execute(const TSharedPtr<FJsonObject>& Arguments) override
-    {
-        // Your implementation here
-        auto Data = MakeShared<FJsonObject>();
-        Data->SetStringField(TEXT("result"), TEXT("success"));
-        return MakeSuccessResult(Data, TEXT("Tool completed successfully"));
-    }
-};
-```
-
-## Scripts
-
-The `Scripts/` directory contains PowerShell utilities and Claude Code instruction documents for working with Unreal Engine projects.
-
-### Utility Scripts (`Scripts/Utilities/`)
-
-PowerShell scripts for common Unreal Engine development tasks. All scripts auto-detect the project and engine location — run them from anywhere inside your project directory.
-
-| Script | Purpose |
-|--------|---------|
-| `Invoke-EditorBuild.ps1` | Build the editor (auto-detects target from .uproject) |
-| `Invoke-GenerateProjectFiles.ps1` | Generate VS project files and clang compilation database |
-| `Invoke-ValidateAssets.ps1` | Validate asset integrity via ResavePackages |
-| `Invoke-ResaveAssets.ps1` | Resave specific assets via editor Python automation |
-| `Invoke-FixupRedirectors.ps1` | Fix up asset redirectors after moves/renames |
-| `Invoke-CleanProject.ps1` | Clean build artifacts (Binaries, Intermediate, etc.) |
-| `Start-MCPProxy.ps1` | Start (or attach to) the MCP proxy singleton without launching an editor |
-| `Get-GitUsername.ps1` | Extract git username from email for branch naming |
-| `Wait-UBT.ps1` | Wait for UnrealBuildTool to finish before proceeding |
-
-The shared module `ClaireonCommon.psm1` provides core functions used by all scripts: `Find-UnrealProject`, `Find-UnrealEngine` (SHA-aware custom engine detection), `Get-EditorBuildTarget`, `Invoke-UnrealCommandlet`, and more.
-
-### Instruction Documents (`Scripts/Instructions/`)
-
-Markdown documents that serve as structured prompts for AI assistants (e.g., Claude Code). Each document describes a multi-step workflow that an AI agent can follow autonomously. Invoke them by asking your AI assistant to follow the instructions in a specific file.
-
-**Git Workflows:**
-- `AutoPushChangesAsNewBranch.md` — Move local changes to a new branch with standardized naming
-- `CleanupBranchesAfterMerge.md` — Rebase all local branches onto main after merges
-- `ResetWorktreeToMain.md` — Park current branch and reset to latest main
-
-**Unreal Engine Workflows:**
-- `ConnectToUnrealEditorMCP.md` — Connect Claude Code to the MCP server in the editor
-- `FixDeprecatedBlueprintAPIs.md` — Parse editor logs for deprecated API warnings
-- `FixNaniteMaterialCompatibility.md` — Identify Nanite/material incompatibility issues
-- `FixDuplicateGameplayCueTags.md` — Find duplicate GameplayCue tag registrations
-- `ResaveAssetsWithLoadErrors.md` — Resave assets with broken references
-- `UnrealPythonPatterns.md` — Quick reference for correct Unreal Python API patterns
-- `PSD-to-UMG-Workflow.md` — Convert Photoshop PSD designs into UMG widget blueprints
-
-**Development Workflows:**
-- `BreakDownWorkProposal.md` — Break a proposal into skeleton-test-implement stages
-- `CheckDocumentationStaleness.md` — Scan HTML docs for staleness vs. source files
-- `VerifyTestBehavior.md` — Walk through test cases and verify intended behavior
-
-**Documentation Generation:**
-- `CreateInteractiveArchitecture.md` — Generate interactive SVG architecture diagrams
-- `CreateInteractivePipelineDiagram.md` — Generate interactive pipeline stage diagrams
-
-## Security Considerations
-
-Claireon runs an **unauthenticated HTTP server intended for localhost-only use**. This is by design for seamless local AI assistant integration, but you should be aware of the implications:
-
-- **"Localhost-only" is enforced in software, not by the socket bind.** The editor's HTTP listener (Unreal's `FHttpServerModule`) binds all interfaces; loopback-only access is enforced by `Origin`/`Host` header validation, which is best-effort. A host firewall blocking inbound connections to the MCP ports is the real network boundary.
-- **Never expose the MCP port externally.** Do not use port forwarding, reverse proxies, or tunnels to make the server (or the Claireon proxy, ports `43017` and `49152-65535`) accessible from other machines.
-- **Python execution is unrestricted.** The `python_execute` tool has full access to the filesystem, network, and editor APIs — equivalent to the editor's built-in Python console.
-- **Execution timeout is best-effort.** A watchdog injects a `TimeoutError` between Python bytecodes after `Python Execution Timeout` (default 60 s, settable in Editor Preferences); a blocking native call is not interrupted mid-call, and the error surfaces only when it returns to Python.
-- **No authentication.** Any process on localhost can call the MCP server. (In proxy mode the editor itself only accepts proxy traffic carrying a per-session bearer token, but the proxy's own MCP endpoint is equally unauthenticated on localhost.)
-
-For full details, see [SECURITY.md](SECURITY.md).
+| Command | What it does |
+|---|---|
+| `Claireon.FormatGraph [/Game/Path/BP] [keep_reroutes] [keep_getters]` | Lays out the open graph, or the graph of the given Blueprint |
+| `Claireon.ViewGraph X Y Zoom` | Moves the view of the open graph to X, Y with the given zoom |
 
 ## License
 
-This project is licensed under the MIT License — see the [LICENSE](LICENSE) file for details.
-
-Third-party dependencies retain their own licenses. The vendored embedding model ships with its license at `Resources/Models/bge-small-en-v1.5-int8/LICENSE.txt`.
+MIT, same as the original [Claireon](https://github.com/believer-oss/claireon). See [LICENSE](LICENSE).

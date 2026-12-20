@@ -82,6 +82,7 @@
 #include "AnimGraphNode_Root.h"
 #include "K2Node_Tunnel.h"
 #include "ClaireonBlueprintNodeSerializer.h"
+#include "Tools/ClaireonTool_GetBlueprintGraph.h"
 #include "GameplayTagContainer.h"
 #include "GameplayTagsManager.h"
 #include "ClaireonNameResolver.h"
@@ -102,7 +103,7 @@ FString ClaireonBlueprintGraphTool_InspectNode::GetOperation() const { return TE
 
 FString ClaireonBlueprintGraphTool_InspectNode::GetDescription() const
 {
-    return TEXT("Return a single node in full fidelity (structured JSON) from the open Blueprint editing session without dumping the whole graph. Requires open session_id from bp_open (or pass asset_path to auto-open). Read-only. Pair with bp_get_state to navigate, then drill in here for property-level detail. Accepts either session_id or asset_path; auto-opens a session when asset_path is supplied.");
+    return TEXT("Return a single node as compact text (every pin with type, links, default; format=json for the structured form) from the open Blueprint editing session without dumping the whole graph. Requires open session_id from bp_open (or pass asset_path to auto-open). Read-only. Pair with bp_get_state to navigate, then drill in here for property-level detail. Accepts either session_id or asset_path; auto-opens a session when asset_path is supplied.");
 }
 
 TSharedPtr<FJsonObject> ClaireonBlueprintGraphTool_InspectNode::GetInputSchema() const
@@ -115,6 +116,7 @@ TSharedPtr<FJsonObject> ClaireonBlueprintGraphTool_InspectNode::GetInputSchema()
     Builder.AddString(TEXT("response_mode"), TEXT("Response verbosity: 'full' | 'changed' | 'status' (default 'changed')."));
     Builder.AddBoolean(TEXT("include_connections"), TEXT("Include per-pin connection info (linked node GUIDs/pins) in the serialized node. Default: true."));
     Builder.AddBoolean(TEXT("include_pin_defaults"), TEXT("Include pin default values in the serialized node. Default: true."));
+    Builder.AddString(TEXT("format"), TEXT("'text' (default): the node in bp_get_graph full text, every pin with its type, links and default. 'json': the structured node with pin ids and full pin types."));
     return Builder.Build();
 }
 
@@ -152,6 +154,18 @@ FToolResult ClaireonBlueprintGraphTool_InspectNode::Execute(const TSharedPtr<FJs
 	Params->TryGetBoolField(TEXT("include_connections"), bIncludeConnections);
 	bool bIncludePinDefaults = true;
 	Params->TryGetBoolField(TEXT("include_pin_defaults"), bIncludePinDefaults);
+
+	FString Format = TEXT("text");
+	Params->TryGetStringField(TEXT("format"), Format);
+	if (Format != TEXT("json"))
+	{
+		const FString Text = ClaireonTool_GetBlueprintGraph::BuildGraphText(Graph, { Node }, /*bFull=*/true, bIncludePinDefaults);
+		TSharedPtr<FJsonObject> TextData = MakeShared<FJsonObject>();
+		TextData->SetStringField(TEXT("node_id"), Node->NodeGuid.ToString(EGuidFormats::DigitsWithHyphens));
+		TextData->SetStringField(TEXT("node_class"), Node->GetClass()->GetName());
+		TextData->SetStringField(TEXT("text"), Text);
+		return MakeSuccessResult(TextData, Text);
+	}
 
 	// Serialize once to a structured object so it can ride in result Data:
 	// ClaireonBridge's BuildResultEnvelope substitutes {} for a null Data

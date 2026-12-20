@@ -784,6 +784,17 @@ void ClaireonBlueprintGraphEditToolBase::InitToolDataForSession(const FString& S
 	NewData.Cursor.GraphName = IsValid(Graph) ? Graph->GetName() : FString();
 	NewData.Cursor.ViewportCenter = FVector2D(0.0f, 0.0f);
 
+	// What changes from here on is what bp_format lays out
+	if (IsValid(Blueprint))
+	{
+		TArray<UEdGraph*> Graphs;
+		Blueprint->GetAllGraphs(Graphs);
+		for (UEdGraph* Each : Graphs)
+		{
+			ClaireonBlueprintHelpers::RememberGraphState(Each, false);
+		}
+	}
+
 	if (IsValid(Graph))
 	{
 		TArray<UEdGraphNode*> RootNodes = ClaireonBlueprintHelpers::FindRootNodes(Graph);
@@ -840,6 +851,29 @@ bool ClaireonBlueprintGraphEditToolBase::BeginSessionOp(
 	if (!ResolveOrOpenSession(Params, OperationName, OutSessionId, OutData, OutError))
 	{
 		return false;
+	}
+
+	// graph_name (target_graph is the same) picks the graph on every bp tool and moves the
+	// session cursor there, a reused session no longer ignores it. These two do it themselves
+	FString RequestedGraph;
+	if (!Params->TryGetStringField(TEXT("graph_name"), RequestedGraph) || RequestedGraph.IsEmpty())
+	{
+		Params->TryGetStringField(TEXT("target_graph"), RequestedGraph);
+	}
+	UBlueprint* SessionBlueprint = OutData->Blueprint.Get();
+	if (!RequestedGraph.IsEmpty() && IsValid(SessionBlueprint) && RequestedGraph != OutData->Cursor.GraphName
+		&& OperationName != TEXT("switch_graph") && OperationName != TEXT("add_node"))
+	{
+		UEdGraph* Requested = ClaireonBlueprintHelpers::FindGraphByName(SessionBlueprint, RequestedGraph);
+		if (!IsValid(Requested))
+		{
+			OutError = MakeErrorResult(FString::Printf(TEXT("Graph '%s' not found in Blueprint. Available: %s"),
+				*RequestedGraph, *BuildAvailableGraphsList(SessionBlueprint)));
+			return false;
+		}
+		OutData->Cursor.PushHistory(OutData->Cursor.GraphName);
+		OutData->Graph = Requested;
+		OutData->Cursor.GraphName = Requested->GetName();
 	}
 
 	FClaireonSessionManager::Get().TouchSession(OutSessionId);
@@ -902,7 +936,8 @@ bool ClaireonBlueprintGraphEditToolBase::ResolveBlueprintAndGraph(
 	// Graph: default to EventGraph, or caller-supplied graph_name. Mirrors
 	// bp_open's default handling.
 	FString GraphName;
-	const bool bGraphNameExplicit = Params->TryGetStringField(TEXT("graph_name"), GraphName);
+	const bool bGraphNameExplicit = Params->TryGetStringField(TEXT("graph_name"), GraphName)
+		|| Params->TryGetStringField(TEXT("target_graph"), GraphName);
 	if (!bGraphNameExplicit)
 	{
 		GraphName = TEXT("EventGraph");
@@ -1114,7 +1149,7 @@ bool ClaireonBlueprintGraphEditToolBase::ResolveOrOpenSession(
 
 		// Track consecutive asset_path resolutions on this session so
 		// BuildStateResponse can emit a nudge toward explicit open/close discipline
-		// after 5 (first hint at call 6, then every 5 past that).
+		// after 5 (one hint at call 6).
 		Data->ConsecutiveAssetPathCalls++;
 
 		OutSessionId = OpenedSessionId;

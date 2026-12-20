@@ -222,6 +222,18 @@ namespace ClaireonTool_EditBlueprintGraph_spec_Private1
 		return IClaireonTool::MakeErrorResult(
 			FString::Printf(TEXT("DispatchBundledEnvelope: unknown operation '%s'"), *Operation));
 	}
+
+	// A project can switch off the default event nodes of a new Blueprint, the tests rely on Event BeginPlay
+	static void AddBeginPlayEvent(const FString& SessionId)
+	{
+		TSharedPtr<FJsonObject> Args = MakeShared<FJsonObject>();
+		Args->SetStringField(TEXT("operation"), TEXT("add_node"));
+		Args->SetStringField(TEXT("session_id"), SessionId);
+		Args->SetStringField(TEXT("node_type"), TEXT("EventOverride"));
+		Args->SetStringField(TEXT("function_name"), TEXT("ReceiveBeginPlay"));
+		// An error means the default node is already there
+		DispatchBundledEnvelope(Args);
+	}
 } // namespace
 using namespace ClaireonTool_EditBlueprintGraph_spec_Private1;
 
@@ -273,6 +285,7 @@ bool FEditBlueprintGraphTest_CreateAndBasicOps::RunTest(const FString& Parameter
 		}
 
 		AddInfo(FString::Printf(TEXT("Created blueprint with session: %s"), *SessionId));
+		AddBeginPlayEvent(SessionId);
 
 		// Test 2: Add a PrintString node using add_node (now with correct type name!)
 		{
@@ -1993,6 +2006,7 @@ bool FEditBlueprintGraphTest_AddFunctionOverride::RunTest(const FString& Paramet
 		}
 
 		AddInfo(FString::Printf(TEXT("Created blueprint with session: %s"), *SessionId));
+		AddBeginPlayEvent(SessionId);
 	}
 
 	// Step 2: Call add_function_override for SelectDropLocation
@@ -4714,6 +4728,8 @@ namespace ClaireonTool_EditBlueprintGraph_spec_Private3
 			return false;
 		}
 
+		AddBeginPlayEvent(OutSessionId);
+
 		// Add a PrintString node
 		TSharedPtr<FJsonObject> AddArgs = MakeShared<FJsonObject>();
 		AddArgs->SetStringField(TEXT("operation"), TEXT("add_node"));
@@ -4776,6 +4792,7 @@ bool FEditBlueprintGraphTest_InspectNode_PrintStringUnder5KB::RunTest(const FStr
 
 	TSharedPtr<FJsonObject> Args = MakeShared<FJsonObject>();
 	Args->SetStringField(TEXT("operation"), TEXT("inspect_node"));
+	Args->SetStringField(TEXT("format"), TEXT("json"));
 	Args->SetStringField(TEXT("session_id"), SessionId);
 	Args->SetStringField(TEXT("node_guid"), PrintStringGuid);
 
@@ -4815,6 +4832,7 @@ bool FEditBlueprintGraphTest_InspectNode_PinTypeSerialization::RunTest(const FSt
 	// PrintString is ideal: it has Exec + String + Boolean + Struct (FLinearColor) + Float + Name pins.
 	TSharedPtr<FJsonObject> Args = MakeShared<FJsonObject>();
 	Args->SetStringField(TEXT("operation"), TEXT("inspect_node"));
+	Args->SetStringField(TEXT("format"), TEXT("json"));
 	Args->SetStringField(TEXT("session_id"), SessionId);
 	Args->SetStringField(TEXT("node_guid"), PrintStringGuid);
 
@@ -4926,6 +4944,7 @@ bool FEditBlueprintGraphTest_InspectNode_ConnectionsRoundTrip::RunTest(const FSt
 	// Inspect Print String; verify its 'execute' pin has a link to Event BeginPlay.
 	TSharedPtr<FJsonObject> Args = MakeShared<FJsonObject>();
 	Args->SetStringField(TEXT("operation"), TEXT("inspect_node"));
+	Args->SetStringField(TEXT("format"), TEXT("json"));
 	Args->SetStringField(TEXT("session_id"), SessionId);
 	Args->SetStringField(TEXT("node_guid"), PrintStringGuid);
 	auto Result = DispatchBundledEnvelope(Args);
@@ -5005,6 +5024,7 @@ bool FEditBlueprintGraphTest_InspectNode_IncludeConnectionsFalseOmitsLinkedTo::R
 
 	TSharedPtr<FJsonObject> Args = MakeShared<FJsonObject>();
 	Args->SetStringField(TEXT("operation"), TEXT("inspect_node"));
+	Args->SetStringField(TEXT("format"), TEXT("json"));
 	Args->SetStringField(TEXT("session_id"), SessionId);
 	Args->SetStringField(TEXT("node_guid"), PrintStringGuid);
 	Args->SetBoolField(TEXT("include_connections"), false);
@@ -5070,6 +5090,7 @@ bool FEditBlueprintGraphTest_InspectNode_IncludePinDefaultsFalseOmitsDefaults::R
 
 	TSharedPtr<FJsonObject> Args = MakeShared<FJsonObject>();
 	Args->SetStringField(TEXT("operation"), TEXT("inspect_node"));
+	Args->SetStringField(TEXT("format"), TEXT("json"));
 	Args->SetStringField(TEXT("session_id"), SessionId);
 	Args->SetStringField(TEXT("node_guid"), PrintStringGuid);
 	Args->SetBoolField(TEXT("include_pin_defaults"), false);
@@ -5132,6 +5153,7 @@ bool FEditBlueprintGraphTest_InspectNode_MissingNodeSurfacesAvailableList::RunTe
 	const FString FreshGuid = FGuid::NewGuid().ToString(EGuidFormats::DigitsWithHyphens);
 	TSharedPtr<FJsonObject> Args = MakeShared<FJsonObject>();
 	Args->SetStringField(TEXT("operation"), TEXT("inspect_node"));
+	Args->SetStringField(TEXT("format"), TEXT("json"));
 	Args->SetStringField(TEXT("session_id"), SessionId);
 	Args->SetStringField(TEXT("node_guid"), FreshGuid);
 
@@ -5251,6 +5273,7 @@ namespace ClaireonTool_EditBlueprintGraph_spec_Private4
 	{
 		TSharedPtr<FJsonObject> Args = MakeShared<FJsonObject>();
 		Args->SetStringField(TEXT("operation"), TEXT("inspect_node"));
+		Args->SetStringField(TEXT("format"), TEXT("json"));
 		Args->SetStringField(TEXT("session_id"), SessionId);
 		Args->SetStringField(TEXT("node_guid"), NodeGuid);
 		return DispatchBundledEnvelope(Args);
@@ -6142,6 +6165,7 @@ bool FEditBlueprintGraphTest_ResolveByTitle_InspectEventBeginPlay::RunTest(const
 
 	TSharedPtr<FJsonObject> Args = MakeShared<FJsonObject>();
 	Args->SetStringField(TEXT("operation"), TEXT("inspect_node"));
+	Args->SetStringField(TEXT("format"), TEXT("json"));
 	Args->SetStringField(TEXT("session_id"), SessionId);
 	Args->SetStringField(TEXT("node_title"), TEXT("Event BeginPlay"));
 
@@ -6219,6 +6243,7 @@ bool FEditBlueprintGraphTest_ResolveByTitle_AmbiguousListsGuids::RunTest(const F
 
 	TSharedPtr<FJsonObject> Args = MakeShared<FJsonObject>();
 	Args->SetStringField(TEXT("operation"), TEXT("inspect_node"));
+	Args->SetStringField(TEXT("format"), TEXT("json"));
 	Args->SetStringField(TEXT("session_id"), SessionId);
 	Args->SetStringField(TEXT("node_title"), TEXT("Print String"));
 
@@ -6285,6 +6310,7 @@ bool FEditBlueprintGraphTest_ResolveByTitle_NearMissSuggests::RunTest(const FStr
 	// "PrintString" is the raw member name; the editor renders the node as "Print String".
 	TSharedPtr<FJsonObject> Args = MakeShared<FJsonObject>();
 	Args->SetStringField(TEXT("operation"), TEXT("inspect_node"));
+	Args->SetStringField(TEXT("format"), TEXT("json"));
 	Args->SetStringField(TEXT("session_id"), SessionId);
 	Args->SetStringField(TEXT("node_title"), TEXT("PrintString"));
 
@@ -6352,6 +6378,7 @@ bool FEditBlueprintGraphTest_ResolveByTitle_NoCandidatesListsNodes::RunTest(cons
 
 	TSharedPtr<FJsonObject> Args = MakeShared<FJsonObject>();
 	Args->SetStringField(TEXT("operation"), TEXT("inspect_node"));
+	Args->SetStringField(TEXT("format"), TEXT("json"));
 	Args->SetStringField(TEXT("session_id"), SessionId);
 	Args->SetStringField(TEXT("node_title"), TEXT("ZzNotARealNodeTitle"));
 
@@ -6400,6 +6427,7 @@ bool FEditBlueprintGraphTest_ResolveByTitle_MissingBothFields::RunTest(const FSt
 
 	TSharedPtr<FJsonObject> Args = MakeShared<FJsonObject>();
 	Args->SetStringField(TEXT("operation"), TEXT("inspect_node"));
+	Args->SetStringField(TEXT("format"), TEXT("json"));
 	Args->SetStringField(TEXT("session_id"), SessionId);
 
 	auto Result = DispatchBundledEnvelope(Args);
@@ -6484,6 +6512,7 @@ bool FEditBlueprintGraphTest_ResolveByTitle_UnknownTitle::RunTest(const FString&
 
 	TSharedPtr<FJsonObject> Args = MakeShared<FJsonObject>();
 	Args->SetStringField(TEXT("operation"), TEXT("inspect_node"));
+	Args->SetStringField(TEXT("format"), TEXT("json"));
 	Args->SetStringField(TEXT("session_id"), SessionId);
 	Args->SetStringField(TEXT("node_title"), TEXT("DoesNotExist"));
 
@@ -6539,6 +6568,7 @@ bool FEditBlueprintGraphTest_ResolveByTitle_MultiLineFirstLineMatch::RunTest(con
 	// node whose visible name is just "Event BeginPlay".
 	TSharedPtr<FJsonObject> Args = MakeShared<FJsonObject>();
 	Args->SetStringField(TEXT("operation"), TEXT("inspect_node"));
+	Args->SetStringField(TEXT("format"), TEXT("json"));
 	Args->SetStringField(TEXT("session_id"), SessionId);
 	Args->SetStringField(TEXT("node_title"), TEXT("Event BeginPlay\nTarget is Self"));
 
@@ -7232,9 +7262,9 @@ bool FEditBlueprintGraphTest_SessionHint_FiresAtSix::RunTest(const FString& Para
 	}
 
 	// Required substrings per ITEM_06 Test 1.
-	if (!Hint.StartsWith(TEXT("You've called tools on '")))
+	if (!Hint.StartsWith(TEXT("Session ")))
 	{
-		AddError(FString::Printf(TEXT("Hint should start with \"You've called tools on '\". Got: %s"), *Hint));
+		AddError(FString::Printf(TEXT("Hint should start with \"Session \". Got: %s"), *Hint));
 		return false;
 	}
 	if (!Hint.Contains(AssetPath))

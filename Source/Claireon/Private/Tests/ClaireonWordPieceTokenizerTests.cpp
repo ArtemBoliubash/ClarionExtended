@@ -33,7 +33,7 @@ namespace Cl628WpTestNS
 {
 	static FString VocabPath()
 	{
-		const TSharedPtr<IPlugin> Plugin = IPluginManager::Get().FindPlugin(TEXT("Claireon"));
+		const TSharedPtr<IPlugin> Plugin = IPluginManager::Get().FindPlugin(TEXT("ClarionExtended"));
 		if (!Plugin.IsValid()) { return FString(); }
 		return FPaths::ConvertRelativePathToFull(FPaths::Combine(
 			Plugin->GetBaseDir(),

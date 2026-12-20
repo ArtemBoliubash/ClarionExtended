@@ -199,7 +199,7 @@ UNTEST_UNIT_OPTS(Claireon, AssetCheckInnerNameInvariant, InvalidContentPathRetur
 UNTEST_UNIT_OPTS(Claireon, AssetCheckInnerNameInvariant, ReadOnlyByConstruction, UNTEST_TIMEOUTMS(10000))
 {
 	const FString PluginDir = IPluginManager::Get()
-		.FindPlugin(TEXT("Claireon"))->GetBaseDir();
+		.FindPlugin(TEXT("ClarionExtended"))->GetBaseDir();
 	const FString SourcePath = PluginDir
 		/ TEXT("Source/Claireon/Private/Tools/ClaireonTool_AssetCheckInnerNameInvariant.cpp");
 

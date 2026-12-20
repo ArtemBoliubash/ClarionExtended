@@ -69,7 +69,7 @@ void FClaireonToolEmbeddingIndex::EnsureModelLoaded_NoLock()
 
 	// Resolve the vocab path the same way FClaireonEmbeddingModel::Load resolves the
 	// model path: plugin BaseDir / Resources/Models / Meta.ModelDir / Meta.VocabFile.
-	const TSharedPtr<IPlugin> Plugin = IPluginManager::Get().FindPlugin(TEXT("Claireon"));
+	const TSharedPtr<IPlugin> Plugin = IPluginManager::Get().FindPlugin(TEXT("ClarionExtended"));
 	if (!Plugin.IsValid())
 	{
 		UE_LOG(LogClaireon, Warning,

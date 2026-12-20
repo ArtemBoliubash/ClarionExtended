@@ -21,6 +21,11 @@
 #include "AnimationGraphSchema.h"
 #include "WidgetBlueprint.h"
 #include "EdGraphNode_Comment.h"
+#include "K2Node_CallFunction.h"
+#include "K2Node_CustomEvent.h"
+#include "K2Node_DynamicCast.h"
+#include "K2Node_MacroInstance.h"
+#include "K2Node_VariableSet.h"
 
 FString ClaireonTool_GetBlueprintGraph::GetCategory() const { return kBPCategory; }
 FString ClaireonTool_GetBlueprintGraph::GetOperation() const { return TEXT("get_graph"); }
@@ -32,38 +37,13 @@ TArray<FString> ClaireonTool_GetBlueprintGraph::GetSearchKeywords() const
 
 FString ClaireonTool_GetBlueprintGraph::GetDescription() const
 {
-	return TEXT("Read Blueprint graph structure at configurable detail levels (exec/full/summary/outline). Supports BFS traversal from anchor nodes and JSON or T3D export formats. Immediate-mode tool: no session required.");
+	return TEXT("Read Blueprint graph structure at configurable detail levels (exec/full/summary/outline). Default output is compact text (one line per node, GUID-prefix ids, data sources, changed defaults, exec targets); JSON and T3D on request. Supports BFS traversal from anchor nodes. Immediate-mode tool: no session required.");
 }
 
 FString ClaireonTool_GetBlueprintGraph::GetFullDescription() const
 {
 	return TEXT("Read the internal graph structure of a Blueprint.\n"
-				"Default output: JSON summary at 'exec' detail level - node titles, classes, GUIDs, positions, member reference fields, exec-pin connections, and compact data-pin counts. Suitable for surveying large graphs without token overflow.\n\n"
-				"Parameters:\n"
-				"  asset_path (required): Unreal content path of the Blueprint (e.g., /Game/Characters/BP_PlayerCharacter).\n"
-				"  graph_name (optional): Name of a specific graph to export (e.g., 'EventGraph', 'TakeDamage'). Omit to export all graphs.\n"
-				"  format (optional, default='json'): 'json' for structured summary, 't3d' for Unreal text export (clipboard copy/paste), 'both' for both. T3D is opt-in.\n"
-				"  node_detail_level (optional, default='exec'):\n"
-				"    'exec' - compact view: title, class, GUID, position, member reference fields, exec-pin connections, and compact data-pin count. Best for large graphs.\n"
-				"    'full' - all pin details and defaults.\n"
-				"    'summary' - node types and connections only (no pin defaults).\n"
-				"    'outline' - one line per node, parseable by a single regex. No embedded newlines.\n"
-				"      Grammar: '<index>. <node_class> <guid8>  <clean_title>  @ (x, y)'\n"
-				"      Regex:   ^\\s*(\\d+)\\.\\s+(\\w+)\\s+([0-9a-fA-F]{8})\\s{2}(.+?)\\s{2}@\\s+\\((-?\\d+),\\s*(-?\\d+)\\)\\s*$\n"
-				"      <guid8> is the first 8 hex chars of the node GUID; full GUID included in exec/summary/full.\n"
-				"      <clean_title> uses ENodeTitleType::ListView; embedded newlines replaced with spaces.\n"
-				"    At 'full' detail the JSON payload additionally includes an optional 'node_subtitle' field\n"
-				"      (e.g. 'Target is Kismet System Library') when the node FullTitle has a second line.\n"
-				"  include_pin_defaults (optional, default=true): Include default values for unconnected pins at 'full' and 'summary' detail. Pass false to suppress. 'exec'/'outline' never emit defaults.\n"
-				"  resolve_knots (optional, default=false): Additionally emit collapsed edges across reroute knots -- an A -> Knot -> B path adds a connections[] entry from A to B with via_knots:[knot guids]. Raw edges are kept, so the physical wiring stays visible.\n"
-				"  max_nodes (optional, default=0 unlimited): Maximum nodes to include. 0 means all nodes. Capped at 50 when anchor_node_guid is used.\n"
-				"  anchor_node_guid (optional): GUID of a node to anchor BFS traversal. When provided, returns only nodes reachable via exec connections from this node (up to 50). "
-				"Use node_detail_level='exec' on the full graph first to get GUIDs, then anchor + node_detail_level='full' to drill into a specific section.\n"
-				"  exec_only (optional, default=false): When true, suppress pure-subgraph expansion even when anchor_node_guid would otherwise default it on. The specialist walk (see include_pure_subgraph) never runs. Anchored calls include pure feeder nodes by default; pass exec_only=true for the exec chain alone.\n"
-				"  traversal_depth (optional, default=-1): BFS hop limit when anchor_node_guid is set. 0=anchor only, 1=anchor+direct neighbors, 2=two hops, -1=unlimited.\n"
-				"  filter_class (optional): Server-side class filter, e.g. 'K2Node_CallFunction'. Matches subclasses too.\n"
-				"  filter_title_contains (optional): Case-insensitive substring match against node_title.\n"
-				"  offset (optional, default=0): Skip this many nodes of the filtered set before applying max_nodes. Ignored when anchor_node_guid is set.\n\n"
+				"Default output: compact text per graph (graphs[].text). Each node is '<id> <title> <member>' where <id> is an 8-hex GUID prefix usable as a node reference in every tool, followed by indented pin lines: 'Pin <- id.Pin' for wired data inputs, 'Pin = value' for defaults changed from the autogenerated value, 'then -> id' for exec targets (target pin named only when it is not 'execute'). node_detail_level='full' adds positions, pin types, every input and data outputs. Pass format='json' for the structured summary.\n\n"
 				"Payload contracts:\n"
 				"- All node GUIDs in the payload (nodes[].node_id, connections[].from_node/to_node, pins[].linked_to[].node_id) use ONE format: digits with hyphens (e.g. A1B2C3D4-...). They string-match each other directly.\n"
 				"- At 'full' and 'exec' detail each connected pin carries linked_to: [{node_id, pin_name}] listing its actual endpoints.\n"
@@ -110,11 +90,12 @@ TSharedPtr<FJsonObject> ClaireonTool_GetBlueprintGraph::GetInputSchema() const
 	TSharedPtr<FJsonObject> FormatProp = MakeShared<FJsonObject>();
 	FormatProp->SetStringField(TEXT("type"), TEXT("string"));
 	TArray<TSharedPtr<FJsonValue>> FormatEnum;
+	FormatEnum.Add(MakeShared<FJsonValueString>(TEXT("text")));
 	FormatEnum.Add(MakeShared<FJsonValueString>(TEXT("both")));
 	FormatEnum.Add(MakeShared<FJsonValueString>(TEXT("json")));
 	FormatEnum.Add(MakeShared<FJsonValueString>(TEXT("t3d")));
 	FormatProp->SetArrayField(TEXT("enum"), FormatEnum);
-	FormatProp->SetStringField(TEXT("description"), TEXT("Output format: 'json' for structured summary (default), 't3d' for Unreal text export, 'both' for both (includes T3D, opt-in for clipboard copy/paste use cases). Default: 'json'."));
+	FormatProp->SetStringField(TEXT("description"), TEXT("Output format: 'text' (default) compact per-graph text, 'json' structured summary, 't3d' Unreal text export, 'both' json plus t3d. Text lines: '<id> <title> fn=Class.Func|get=Var|set=Var|cast=Class|event=Name|{Alias} [pure]', then '  Pin <- id.Pin' (data source), '  Pin = value' (changed default), '  then -> id[.Pin]' (exec target). <id> is an 8-hex GUID prefix accepted by every node reference. Reroute nodes are left out, links run through them to the real pins. The same lines work as bp_apply_delta script. node_detail_level='full' adds positions, pin types, unchanged defaults, data outputs and reroute nodes."));
 	Properties->SetObjectField(TEXT("format"), FormatProp);
 
 	TSharedPtr<FJsonObject> DefaultsProp = MakeShared<FJsonObject>();
@@ -219,6 +200,18 @@ TSharedPtr<FJsonObject> ClaireonTool_GetBlueprintGraph::GetInputSchema() const
 			 "in the payload). A node matches if its node_title contains this substring, ignoring case."));
 	Properties->SetObjectField(TEXT("filter_title_contains"), FilterTitleProp);
 
+	TSharedPtr<FJsonObject> CommentProp = MakeShared<FJsonObject>();
+	CommentProp->SetStringField(TEXT("type"), TEXT("string"));
+	CommentProp->SetStringField(TEXT("description"),
+		TEXT("Read one block of a big graph: only the comments whose text contains this (ignoring case) and the nodes inside them."));
+	Properties->SetObjectField(TEXT("comment"), CommentProp);
+
+	TSharedPtr<FJsonObject> ChangedOnlyProp = MakeShared<FJsonObject>();
+	ChangedOnlyProp->SetStringField(TEXT("type"), TEXT("boolean"));
+	ChangedOnlyProp->SetStringField(TEXT("description"),
+		TEXT("Only the nodes added, rewired or with a changed default since Claireon last read, edited or laid out the graph, plus removed_nodes. The result counts as seen, the next call shows newer edits only."));
+	Properties->SetObjectField(TEXT("changed_only"), ChangedOnlyProp);
+
 	// offset - pagination over the filtered set.
 	TSharedPtr<FJsonObject> OffsetProp = MakeShared<FJsonObject>();
 	OffsetProp->SetStringField(TEXT("type"), TEXT("integer"));
@@ -273,15 +266,16 @@ IClaireonTool::FToolResult ClaireonTool_GetBlueprintGraph::Execute(const TShared
 
 	// format: 'json' (default) | 't3d' | 'both'. T3D output attaches a per-graph
 	// 't3d' field alongside (or instead of caring about) the JSON node dump.
-	FString Format = TEXT("json");
+	FString Format = TEXT("text");
 	if (Arguments->HasField(TEXT("format")))
 	{
 		Format = Arguments->GetStringField(TEXT("format")).ToLower();
-		if (Format != TEXT("json") && Format != TEXT("t3d") && Format != TEXT("both"))
+		if (Format != TEXT("text") && Format != TEXT("json") && Format != TEXT("t3d") && Format != TEXT("both"))
 		{
-			return MakeErrorResult(FString::Printf(TEXT("Invalid format: %s. Must be one of: json, t3d, both"), *Format));
+			return MakeErrorResult(FString::Printf(TEXT("Invalid format: %s. Must be one of: text, json, t3d, both"), *Format));
 		}
 	}
+	const bool bTextFormat = Format == TEXT("text");
 	const bool bIncludeT3D = (Format == TEXT("t3d") || Format == TEXT("both"));
 
 	// include_pin_defaults: when explicitly false, suppress default_value emission on
@@ -377,6 +371,16 @@ IClaireonTool::FToolResult ClaireonTool_GetBlueprintGraph::Execute(const TShared
 		FilterTitleContains = Arguments->GetStringField(TEXT("filter_title_contains"));
 	}
 
+	FString CommentFilter;
+	Arguments->TryGetStringField(TEXT("comment"), CommentFilter);
+	// Boxes of the matching comments, filled per graph
+	TArray<FIntRect> CommentBoxes;
+
+	bool bChangedOnly = false;
+	Arguments->TryGetBoolField(TEXT("changed_only"), bChangedOnly);
+	// Nodes edited since the remembered state, filled per graph
+	TSet<const UEdGraphNode*> EditedNodes;
+
 	int32 Offset = 0;
 	if (Arguments->HasField(TEXT("offset")))
 	{
@@ -428,8 +432,8 @@ IClaireonTool::FToolResult ClaireonTool_GetBlueprintGraph::Execute(const TShared
 	// filter_class / filter_title_contains predicate, composed with PassesNodeFilter via &&.
 	// Kept separate so the BFS path can tell "no extra filters requested" from "everything
 	// failed them" when deciding whether the post-BFS filter pass is needed at all.
-	const bool bHasExtraFilters = (FilterClass != nullptr) || !FilterTitleContains.IsEmpty();
-	auto PassesExtraFilters = [FilterClass, &FilterTitleContains](UEdGraphNode* Node) -> bool
+	const bool bHasExtraFilters = (FilterClass != nullptr) || !FilterTitleContains.IsEmpty() || !CommentFilter.IsEmpty() || bChangedOnly;
+	auto PassesExtraFilters = [FilterClass, &FilterTitleContains, &CommentFilter, &CommentBoxes, bChangedOnly, &EditedNodes](UEdGraphNode* Node) -> bool
 	{
 		if (!IsValid(Node)) { return false; }
 		if (IsValid(FilterClass) && !Node->GetClass()->IsChildOf(FilterClass)) { return false; }
@@ -437,6 +441,16 @@ IClaireonTool::FToolResult ClaireonTool_GetBlueprintGraph::Execute(const TShared
 			&& !GetNodeTitle(Node).Contains(FilterTitleContains, ESearchCase::IgnoreCase))
 		{
 			return false;
+		}
+		if (bChangedOnly && !EditedNodes.Contains(Node))
+		{
+			return false;
+		}
+		if (!CommentFilter.IsEmpty())
+		{
+			// A node counts as inside when its top left corner is in the box
+			const FIntPoint Corner(Node->NodePosX, Node->NodePosY);
+			return CommentBoxes.ContainsByPredicate([&Corner](const FIntRect& Box) { return Box.Contains(Corner); });
 		}
 		return true;
 	};
@@ -560,6 +574,37 @@ IClaireonTool::FToolResult ClaireonTool_GetBlueprintGraph::Execute(const TShared
 
 		// Build nodes array
 		TArray<TSharedPtr<FJsonValue>> NodesArray;
+
+		CommentBoxes.Reset();
+		for (const UEdGraphNode* Node : Graph->Nodes)
+		{
+			const UEdGraphNode_Comment* Comment = Cast<UEdGraphNode_Comment>(Node);
+			if (!CommentFilter.IsEmpty() && Comment && Comment->NodeComment.Contains(CommentFilter, ESearchCase::IgnoreCase))
+			{
+				CommentBoxes.Add(FIntRect(Comment->NodePosX, Comment->NodePosY, Comment->NodePosX + Comment->NodeWidth, Comment->NodePosY + Comment->NodeHeight));
+			}
+		}
+
+		// Edits since Claireon last saw the graph. Reading starts the record, changed_only moves it to now
+		if (bChangedOnly)
+		{
+			TArray<UEdGraphNode*> Edited;
+			int32 RemovedCount = 0;
+			if (!ClaireonBlueprintHelpers::FindEditedNodes(Graph, Edited, RemovedCount))
+			{
+				GraphObj->SetStringField(TEXT("changed_only"), TEXT("Not seen before, remembered now. The next changed_only call shows the edits from here."));
+			}
+			if (RemovedCount > 0)
+			{
+				GraphObj->SetNumberField(TEXT("removed_nodes"), RemovedCount);
+			}
+			EditedNodes.Reset();
+			for (const UEdGraphNode* Node : Edited)
+			{
+				EditedNodes.Add(Node);
+			}
+		}
+		ClaireonBlueprintHelpers::RememberGraphState(Graph, bChangedOnly);
 
 		// Determine which nodes to include (BFS anchor or linear scan)
 		TArray<UEdGraphNode*> NodesToProcess;
@@ -711,6 +756,20 @@ IClaireonTool::FToolResult ClaireonTool_GetBlueprintGraph::Execute(const TShared
 				}
 				if (!bAddedAny) { break; }
 			}
+		}
+
+		if (bTextFormat)
+		{
+			GraphObj->SetStringField(TEXT("text"), BuildGraphText(Graph, NodesToProcess, DetailLevel == TEXT("full"), bIncludePinDefaults));
+			GraphObj->SetNumberField(TEXT("node_count"), NodesToProcess.Num());
+			GraphObj->SetNumberField(TEXT("total_nodes_in_graph"), Graph->Nodes.Num());
+			if (TotalFiltered != NodesToProcess.Num())
+			{
+				GraphObj->SetNumberField(TEXT("total_filtered"), TotalFiltered);
+			}
+			TotalNodeCount += NodesToProcess.Num();
+			GraphsArray.Add(MakeShared<FJsonValueObject>(GraphObj));
+			continue;
 		}
 
 		for (UEdGraphNode* Node : NodesToProcess)
@@ -1031,11 +1090,11 @@ IClaireonTool::FToolResult ClaireonTool_GetBlueprintGraph::Execute(const TShared
 		{
 			SingleGraphName = GraphsToProcess[0]->GetName();
 		}
-		Summary = FString::Printf(TEXT("%s: %d nodes, %d connections"), *SingleGraphName, TotalNodeCount, TotalConnectionCount);
+		Summary = bTextFormat ? FString::Printf(TEXT("%s: %d nodes"), *SingleGraphName, TotalNodeCount) : FString::Printf(TEXT("%s: %d nodes, %d connections"), *SingleGraphName, TotalNodeCount, TotalConnectionCount);
 	}
 	else
 	{
-		Summary = FString::Printf(TEXT("%d graphs: %d nodes, %d connections"), GraphsArray.Num(), TotalNodeCount, TotalConnectionCount);
+		Summary = bTextFormat ? FString::Printf(TEXT("%d graphs: %d nodes"), GraphsArray.Num(), TotalNodeCount) : FString::Printf(TEXT("%d graphs: %d nodes, %d connections"), GraphsArray.Num(), TotalNodeCount, TotalConnectionCount);
 	}
 
 	FToolResult Result = MakeSuccessResult(Data, Summary);
@@ -1048,7 +1107,7 @@ IClaireonTool::FToolResult ClaireonTool_GetBlueprintGraph::Execute(const TShared
 		const bool bMemberReferenceOmitted =
 			!(DetailLevel == TEXT("full") || DetailLevel == TEXT("summary") || DetailLevel == TEXT("exec"));
 
-		if (bConnectivityOmitted || bPinDefaultsOmitted || bMemberReferenceOmitted)
+		if (!bTextFormat && (bConnectivityOmitted || bPinDefaultsOmitted || bMemberReferenceOmitted))
 		{
 			// Combine omissions into one hint, with individual flags so callers can request only what they need.
 			TArray<FString> Omissions;
@@ -1722,4 +1781,207 @@ FString ClaireonTool_GetBlueprintGraph::GetNodeTitle(const UEdGraphNode* Node)
 bool ClaireonTool_GetBlueprintGraph::IsValidDetailLevel(const FString& DetailLevel)
 {
 	return DetailLevel == TEXT("full") || DetailLevel == TEXT("summary") || DetailLevel == TEXT("outline") || DetailLevel == TEXT("exec");
+}
+
+FString ClaireonTool_GetBlueprintGraph::BuildGraphText(const UEdGraph* Graph, const TArray<UEdGraphNode*>& Nodes, bool bFull, bool bIncludeDefaults)
+{
+	// Short ids: 8 hex digits of the GUID, the full GUID only where two nodes share a prefix
+	TMap<const UEdGraphNode*, FString> Ids;
+	TMap<FString, int32> PrefixCount;
+	for (const UEdGraphNode* Node : Graph->Nodes)
+	{
+		if (IsValid(Node))
+		{
+			PrefixCount.FindOrAdd(Node->NodeGuid.ToString(EGuidFormats::Digits).Left(8))++;
+		}
+	}
+	auto IdOf = [&Ids, &PrefixCount](const UEdGraphNode* Node) -> FString
+	{
+		if (const FString* Found = Ids.Find(Node))
+		{
+			return *Found;
+		}
+		const FString Digits = Node->NodeGuid.ToString(EGuidFormats::Digits);
+		const int32* Count = PrefixCount.Find(Digits.Left(8));
+		return Ids.Add(Node, (Count && *Count > 1) ? Digits : Digits.Left(8));
+	};
+	auto PinRef = [&IdOf](const UEdGraphPin* Pin) -> FString
+	{
+		const UEdGraphNode* Owner = Pin->GetOwningNodeUnchecked();
+		return Owner ? IdOf(Owner) + TEXT(".") + Pin->PinName.ToString() : TEXT("?");
+	};
+	// The compact view leaves reroute nodes out, a link through them ends at the pins past them
+	const auto LinkEnds = [bFull](const UEdGraphPin* Linked)
+	{
+		TArray<const UEdGraphPin*> Ends;
+		TArray<const UEdGraphPin*> Pending = { Linked };
+		TSet<const UEdGraphNode*> Visited;
+		while (!Pending.IsEmpty())
+		{
+			const UEdGraphPin* Pin = Pending.Pop();
+			const UK2Node_Knot* Knot = bFull ? nullptr : Cast<UK2Node_Knot>(Pin->GetOwningNodeUnchecked());
+			if (!Knot)
+			{
+				Ends.Add(Pin);
+				continue;
+			}
+			bool bAlreadyVisited = false;
+			Visited.Add(Knot, &bAlreadyVisited);
+			if (bAlreadyVisited)
+			{
+				continue;
+			}
+			const UEdGraphPin* Far = Pin->Direction == EGPD_Input ? Knot->GetOutputPin() : Knot->GetInputPin();
+			for (const UEdGraphPin* Next : Far->LinkedTo)
+			{
+				if (Next)
+				{
+					Pending.Add(Next);
+				}
+			}
+		}
+		return Ends;
+	};
+
+	FString Out;
+	for (const UEdGraphNode* Node : Nodes)
+	{
+		if (!IsValid(Node) || (!bFull && Node->IsA<UK2Node_Knot>()))
+		{
+			continue;
+		}
+
+		if (const UEdGraphNode_Comment* Comment = Cast<UEdGraphNode_Comment>(Node))
+		{
+			Out += FString::Printf(TEXT("%s comment \"%s\""), *IdOf(Node), *Comment->NodeComment.Replace(TEXT("\n"), TEXT(" ")));
+			if (bFull)
+			{
+				Out += FString::Printf(TEXT(" @%d,%d %dx%d"), Node->NodePosX, Node->NodePosY, Comment->NodeWidth, Comment->NodeHeight);
+			}
+			Out += TEXT("\n");
+			continue;
+		}
+
+		FString Member;
+		if (const UK2Node_CallFunction* Call = Cast<UK2Node_CallFunction>(Node))
+		{
+			const FString Owner = Call->FunctionReference.IsSelfContext() ? TEXT("self") : GetNameSafe(Call->FunctionReference.GetMemberParentClass());
+			Member = FString::Printf(TEXT(" fn=%s.%s"), *Owner, *Call->FunctionReference.GetMemberName().ToString());
+		}
+		else if (const UK2Node_Variable* Var = Cast<UK2Node_Variable>(Node))
+		{
+			Member = FString::Printf(TEXT(" %s=%s"), Node->IsA<UK2Node_VariableSet>() ? TEXT("set") : TEXT("get"), *Var->VariableReference.GetMemberName().ToString());
+			if (!Var->VariableReference.IsSelfContext() && !Var->VariableReference.IsLocalScope())
+			{
+				Member += TEXT("@") + GetNameSafe(Var->VariableReference.GetMemberParentClass());
+			}
+		}
+		else if (const UK2Node_DynamicCast* CastNode = Cast<UK2Node_DynamicCast>(Node))
+		{
+			Member = TEXT(" cast=") + GetNameSafe(CastNode->TargetType.Get());
+		}
+		else if (const UK2Node_CustomEvent* CustomEvent = Cast<UK2Node_CustomEvent>(Node))
+		{
+			Member = TEXT(" custom_event=") + CustomEvent->CustomFunctionName.ToString();
+		}
+		else if (const UK2Node_Event* Event = Cast<UK2Node_Event>(Node))
+		{
+			Member = TEXT(" event=") + Event->EventReference.GetMemberName().ToString();
+		}
+		else if (const UK2Node_MacroInstance* Macro = Cast<UK2Node_MacroInstance>(Node))
+		{
+			Member = TEXT(" macro=") + GetNameSafe(Macro->GetMacroGraph());
+		}
+		else
+		{
+			const FString Alias = ClaireonBlueprintHelpers::GetNodeTypeAliasForClass(Node->GetClass());
+			Member = FString::Printf(TEXT(" {%s}"), Alias.IsEmpty() ? *Node->GetClass()->GetName() : *Alias);
+		}
+
+		Out += IdOf(Node) + TEXT(" ") + Node->GetNodeTitle(ENodeTitleType::ListView).ToString().Replace(TEXT("\n"), TEXT(" ")) + Member;
+		const UK2Node* K2Node = Cast<UK2Node>(Node);
+		if (K2Node && K2Node->IsNodePure())
+		{
+			Out += TEXT(" pure");
+		}
+		if (bFull)
+		{
+			Out += FString::Printf(TEXT(" @%d,%d"), Node->NodePosX, Node->NodePosY);
+		}
+		if (!Node->NodeComment.IsEmpty())
+		{
+			Out += TEXT(" // ") + Node->NodeComment.Replace(TEXT("\n"), TEXT(" "));
+		}
+		Out += TEXT("\n");
+
+		for (const UEdGraphPin* Pin : Node->Pins)
+		{
+			if (!Pin || Pin->bHidden)
+			{
+				continue;
+			}
+			const bool bExec = Pin->PinType.PinCategory == UEdGraphSchema_K2::PC_Exec;
+			const FString Type = bFull && !bExec ? TEXT(" : ") + GetPinTypeString(Pin) : FString();
+
+			TArray<FString> Links;
+			for (const UEdGraphPin* Direct : Pin->LinkedTo)
+			{
+				if (!Direct)
+				{
+					continue;
+				}
+				for (const UEdGraphPin* Linked : LinkEnds(Direct))
+				{
+					// Exec targets are almost always "execute", leave the pin name out then
+					const UEdGraphNode* LinkedOwner = Linked->GetOwningNodeUnchecked();
+					const bool bPlainExecTarget = bExec && LinkedOwner && Linked->PinName == UEdGraphSchema_K2::PN_Execute;
+					Links.AddUnique(bPlainExecTarget ? IdOf(LinkedOwner) : PinRef(Linked));
+				}
+			}
+
+			if (Pin->Direction == EGPD_Input)
+			{
+				if (bExec)
+				{
+					continue;
+				}
+				if (!Links.IsEmpty())
+				{
+					Out += FString::Printf(TEXT("  %s <- %s%s\n"), *Pin->PinName.ToString(), *FString::Join(Links, TEXT(", ")), *Type);
+					continue;
+				}
+				const bool bShowDefault = bIncludeDefaults && (bFull || !Pin->DoesDefaultValueMatchAutogenerated());
+				FString Value = bShowDefault ? Pin->GetDefaultAsString() : FString();
+				if (Value.Len() > 80)
+				{
+					Value = Value.Left(77) + TEXT("...");
+				}
+				if (!Value.IsEmpty())
+				{
+					Out += FString::Printf(TEXT("  %s = %s\n"), *Pin->PinName.ToString(), *Value);
+				}
+				else if (bFull)
+				{
+					Out += FString::Printf(TEXT("  %s%s\n"), *Pin->PinName.ToString(), *Type);
+				}
+			}
+			else if (bExec)
+			{
+				if (!Links.IsEmpty())
+				{
+					Out += FString::Printf(TEXT("  %s -> %s\n"), *Pin->PinName.ToString(), *FString::Join(Links, TEXT(", ")));
+				}
+				else if (bFull)
+				{
+					Out += FString::Printf(TEXT("  out %s\n"), *Pin->PinName.ToString());
+				}
+			}
+			else if (bFull)
+			{
+				Out += FString::Printf(TEXT("  out %s%s%s\n"), *Pin->PinName.ToString(), *Type,
+					Links.IsEmpty() ? TEXT("") : *(TEXT(" -> ") + FString::Join(Links, TEXT(", "))));
+			}
+		}
+	}
+	return Out;
 }

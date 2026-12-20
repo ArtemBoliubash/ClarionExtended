@@ -320,11 +320,30 @@ namespace ClaireonNodeTypeAlias
 			return;
 		}
 
+		// Registry names in any letter case
+		for (const ClaireonBlueprintNodeTypes::FNodeTypeInfo& Info : ClaireonBlueprintNodeTypes::GetRegistry())
+		{
+			if (NodeType.Equals(Info.Alias, ESearchCase::IgnoreCase))
+			{
+				Params->SetStringField(TEXT("node_type"), Info.Alias);
+				return;
+			}
+		}
+
 		UClass* Resolved = FindObject<UClass>(nullptr, *NodeType);
 		if (!IsValid(Resolved))
 		{
 			const FString WithPrefix = FString(TEXT("U")) + NodeType;
 			Resolved = FindObject<UClass>(nullptr, *WithPrefix);
+		}
+		// A node class name without its prefix, like DynamicCast or IfThenElse
+		if (!IsValid(Resolved) && !NodeType.Contains(TEXT("Node_")))
+		{
+			Resolved = FindFirstObject<UClass>(*(TEXT("K2Node_") + NodeType), EFindFirstObjectOptions::NativeFirst);
+			if (IsValid(Resolved))
+			{
+				NodeType = Resolved->GetName();
+			}
 		}
 		if (!IsValid(Resolved) && (NodeType.Contains(TEXT("Node_")) || NodeType.StartsWith(TEXT("/Script/"))))
 		{

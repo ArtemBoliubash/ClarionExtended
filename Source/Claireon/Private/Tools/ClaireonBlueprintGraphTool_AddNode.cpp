@@ -111,7 +111,8 @@ FString ClaireonBlueprintGraphTool_AddNode::GetDescription() const
     return TEXT("Add a node to the session's current graph, or to target_graph when supplied "
         "(CallFunction, VariableGet/Set, control flow, macros, delegates, and more). "
         "Pass auto_connect_from_cursor=true to route the new node's exec pin through the "
-        "cursor pin when compatible. Save every 1-3 nodes via bp_save. Accepts session_id "
+        "cursor pin when compatible. Several nodes or links at once go cheaper as one bp_apply_delta script. "
+        "Save every 1-3 nodes via bp_save. Accepts session_id "
         "or asset_path.");
 }
 
@@ -121,7 +122,7 @@ TSharedPtr<FJsonObject> ClaireonBlueprintGraphTool_AddNode::GetInputSchema() con
     Builder.AddString(TEXT("session_id"), TEXT("Session id from a prior open/create (or use asset_path to auto-open)."), false);
     Builder.AddString(TEXT("asset_path"), TEXT("Blueprint asset path (alternative to session_id)."), false);
     // target_graph selects an existing graph; graph_name names a new collapsed subgraph.
-    Builder.AddString(TEXT("target_graph"), TEXT("Name of the graph to add the node to. Omit to use the session's current graph. Supplying a different graph switches the session to it for this and subsequent calls, exactly as bp_switch_graph would; the switch is reported in the response."), false);
+    Builder.AddString(TEXT("graph_name"), TEXT("Name of the graph to add the node to (target_graph is the same). Omit to use the session's current graph. Supplying a different graph switches the session to it for this and subsequent calls, exactly as bp_switch_graph would; the switch is reported in the response."), false);
     Builder.AddString(TEXT("node_type"), TEXT("Node class alias or full name (e.g. CallFunction, AsyncAction, VariableGet, Branch, Sequence, Cast, MacroInstance, MultiGate, FormatText, SwitchGameplayTag, Composite, Timeline, ComponentBoundEvent, AddComponent, EventOverride, or a K2Node_* class name; unknown K2Node classes route through the Generic path)."), true);
     Builder.AddString(TEXT("function_name"), TEXT("Function name. REQUIRED for CallFunction/AsyncAction/CallParentFunction/EventOverride/CreateDelegate; used with function_class on Generic async-task subclasses to initialize proxy fields."));
     Builder.AddString(TEXT("function_class"), TEXT("Class that owns the function (for CallFunction/AsyncAction/Generic async nodes)."));
@@ -147,7 +148,8 @@ TSharedPtr<FJsonObject> ClaireonBlueprintGraphTool_AddNode::GetInputSchema() con
     Builder.AddObject(TEXT("node_properties"), TEXT("For Generic: reflection property bag applied before pin allocation (e.g. ProxyFactoryClass/ProxyFactoryFunctionName/ProxyClass for async-task nodes). Supports bool/int/float/string/name, class/enum/struct-type and asset-path object references, struct text values (e.g. FKey), and enum entries."));
     Builder.AddString(TEXT("input_action"), TEXT("For EnhancedInputAction (Generic path): object path of the UInputAction asset that gives the node its identity."));
     Builder.AddString(TEXT("key"), TEXT("For InputDebugKey/InputKey (Generic path): FKey name (e.g. 'F', 'Gamepad_FaceButton_Bottom')."));
-    Builder.AddString(TEXT("graph_name"), TEXT("For Composite/CollapsedGraph: name for the new collapsed subgraph."));
+    Builder.AddString(TEXT("target_graph"), TEXT("Same as graph_name."), false);
+    Builder.AddString(TEXT("subgraph_name"), TEXT("For Composite/CollapsedGraph: name for the new collapsed subgraph."));
     Builder.AddString(TEXT("format_text"), TEXT("For FormatText: the format string; {Argument} markers synthesize the argument pins."));
     Builder.AddArray(TEXT("tags"), TEXT("For SwitchGameplayTag: array of gameplay tag names, one case pin per tag."));
     Builder.AddArray(TEXT("user_defined_pins"), TEXT("For CustomEvent: array of {name, type} parameter pins (type uses the variable_type string grammar)."));
@@ -199,7 +201,11 @@ FToolResult ClaireonBlueprintGraphTool_AddNode::AddNode_Impl(
 	FString TargetGraphReport;
 	{
 		FString TargetGraphName;
-		if (Params->TryGetStringField(TEXT("target_graph"), TargetGraphName) && !TargetGraphName.IsEmpty())
+		if (!Params->TryGetStringField(TEXT("graph_name"), TargetGraphName) || TargetGraphName.IsEmpty())
+		{
+			Params->TryGetStringField(TEXT("target_graph"), TargetGraphName);
+		}
+		if (!TargetGraphName.IsEmpty())
 		{
 			UEdGraph* ResolvedTargetGraph = ClaireonBlueprintHelpers::FindGraphByName(Blueprint, TargetGraphName);
 			if (!IsValid(ResolvedTargetGraph))
@@ -233,8 +239,8 @@ FToolResult ClaireonBlueprintGraphTool_AddNode::AddNode_Impl(
 		}
 	};
 
-	ClaireonMacroShorthand::ResolveIfShorthand(Params);
 	ClaireonNodeTypeAlias::ResolveNodeTypeAlias(Params);
+	ClaireonMacroShorthand::ResolveIfShorthand(Params);
 
 	FString NodeType;
 	if (!Params->TryGetStringField(TEXT("node_type"), NodeType))
@@ -365,92 +371,6 @@ FToolResult ClaireonBlueprintGraphTool_AddNode::AddNode_Impl(
 		ResolutionWarnings.Append(R.Warnings);
 	}
 	// Inline branches below cover node types not yet absorbed by the factory.
-	else if (NodeType == TEXT("EventOverride"))
-	{
-		FString FunctionName;
-		if (!Params->TryGetStringField(TEXT("function_name"), FunctionName))
-		{
-			return MakeErrorResult(TEXT("Missing required field 'function_name' for EventOverride node"));
-		}
-
-		UClass* ParentClass = Blueprint->ParentClass;
-		ClaireonNameResolver::FNameResolveResult EventFuncResult;
-		UFunction* TargetFunc = IsValid(ParentClass)
-			? ClaireonNameResolver::ResolveFunctionName(ParentClass, FunctionName, EventFuncResult)
-			: nullptr;
-		UClass* EventSourceClass = ParentClass;
-
-		// Interface events: the overridden function may live on an implemented
-		// interface class rather than in the parent chain (BP interface function
-		// FNames can even carry spaces, e.g. 'Empower Ability'). Search each
-		// implemented interface on a parent-chain miss.
-		if (!IsValid(TargetFunc))
-		{
-			for (const FBPInterfaceDescription& IfaceDesc : Blueprint->ImplementedInterfaces)
-			{
-				UClass* IfaceClass = IfaceDesc.Interface.Get();
-				if (!IsValid(IfaceClass))
-				{
-					continue;
-				}
-				ClaireonNameResolver::FNameResolveResult IfaceResult;
-				if (UFunction* IfaceFunc = ClaireonNameResolver::ResolveFunctionName(IfaceClass, FunctionName, IfaceResult); IsValid(IfaceFunc))
-				{
-					TargetFunc = IfaceFunc;
-					EventSourceClass = IfaceClass;
-					if (!IfaceResult.ResolutionNote.IsEmpty())
-					{
-						ResolutionWarnings.Add(IfaceResult.ResolutionNote);
-					}
-					break;
-				}
-			}
-		}
-
-		if (!IsValid(TargetFunc))
-		{
-			return MakeErrorResult(EventFuncResult.Error.IsEmpty()
-					? FString::Printf(TEXT("Function '%s' not found: Blueprint has no parent class"), *FunctionName)
-					: FString::Printf(TEXT("%s (also searched %d implemented interface(s))"),
-						*EventFuncResult.Error, Blueprint->ImplementedInterfaces.Num()));
-		}
-		if (!EventFuncResult.ResolutionNote.IsEmpty())
-		{
-			ResolutionWarnings.Add(EventFuncResult.ResolutionNote);
-		}
-
-		if (!TargetFunc->HasAnyFunctionFlags(FUNC_BlueprintEvent))
-		{
-			return MakeErrorResult(FString::Printf(
-				TEXT("Function '%s' is not a BlueprintNativeEvent or BlueprintImplementableEvent"),
-				*TargetFunc->GetName()));
-		}
-
-		// Diagnostic: recommend add_function_override for BlueprintNativeEvent functions
-		if (TargetFunc->HasAnyFunctionFlags(FUNC_Native))
-		{
-			return MakeErrorResult(FString::Printf(
-				TEXT("Function '%s' is a BlueprintNativeEvent. Use the add_function_override operation instead of EventOverride node_type."),
-				*TargetFunc->GetName()));
-		}
-
-		// Check for existing override
-		UK2Node_Event* ExistingOverride = FBlueprintEditorUtils::FindOverrideForFunction(
-			Blueprint, EventSourceClass, TargetFunc->GetFName());
-		if (IsValid(ExistingOverride))
-		{
-			return MakeErrorResult(FString::Printf(
-				TEXT("Override for '%s' already exists (node GUID: %s)"),
-				*TargetFunc->GetName(), *ExistingOverride->NodeGuid.ToString()));
-		}
-
-		UK2Node_Event* EventNode = NewObject<UK2Node_Event>(Graph);
-		EventNode->EventReference.SetExternalMember(TargetFunc->GetFName(), EventSourceClass);
-		EventNode->bOverrideFunction = true;
-
-		NewNode = EventNode;
-		NodeDescription = FString::Printf(TEXT("Event Override: %s"), *TargetFunc->GetName());
-	}
 	else if (NodeType == TEXT("FunctionEntry"))
 	{
 		// Find-or-return on the function's entry node (function graphs always have exactly one).

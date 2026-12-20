@@ -55,7 +55,7 @@ TSharedPtr<FJsonObject> Cl622SearchSpec_LoadCatalog()
 	static FDateTime CachedMTime = FDateTime::MinValue();
 	static FString CachedPath;
 
-	TSharedPtr<IPlugin> Plugin = IPluginManager::Get().FindPlugin(TEXT("Claireon"));
+	TSharedPtr<IPlugin> Plugin = IPluginManager::Get().FindPlugin(TEXT("ClarionExtended"));
 	if (!Plugin.IsValid())
 	{
 		return nullptr;

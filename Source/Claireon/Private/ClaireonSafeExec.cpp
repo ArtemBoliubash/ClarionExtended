@@ -97,6 +97,11 @@ FString ClaireonSafeExec::ValidateArgumentsAgainstSchema(
 		{
 			continue;
 		}
+		// Every bp tool with a session picks its graph by graph_name, the session base handles it
+		if ((Key == TEXT("graph_name") || Key == TEXT("target_graph")) && Tool->GetCategory() == TEXT("bp") && Properties->HasField(TEXT("session_id")))
+		{
+			continue;
+		}
 		Unknown.Add(Key);
 	}
 

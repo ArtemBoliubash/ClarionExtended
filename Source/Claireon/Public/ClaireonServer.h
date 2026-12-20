@@ -279,6 +279,9 @@ private:
 		FString SourcePath;
 	};
 
+	/** True while a client sent a request recently, keeps the editor from throttling */
+	bool IsClientActive() const;
+
 	/** HTTP request handlers */
 	bool HandlePostRequest(const FHttpServerRequest& Request, const FHttpResultCallback& OnComplete);
 	bool HandleGetRequest(const FHttpServerRequest& Request, const FHttpResultCallback& OnComplete);

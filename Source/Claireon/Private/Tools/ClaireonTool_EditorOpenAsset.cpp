@@ -12,7 +12,6 @@
 #include "Dom/JsonValue.h"
 #include "Editor.h"
 #include "Subsystems/AssetEditorSubsystem.h"
-#include "Containers/Ticker.h"
 
 FString ClaireonTool_EditorOpenAsset::GetOperation() const { return TEXT("open_asset"); }
 
@@ -23,9 +22,9 @@ FString ClaireonTool_EditorOpenAsset::GetCategory() const
 
 FString ClaireonTool_EditorOpenAsset::GetDescription() const
 {
-	return TEXT("Open the asset editor for one or more assets (asset_path takes a single string or an array). Acts "
-		"immediately on the editor, using deferred execution to avoid the crash from calling "
-		"AssetEditorSubsystem inline. Opens no Claireon editing session -- use the per-domain *_open tools "
+	return TEXT("Open the asset editor for one or more assets (asset_path takes a single string or an array), right away so the next "
+		"call can use it. "
+		"Opens no Claireon editing session -- use the per-domain *_open tools "
 		"when you intend to edit.");
 }
 
@@ -101,7 +100,7 @@ IClaireonTool::FToolResult ClaireonTool_EditorOpenAsset::Execute(const TSharedPt
 		}
 	}
 
-	// Validate all assets exist before deferring
+	// Validate all assets exist before opening
 	IAssetRegistry& AssetRegistry = FModuleManager::LoadModuleChecked<FAssetRegistryModule>(TEXT("AssetRegistry")).Get();
 	TArray<FString> ValidPaths;
 	TArray<FString> InvalidPaths;
@@ -124,28 +123,23 @@ IClaireonTool::FToolResult ClaireonTool_EditorOpenAsset::Execute(const TSharedPt
 		return MakeErrorResult(FString::Printf(TEXT("No valid assets found: %s"), *FString::Join(InvalidPaths, TEXT(", "))));
 	}
 
-	// Defer the editor open to next tick to avoid crashes in FMRUList::AddMRUItem
-	FTSTicker::GetCoreTicker().AddTicker(
-		FTickerDelegate::CreateLambda([ValidPaths](float)
+	// Opened right away, so a later call in the same python_execute finds the editor
+	UAssetEditorSubsystem* Subsystem = GEditor->GetEditorSubsystem<UAssetEditorSubsystem>();
+	if (!IsValid(Subsystem))
+	{
+		return MakeErrorResult(TEXT("Asset editor subsystem not available"));
+	}
+	for (const FString& Path : ValidPaths)
+	{
+		UObject* Asset = LoadObject<UObject>(nullptr, *Path);
+		if (IsValid(Asset))
 		{
-			UAssetEditorSubsystem* Subsystem = GEditor->GetEditorSubsystem<UAssetEditorSubsystem>();
-			if (IsValid(Subsystem))
-			{
-				for (const FString& Path : ValidPaths)
-				{
-					UObject* Asset = LoadObject<UObject>(nullptr, *Path);
-					if (IsValid(Asset))
-					{
-						Subsystem->OpenEditorForAsset(Asset);
-					}
-				}
-			}
-			return false; // one-shot
-		}), 0.0f);
+			Subsystem->OpenEditorForAsset(Asset);
+		}
+	}
 
-	// Build result
 	TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
-	Data->SetStringField(TEXT("status"), TEXT("deferred"));
+	Data->SetStringField(TEXT("status"), TEXT("opened"));
 
 	TArray<TSharedPtr<FJsonValue>> OpenedArray;
 	for (const FString& Path : ValidPaths)
@@ -154,7 +148,7 @@ IClaireonTool::FToolResult ClaireonTool_EditorOpenAsset::Execute(const TSharedPt
 	}
 	Data->SetArrayField(TEXT("assets"), OpenedArray);
 
-	FString Summary = FString::Printf(TEXT("Opening %d asset editor(s) — deferred to next tick"), ValidPaths.Num());
+	FString Summary = FString::Printf(TEXT("Opened %d asset editor(s)"), ValidPaths.Num());
 	if (InvalidPaths.Num() > 0)
 	{
 		Summary += FString::Printf(TEXT(". %d asset(s) not found: %s"), InvalidPaths.Num(), *FString::Join(InvalidPaths, TEXT(", ")));

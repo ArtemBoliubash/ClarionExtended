@@ -4,6 +4,8 @@
 #include "ClaireonBlueprintNodeFactory.h"
 #include "ClaireonBlueprintHelpers.h"
 #include "ClaireonNameResolver.h"
+#include "ClaireonBlueprintNodeTypeRegistry.h"
+#include "ClaireonToolSearchIndex.h"
 #include "GameplayTask.h"
 #include "Abilities/Tasks/AbilityTask.h"
 #include "ClaireonLog.h"
@@ -911,7 +913,7 @@ namespace ClaireonBlueprintNodeFactory
 		else if (NodeType == TEXT("Cast"))
 		{
 			FString TargetClass;
-			if (!Params->TryGetStringField(TEXT("target_class"), TargetClass))
+			if (!Params->TryGetStringField(TEXT("target_class"), TargetClass) && !Params->TryGetStringField(TEXT("target_type"), TargetClass))
 			{
 				Out.Error = TEXT("Cast: missing required field 'target_class'");
 				return Out;
@@ -991,6 +993,88 @@ namespace ClaireonBlueprintNodeFactory
 			N->CustomFunctionName = FName(*EventName);
 			NewNode = N;
 			Desc = FString::Printf(TEXT("Custom Event: %s"), *EventName);
+		}
+		else if (NodeType == TEXT("EventOverride"))
+		{
+			FString FunctionName;
+			if (!Params->TryGetStringField(TEXT("function_name"), FunctionName))
+			{
+				Out.Error = TEXT("EventOverride: missing required field 'function_name'");
+				return Out;
+			}
+
+			UClass* ParentClass = Blueprint->ParentClass;
+			ClaireonNameResolver::FNameResolveResult EventFuncResult;
+			UFunction* TargetFunc = IsValid(ParentClass)
+				? ClaireonNameResolver::ResolveFunctionName(ParentClass, FunctionName, EventFuncResult)
+				: nullptr;
+			UClass* EventSourceClass = ParentClass;
+
+			// Interface events live on an implemented interface rather than in the parent chain
+			if (!IsValid(TargetFunc))
+			{
+				for (const FBPInterfaceDescription& IfaceDesc : Blueprint->ImplementedInterfaces)
+				{
+					UClass* IfaceClass = IfaceDesc.Interface.Get();
+					if (!IsValid(IfaceClass))
+					{
+						continue;
+					}
+					ClaireonNameResolver::FNameResolveResult IfaceResult;
+					if (UFunction* IfaceFunc = ClaireonNameResolver::ResolveFunctionName(IfaceClass, FunctionName, IfaceResult); IsValid(IfaceFunc))
+					{
+						TargetFunc = IfaceFunc;
+						EventSourceClass = IfaceClass;
+						if (!IfaceResult.ResolutionNote.IsEmpty())
+						{
+							Out.Warnings.Add(IfaceResult.ResolutionNote);
+						}
+						break;
+					}
+				}
+			}
+
+			if (!IsValid(TargetFunc))
+			{
+				Out.Error = EventFuncResult.Error.IsEmpty()
+					? FString::Printf(TEXT("Function '%s' not found: Blueprint has no parent class"), *FunctionName)
+					: FString::Printf(TEXT("%s (also searched %d implemented interface(s))"),
+						*EventFuncResult.Error, Blueprint->ImplementedInterfaces.Num());
+				return Out;
+			}
+			if (!EventFuncResult.ResolutionNote.IsEmpty())
+			{
+				Out.Warnings.Add(EventFuncResult.ResolutionNote);
+			}
+
+			if (!TargetFunc->HasAnyFunctionFlags(FUNC_BlueprintEvent))
+			{
+				Out.Error = FString::Printf(TEXT("Function '%s' is not a BlueprintNativeEvent or BlueprintImplementableEvent"),
+					*TargetFunc->GetName());
+				return Out;
+			}
+			if (TargetFunc->HasAnyFunctionFlags(FUNC_Native))
+			{
+				Out.Error = FString::Printf(
+					TEXT("Function '%s' is a BlueprintNativeEvent. Use the add_function_override operation instead of EventOverride node_type."),
+					*TargetFunc->GetName());
+				return Out;
+			}
+
+			UK2Node_Event* ExistingOverride = FBlueprintEditorUtils::FindOverrideForFunction(
+				Blueprint, EventSourceClass, TargetFunc->GetFName());
+			if (IsValid(ExistingOverride))
+			{
+				Out.Error = FString::Printf(TEXT("Override for '%s' already exists (node GUID: %s), use that node"),
+					*TargetFunc->GetName(), *ExistingOverride->NodeGuid.ToString());
+				return Out;
+			}
+
+			UK2Node_Event* EventNode = NewObject<UK2Node_Event>(Graph);
+			EventNode->EventReference.SetExternalMember(TargetFunc->GetFName(), EventSourceClass);
+			EventNode->bOverrideFunction = true;
+			NewNode = EventNode;
+			Desc = FString::Printf(TEXT("Event Override: %s"), *TargetFunc->GetName());
 		}
 		else if (NodeType == TEXT("Knot"))
 		{
@@ -1214,7 +1298,7 @@ namespace ClaireonBlueprintNodeFactory
 			Graph->AddNode(N, false, false);
 			N->PostPlacedNewNode();
 			FString SubgraphName;
-			if (Params->TryGetStringField(TEXT("graph_name"), SubgraphName) && !SubgraphName.IsEmpty() && N->BoundGraph)
+			if (Params->TryGetStringField(TEXT("subgraph_name"), SubgraphName) && !SubgraphName.IsEmpty() && N->BoundGraph)
 			{
 				FBlueprintEditorUtils::RenameGraph(N->BoundGraph, SubgraphName);
 			}
@@ -1466,7 +1550,24 @@ namespace ClaireonBlueprintNodeFactory
 			Out.Error = FString::Printf(
 				TEXT("Unsupported node_type '%s' in factory. Use 'Generic' with 'class_name' for custom types, "
 				     "or bp_add_node for typed support not yet in the factory "
-				     "(SpawnActor variants, Delegate nodes, Timeline, EventOverride)."), *NodeType);
+				     "(SpawnActor variants, Delegate nodes, Timeline)."), *NodeType);
+			// Registry names sharing a part with the typo, or one or two letters off from it or from their start
+			TArray<FString> Close;
+			const FString Typed = NodeType.ToLower();
+			for (const ClaireonBlueprintNodeTypes::FNodeTypeInfo& Info : ClaireonBlueprintNodeTypes::GetRegistry())
+			{
+				const FString Alias = FString(Info.Alias).ToLower();
+				const bool bNear = FClaireonToolSearchIndex::DistanceBounded(Typed, Alias, 2) <= 2
+					|| FClaireonToolSearchIndex::DistanceBounded(Typed, Alias.Left(Typed.Len() + 1), 1) <= 1;
+				if (Close.Num() < 3 && (bNear || Alias.Contains(Typed) || Typed.Contains(Alias)))
+				{
+					Close.Add(Info.Alias);
+				}
+			}
+			if (!Close.IsEmpty())
+			{
+				Out.Error += FString::Printf(TEXT(" Did you mean: %s? bp_list_node_types lists all."), *FString::Join(Close, TEXT(", ")));
+			}
 			return Out;
 		}
 

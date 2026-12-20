@@ -26,6 +26,9 @@
 #include "Framework/Application/SlateApplication.h"
 #include "Kismet2/KismetEditorUtilities.h"
 #include "ScopedTransaction.h"
+#include "BlueprintEditor.h"
+#include "BlueprintEditorModule.h"
+#include "Subsystems/AssetEditorSubsystem.h"
 #include "TimerManager.h"
 #if WITH_BLUEPRINT_ASSIST
 #include "BlueprintAssistTabHandler.h"
@@ -146,11 +149,19 @@ bool ClaireonBlueprintGraphTool_Format::GetSummaryAggregationSpec(TArray<FClaire
 
 FString ClaireonBlueprintGraphTool_Format::GetDescription() const
 {
+#if !WITH_BLUEPRINT_ASSIST
+    return TEXT("Arrange a Blueprint graph with the Epic layered layout (exec chains on rows, inputs left of their "
+                "reader). By default only the nodes added or rewired since the session opened or the last format "
+                "are laid out, as one piece that keeps its place and pushes covered nodes right. whole_graph=true "
+                "arranges the whole graph, island_guids (node GUID or >=8-hex prefix) only those islands. "
+                "graph_name picks the graph.");
+#else
     return TEXT("Format a Blueprint graph ONE ISLAND AT A TIME, so laying out one connected component "
                 "never moves or rewires another. island_guids picks which; omit for all. Reports coverage "
                 "(format_status) and mutation (mutation_state) as two independent axes, plus a per-island "
                 "row. Singletons and comment-spanning islands are skipped by policy. Needs the live editor "
                 "window this session is bound to.");
+#endif
 }
 
 TSharedPtr<FJsonObject> ClaireonBlueprintGraphTool_Format::GetInputSchema() const
@@ -160,7 +171,10 @@ TSharedPtr<FJsonObject> ClaireonBlueprintGraphTool_Format::GetInputSchema() cons
     Builder.AddString(TEXT("asset_path"), TEXT("Blueprint asset path (alternative to session_id)."), false);
     Builder.AddString(TEXT("graph_name"), TEXT("Graph to format. Omit to use the session cursor's current graph."), false);
     Builder.AddArray(TEXT("island_guids"), TEXT("Islands to format, each named by its representative GUID or by ANY member GUID (full GUID or >=8-hex prefix). Omit to request every island in the graph. Coverage is always reported over this requested set."), false);
+    Builder.AddBoolean(TEXT("whole_graph"), TEXT("Without BlueprintAssist only: arrange the whole graph instead of only the nodes changed since the session opened or the last format. Default false."), false);
     Builder.AddBoolean(TEXT("report_delta"), TEXT("Return the per-island report alone instead of the session state. A post-format report, not a dry run -- nothing is rolled back."), false);
+    Builder.AddBoolean(TEXT("keep_reroutes"), TEXT("Without BlueprintAssist only: keep reroute nodes. Default false, reroute nodes in the arranged graph or islands are removed and their wires connected directly before layout."), false);
+    Builder.AddBoolean(TEXT("keep_shared_getters"), TEXT("Without BlueprintAssist only: keep shared getters. Default false, a function input or a pure node fed only by variable gets that is read by several nodes is replaced with its own copy next to each reader, so long wires do not cross the graph. Behavior is unchanged, pure nodes are evaluated per reader anyway."), false);
     Builder.AddString(TEXT("response_mode"), TEXT("Response verbosity: 'full' | 'changed' | 'status' (default 'changed')."));
     return Builder.Build();
 }
@@ -605,11 +619,104 @@ FToolResult ClaireonBlueprintGraphTool_Format::Execute(const TSharedPtr<FJsonObj
     }
 
 #if !WITH_BLUEPRINT_ASSIST
-    // Without BA, refuse before compiling or executing BA-specific code.
-    return MakeErrorResult(TEXT(
-        "bp_format requires the BlueprintAssist plugin, which is not present in this build. "
-        "There is deliberately no fallback layout: the previous built-in layout positioned exec "
-        "nodes only and left data nodes untouched, producing worse graphs than doing nothing."));
+    // Without BA, use the Epic layered layout, it needs no editor widgets
+    FString LayeredGraphName;
+    if (Params.IsValid() && Params->TryGetStringField(TEXT("graph_name"), LayeredGraphName) && !LayeredGraphName.IsEmpty())
+    {
+        Graph = ClaireonBlueprintHelpers::FindGraphByName(Blueprint, LayeredGraphName);
+        if (!IsValid(Graph))
+        {
+            return MakeErrorResult(FString::Printf(TEXT("No graph named '%s' on this Blueprint."), *LayeredGraphName));
+        }
+    }
+
+    bool bKeepReroutes = false;
+    bool bKeepSharedGetters = false;
+    if (Params.IsValid())
+    {
+        Params->TryGetBoolField(TEXT("keep_reroutes"), bKeepReroutes);
+        Params->TryGetBoolField(TEXT("keep_shared_getters"), bKeepSharedGetters);
+    }
+
+    TArray<UEdGraphNode*> IslandNodes;
+    const TArray<TSharedPtr<FJsonValue>>* IslandGuids = nullptr;
+    if (Params.IsValid() && Params->TryGetArrayField(TEXT("island_guids"), IslandGuids) && IslandGuids)
+    {
+        for (const TSharedPtr<FJsonValue>& GuidValue : *IslandGuids)
+        {
+            const FString Prefix = GuidValue.IsValid() ? GuidValue->AsString().Replace(TEXT("-"), TEXT("")).ToUpper() : FString();
+            UEdGraphNode* Found = nullptr;
+            for (UEdGraphNode* Node : Graph->Nodes)
+            {
+                if (IsValid(Node) && !Prefix.IsEmpty() && Node->NodeGuid.ToString(EGuidFormats::Digits).StartsWith(Prefix))
+                {
+                    Found = Node;
+                    break;
+                }
+            }
+            if (!Found)
+            {
+                return MakeErrorResult(FString::Printf(TEXT("island_guids: no node matches '%s' in graph '%s'."),
+                    GuidValue.IsValid() ? *GuidValue->AsString() : TEXT(""), *Graph->GetName()));
+            }
+            IslandNodes.Add(Found);
+        }
+    }
+
+    bool bWholeGraph = false;
+    if (Params.IsValid())
+    {
+        Params->TryGetBoolField(TEXT("whole_graph"), bWholeGraph);
+    }
+    // A graph Claireon has no record of is new and laid out whole
+    TArray<UEdGraphNode*> Changed;
+    if (!bWholeGraph && IslandNodes.IsEmpty() && !ClaireonBlueprintHelpers::FindChangedNodes(Graph, Changed))
+    {
+        bWholeGraph = true;
+    }
+    if (!bWholeGraph && IslandNodes.IsEmpty() && Changed.IsEmpty())
+    {
+        Data->Cursor.LastOperationStatus = FString::Printf(TEXT("Nothing changed in graph '%s' since the session opened or the last format, pass whole_graph=true to arrange all of it"), *Graph->GetName());
+        return BuildStateResponse(SessionId, Data);
+    }
+
+    {
+        const FScopedTransaction Transaction(LOCTEXT("ClaireonFormatLayered", "[Claireon] Arrange Graph Layered"));
+        FString LayoutError;
+        bool bLaidOut = true;
+        if (!bWholeGraph && IslandNodes.IsEmpty())
+        {
+            ClaireonBlueprintHelpers::AutoLayoutNodes(Graph, Changed);
+        }
+        else if (IslandNodes.IsEmpty())
+        {
+            bLaidOut = ClaireonBlueprintHelpers::ArrangeGraphLayered(Graph, nullptr, !bKeepReroutes, !bKeepSharedGetters, LayoutError);
+        }
+        for (UEdGraphNode* IslandNode : IslandNodes)
+        {
+            bLaidOut = bLaidOut && ClaireonBlueprintHelpers::ArrangeGraphLayered(Graph, IslandNode, !bKeepReroutes, !bKeepSharedGetters, LayoutError);
+        }
+        if (!bLaidOut)
+        {
+            return MakeErrorResult(FString::Printf(TEXT("Layered layout failed: %s"), *LayoutError));
+        }
+    }
+    ClaireonBlueprintHelpers::RememberGraphState(Graph, true);
+    FBlueprintEditorUtils::MarkBlueprintAsModified(Blueprint);
+    Graph->NotifyGraphChanged();
+    if (!IslandNodes.IsEmpty())
+    {
+        Data->Cursor.LastOperationStatus = FString::Printf(TEXT("Arranged %d island(s) of graph '%s' with the layered layout"), IslandNodes.Num(), *Graph->GetName());
+    }
+    else if (!bWholeGraph)
+    {
+        Data->Cursor.LastOperationStatus = FString::Printf(TEXT("Arranged %d changed node(s) of graph '%s' in place"), Changed.Num(), *Graph->GetName());
+    }
+    else
+    {
+        Data->Cursor.LastOperationStatus = FString::Printf(TEXT("Arranged graph '%s' with the layered layout"), *Graph->GetName());
+    }
+    return BuildStateResponse(SessionId, Data);
 #else
     FString RequestedGraphName;
     if (Params.IsValid() && Params->TryGetStringField(TEXT("graph_name"), RequestedGraphName)
@@ -1402,6 +1509,22 @@ FToolResult ClaireonBlueprintGraphTool_Format::Execute(const TSharedPtr<FJsonObj
             }
         }
 
+        // BlueprintAssist is the primary formatter, but its selective pass can leave
+        // exec rows split when a downstream node has competing branch inputs. Run
+        // Claireon's measured layered solver on this same island after BA settles;
+        // keep existing reroute nodes and shared getters in place.
+        if (StableRounds >= RequiredStableRounds)
+        {
+            FString ExecAlignmentError;
+            if (!ClaireonBlueprintHelpers::ArrangeGraphLayered(
+                    Graph, Live[0], /*bRemoveReroutes=*/false, /*bSpreadGetters=*/false, ExecAlignmentError))
+            {
+                UE_LOG(LogClaireon, Warning,
+                    TEXT("bp_format: post-BA layered alignment failed for %s in %s: %s"),
+                    *FMT_Guid(Island.Representative), *Graph->GetName(), *ExecAlignmentError);
+            }
+        }
+
         // Close the island transaction before anything below may undo it.
         IslandTransaction.Reset();
 
@@ -1807,6 +1930,9 @@ FToolResult ClaireonBlueprintGraphTool_Format::Execute(const TSharedPtr<FJsonObj
 
 FString ClaireonBlueprintGraphTool_Format::GetFullDescription() const
 {
+#if !WITH_BLUEPRINT_ASSIST
+    return GetDescription();
+#else
     return TEXT(
         "Lays out a Blueprint graph using BlueprintAssist, which places data nodes and "
         "reroute lanes as well as exec flow. REQUIRES an interactive editor with the "
@@ -1870,6 +1996,7 @@ FString ClaireonBlueprintGraphTool_Format::GetFullDescription() const
         "the round sequence. Read the judgement rules before restructuring on the strength of a "
         "lint delta: instructions_read(\"blueprint-authoring\") or "
         "claireon://instructions/blueprint-authoring.");
+#endif
 }
 
 FString ClaireonBlueprintGraphTool_Format::GetExampleUsage() const
@@ -1877,5 +2004,121 @@ FString ClaireonBlueprintGraphTool_Format::GetExampleUsage() const
     return TEXT("bp_format session_id=\"...\"  |  bp_format asset_path=\"/Game/BP/MyActor\"  |  "
                 "bp_format session_id=\"...\" island_guids=[\"A1B2C3D4\"] report_delta=true");
 }
+
+// The graph in front of the Blueprint editor activated last, or of the one for AssetPath. An
+// editor that never had focus shows its first event graph
+static UEdGraph* ClaireonFindFrontGraph(const FString& AssetPath, TSharedPtr<FBlueprintEditor>& OutEditor)
+{
+    if (!GEditor)
+    {
+        return nullptr;
+    }
+    UAssetEditorSubsystem* AssetEditors = GEditor->GetEditorSubsystem<UAssetEditorSubsystem>();
+    if (!AssetEditors)
+    {
+        return nullptr;
+    }
+    TArray<UObject*> Candidates = AssetEditors->GetAllEditedAssets();
+    if (!AssetPath.IsEmpty())
+    {
+        UBlueprint* Requested = LoadObject<UBlueprint>(nullptr, *AssetPath);
+        if (!Requested)
+        {
+            UE_LOG(LogTemp, Warning, TEXT("[Claireon] No Blueprint at '%s'"), *AssetPath);
+            return nullptr;
+        }
+        FKismetEditorUtilities::GetIBlueprintEditorForObject(Requested, /*bOpenEditor=*/true);
+        Candidates = {Requested};
+    }
+    double LastActivation = -1.0;
+    for (UObject* Asset : Candidates)
+    {
+        UBlueprint* Candidate = Cast<UBlueprint>(Asset);
+        if (!Candidate)
+        {
+            continue;
+        }
+        TSharedPtr<IBlueprintEditor> Editor = FKismetEditorUtilities::GetIBlueprintEditorForObject(Candidate, /*bOpenEditor=*/false);
+        if (!Editor.IsValid())
+        {
+            continue;
+        }
+        TSharedPtr<FBlueprintEditor> BlueprintEditor = StaticCastSharedPtr<FBlueprintEditor>(Editor);
+        if (BlueprintEditor->GetLastActivationTime() > LastActivation)
+        {
+            LastActivation = BlueprintEditor->GetLastActivationTime();
+            OutEditor = BlueprintEditor;
+        }
+    }
+    if (!OutEditor.IsValid())
+    {
+        return nullptr;
+    }
+    if (UEdGraph* Focused = OutEditor->GetFocusedGraph())
+    {
+        return Focused;
+    }
+    UBlueprint* Blueprint = OutEditor->GetBlueprintObj();
+    if (!Blueprint || Blueprint->UbergraphPages.IsEmpty())
+    {
+        return nullptr;
+    }
+    return Blueprint->UbergraphPages[0];
+}
+
+// Formats the graph in front of the last active Blueprint editor, args: [/Game/Path] keep_reroutes keep_getters
+static void ClaireonFormatFocusedGraph(const TArray<FString>& Args)
+{
+    const bool bKeepReroutes = Args.Contains(TEXT("keep_reroutes"));
+    const bool bKeepGetters = Args.Contains(TEXT("keep_getters"));
+    const FString* AssetPath = Args.FindByPredicate([](const FString& Arg) { return Arg.StartsWith(TEXT("/")); });
+
+    TSharedPtr<FBlueprintEditor> Editor;
+    UEdGraph* Graph = ClaireonFindFrontGraph(AssetPath ? *AssetPath : FString(), Editor);
+    if (!Graph)
+    {
+        UE_LOG(LogTemp, Warning, TEXT("[Claireon] FormatGraph: no open Blueprint graph"));
+        return;
+    }
+
+    FString LayoutError;
+    {
+        const FScopedTransaction Transaction(LOCTEXT("ClaireonFormatConsole", "[Claireon] Arrange Graph Layered"));
+        if (!ClaireonBlueprintHelpers::ArrangeGraphLayered(Graph, nullptr, !bKeepReroutes, !bKeepGetters, LayoutError))
+        {
+            UE_LOG(LogTemp, Warning, TEXT("[Claireon] FormatGraph: %s"), *LayoutError);
+        }
+    }
+    ClaireonBlueprintHelpers::RememberGraphState(Graph, true);
+    FBlueprintEditorUtils::MarkBlueprintAsModified(Editor->GetBlueprintObj());
+    Graph->NotifyGraphChanged();
+}
+
+static FAutoConsoleCommand GClaireonFormatGraphCommand(
+    TEXT("Claireon.FormatGraph"),
+    TEXT("Lay out the graph open in the last active Blueprint editor. Optional args: /Game/Path/To/BP keep_reroutes keep_getters"),
+    FConsoleCommandWithArgsDelegate::CreateStatic(&ClaireonFormatFocusedGraph));
+
+// Moves the view of the focused graph, args: X Y Zoom, the point lands at the top left of the panel
+static void ClaireonViewFocusedGraph(const TArray<FString>& Args)
+{
+    TSharedPtr<FBlueprintEditor> Editor;
+    UEdGraph* Graph = ClaireonFindFrontGraph(FString(), Editor);
+    if (!Graph || Args.Num() < 3)
+    {
+        UE_LOG(LogTemp, Warning, TEXT("[Claireon] ViewGraph: needs an open Blueprint graph and X Y Zoom"));
+        return;
+    }
+    TSharedPtr<SGraphEditor> GraphEditor = Editor->OpenGraphAndBringToFront(Graph, /*bSetFocus=*/false);
+    if (GraphEditor.IsValid())
+    {
+        GraphEditor->SetViewLocation(FVector2f(FCString::Atof(*Args[0]), FCString::Atof(*Args[1])), FCString::Atof(*Args[2]));
+    }
+}
+
+static FAutoConsoleCommand GClaireonViewGraphCommand(
+    TEXT("Claireon.ViewGraph"),
+    TEXT("Move the view of the graph open in the last active Blueprint editor. Args: X Y Zoom"),
+    FConsoleCommandWithArgsDelegate::CreateStatic(&ClaireonViewFocusedGraph));
 
 #undef LOCTEXT_NAMESPACE

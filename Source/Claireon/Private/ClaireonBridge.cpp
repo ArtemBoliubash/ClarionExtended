@@ -647,8 +647,12 @@ PyObject* FClaireonBridge::MCPCallTool(PyObject* /*Self*/, PyObject* Args)
 	// Execute the tool with SEH crash protection (skip when short-circuited above).
 	if (!bExecuted)
 	{
+		// The GIL is released while the tool runs: a compile collects garbage, and a GC worker
+		// visiting the Python wrappers waits for the GIL while this thread waits for the worker
+		Py_BEGIN_ALLOW_THREADS
 		FClaireonSafeExecResult SafeResult = ClaireonSafeExec::ExecuteTool(Tool.Get(), Arguments);
 		Result = MoveTemp(SafeResult.ToolResult);
+		Py_END_ALLOW_THREADS
 	}
 
 	// Capture advisories out of band even for errors and gate refusals; scripts can discard returned envelopes.

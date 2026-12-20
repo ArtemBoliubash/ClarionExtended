@@ -13,7 +13,6 @@ public:
     TSharedPtr<FJsonObject> GetInputSchema() const override;
     FToolResult Execute(const TSharedPtr<FJsonObject>& Arguments) override;
 
-private:
     FToolResult AddFunction_Impl(
         const FString& SessionId,
         FBlueprintEditToolData* Data,

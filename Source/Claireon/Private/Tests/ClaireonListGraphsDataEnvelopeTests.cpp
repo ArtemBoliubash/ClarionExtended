@@ -275,6 +275,7 @@ UNTEST_UNIT_OPTS(Claireon, ListGraphsDataEnvelope, InspectNode_DataHasNodeIdAndP
 	TSharedPtr<FJsonObject> Args = MakeShared<FJsonObject>();
 	Args->SetStringField(TEXT("session_id"), SessionId);
 	Args->SetStringField(TEXT("node_guid"), NodeGuidStr);
+	Args->SetStringField(TEXT("format"), TEXT("json"));
 	IClaireonTool::FToolResult R = Tool.Execute(Args);
 
 	const bool bIsError = R.bIsError;

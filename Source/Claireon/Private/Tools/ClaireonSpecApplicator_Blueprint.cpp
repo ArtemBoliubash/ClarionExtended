@@ -341,7 +341,8 @@ bool FClaireonSpecApplicator_Blueprint::ApplyPass1_CreateEntities(const FString&
 			// via its FVector2D parameter rather than in the JSON params object.
 			FVector2D Position(i * 300.0, 0.0);
 			const TArray<TSharedPtr<FJsonValue>>* PosArray = nullptr;
-			if (NodeObj->TryGetArrayField(TEXT("position"), PosArray) && PosArray && PosArray->Num() >= 2)
+			const bool bHasPosition = NodeObj->TryGetArrayField(TEXT("position"), PosArray) && PosArray && PosArray->Num() >= 2;
+			if (bHasPosition)
 			{
 				Position.X = (*PosArray)[0]->AsNumber();
 				Position.Y = (*PosArray)[1]->AsNumber();
@@ -381,6 +382,10 @@ bool FClaireonSpecApplicator_Blueprint::ApplyPass1_CreateEntities(const FString&
 			RegisterIdMapping(SpecId, GuidStr);
 			// Pass 2 needs to know which graph to look this id up in.
 			IdToGraph.Add(SpecId, TargetGraph);
+			if (!bHasPosition)
+			{
+				UnpositionedNodes.Add(R.Node);
+			}
 			RecordEntrySuccess(SpecId, GuidStr);
 			for (const FString& W : R.Warnings) { AddWarning(W); }
 			NodeSuccessCount++;
@@ -627,6 +632,21 @@ bool FClaireonSpecApplicator_Blueprint::ApplyPass2_WireRelationships(const FStri
 		}
 
 		FBlueprintEditorUtils::MarkBlueprintAsModified(BP);
+	}
+
+	// Nodes given without a position are laid out once their wires exist
+	TMap<UEdGraph*, TArray<UEdGraphNode*>> LayoutNodesByGraph;
+	for (const TWeakObjectPtr<UEdGraphNode>& Node : UnpositionedNodes)
+	{
+		if (Node.IsValid())
+		{
+			LayoutNodesByGraph.FindOrAdd(Node->GetGraph()).Add(Node.Get());
+		}
+	}
+	UnpositionedNodes.Reset();
+	for (const TPair<UEdGraph*, TArray<UEdGraphNode*>>& Pair : LayoutNodesByGraph)
+	{
+		ClaireonBlueprintHelpers::AutoLayoutNodes(Pair.Key, Pair.Value);
 	}
 
 	return true;

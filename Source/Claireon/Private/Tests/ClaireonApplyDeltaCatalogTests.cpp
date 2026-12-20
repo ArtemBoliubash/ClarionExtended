@@ -58,7 +58,7 @@ namespace ClaireonApplyDeltaCatalogTestsNS
 
 	static TSharedPtr<FJsonObject> AdCat_LoadCatalogForTests()
 	{
-		TSharedPtr<IPlugin> Plugin = IPluginManager::Get().FindPlugin(TEXT("Claireon"));
+		TSharedPtr<IPlugin> Plugin = IPluginManager::Get().FindPlugin(TEXT("ClarionExtended"));
 		if (!Plugin.IsValid()) { return nullptr; }
 		const FString Path = FPaths::Combine(Plugin->GetContentDir(),
 			TEXT("ApplySpecCatalog.json"));

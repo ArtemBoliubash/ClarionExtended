@@ -56,7 +56,7 @@ namespace ClaireonProxyClientSmokeTest
 	/** Expected location of the Python proxy script shipped with the plugin. */
 	static FString ExpectedProxyScriptPath()
 	{
-		TSharedPtr<IPlugin> Plugin = IPluginManager::Get().FindPlugin(TEXT("Claireon"));
+		TSharedPtr<IPlugin> Plugin = IPluginManager::Get().FindPlugin(TEXT("ClarionExtended"));
 		if (!Plugin.IsValid())
 		{
 			return FString();
@@ -164,7 +164,7 @@ bool FClaireonProxyClientStaticsSmoke::RunTest(const FString& /*Parameters*/)
 
 	// Plugin must resolve or the whole module is misconfigured.
 	TestTrue(TEXT("Claireon plugin is discoverable"),
-		IPluginManager::Get().FindPlugin(TEXT("Claireon")).IsValid());
+		IPluginManager::Get().FindPlugin(TEXT("ClarionExtended")).IsValid());
 
 	// Proxy script must ship alongside the plugin.
 	const FString ScriptPath = ExpectedProxyScriptPath();

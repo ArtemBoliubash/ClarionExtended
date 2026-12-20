@@ -14,6 +14,7 @@ class UBlueprint;
 class UClass;
 class UEdGraph;
 class UEdGraphNode;
+class UEdGraphNode_Comment;
 class UPackage;
 class SGraphEditor;
 class FBlueprintEditor;
@@ -743,6 +744,27 @@ namespace ClaireonBlueprintHelpers
 	 */
 	class UEdGraphPin* EmitLocalParameterGet(class UEdGraph* Graph, class UEdGraphPin* SourcePin,
 	                                         class UEdGraphPin* TargetPin, int32 StackIndex);
+
+	/**
+	 * Lay out LayoutNodes and the pure nodes feeding only them as one piece. The piece keeps the place of its
+	 * leftmost old exec node or follows the exec node wired into it, nodes it covers move right
+	 */
+	void AutoLayoutNodes(class UEdGraph* Graph, const TArray<class UEdGraphNode*>& LayoutNodes);
+
+	/** Add a comment box titled Text around Nodes as they are drawn */
+	UEdGraphNode_Comment* AddCommentAround(class UEdGraph* Graph, const TArray<class UEdGraphNode*>& Nodes, const FString& Text);
+
+	/** Remember the links of every node of Graph, kept as they are unless bReplace */
+	void RememberGraphState(class UEdGraph* Graph, bool bReplace);
+
+	/** Nodes added or rewired since RememberGraphState, false when Graph has no remembered state */
+	bool FindChangedNodes(class UEdGraph* Graph, TArray<class UEdGraphNode*>& OutChanged);
+
+	/** Nodes added, rewired or with an input default changed since RememberGraphState, and how many of the remembered ones are gone. False when Graph has no remembered state */
+	bool FindEditedNodes(class UEdGraph* Graph, TArray<class UEdGraphNode*>& OutEdited, int32& OutRemoved);
+
+	/** Arrange a whole graph, or only the island of RestrictToIslandOf, with the Epic layered layout; bRemoveReroutes wires through reroute nodes and deletes them, bSpreadGetters gives each reader of a shared value its own getter */
+	bool ArrangeGraphLayered(class UEdGraph* Graph, class UEdGraphNode* RestrictToIslandOf, bool bRemoveReroutes, bool bSpreadGetters, FString& OutError);
 
 	/**
 	 * Side-effect report for ApplyVariableProperties.

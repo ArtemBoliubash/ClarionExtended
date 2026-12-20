@@ -27,6 +27,7 @@
 #include "Async/Async.h"
 #include "HAL/PlatformProcess.h"
 #include "Editor.h"
+#include "Editor/EditorEngine.h"
 #include "Misc/App.h"
 #include "ClaireonSettings.h"
 #include "ClaireonOutputGate.h"
@@ -144,6 +145,12 @@ bool FClaireonServer::TryStart(uint16 Port)
 	}
 
 	HttpModule.StartAllListeners();
+
+	// A background editor ticks at a few frames per second and the HTTP server answers once a frame
+	if (GEditor)
+	{
+		GEditor->ShouldDisableCPUThrottlingDelegates.Add(UEditorEngine::FShouldDisableCPUThrottling::CreateRaw(this, &FClaireonServer::IsClientActive));
+	}
 
 	bIsRunning = true;
 	bInitialized = false;
@@ -304,6 +311,14 @@ void FClaireonServer::Stop()
 	if (bUserStopActive)
 	{
 		ClearUserStop();
+	}
+
+	if (GEditor)
+	{
+		GEditor->ShouldDisableCPUThrottlingDelegates.RemoveAll([this](const UEditorEngine::FShouldDisableCPUThrottling& Delegate)
+		{
+			return Delegate.IsBoundToObject(this);
+		});
 	}
 
 	bIsRunning = false;
@@ -646,7 +661,13 @@ TSharedPtr<FJsonObject> FClaireonServer::HandleInitialize(const FMCPRequestConte
 	Result->SetObjectField(TEXT("capabilities"), Capabilities);
 	Result->SetObjectField(TEXT("serverInfo"), ServerInfo);
 	Result->SetStringField(TEXT("instructions"),
-		TEXT("MCP server running inside the Unreal Editor. Call tools/list for the full tool catalog."));
+		TEXT("MCP server running inside the Unreal Editor. Call tools as claireon.<tool>(...) inside python_execute, "
+			"several per call; tool_search(tool_name=X) gives one tool's schema. Blueprint work: read with bp_get_graph "
+			"(compact text by default, comment=X for one comment block, changed_only=true for what the user edited since), make all edits in ONE "
+			"bp_apply_delta call with a 'script', it lays out what it changed itself (bp_format only for other edits), "
+			"compile=true checks the result, dry_run=true only checks it. graph_name picks the graph on every bp tool. "
+			"bp_search with plain text finds nodes in about a second, assets_only=true lists only the Blueprints. Pass response_mode='status' to "
+			"bp edit tools when the graph state is not needed."));
 
 	UE_LOG(LogClaireon, Display, TEXT("[MCP] Initialize handshake completed"));
 
@@ -1832,7 +1853,7 @@ FClaireonServer::FMCPContentLoadReport FClaireonServer::ReloadMCPContent()
 
 	FMCPContentLoadReport Report;
 
-	TSharedPtr<IPlugin> Plugin = IPluginManager::Get().FindPlugin(TEXT("Claireon"));
+	TSharedPtr<IPlugin> Plugin = IPluginManager::Get().FindPlugin(TEXT("ClarionExtended"));
 	if (!Plugin.IsValid())
 	{
 		// Registries deliberately untouched: a scan that cannot run must not empty them.
@@ -2223,4 +2244,9 @@ TMap<FString, FString> FClaireonServer::BuildRuntimeVariables() const
 	Vars.Add(TEXT("server.tool_list_generation"), FString::Printf(TEXT("%u"), ToolListGeneration));
 
 	return Vars;
+}
+
+bool FClaireonServer::IsClientActive() const
+{
+	return FPlatformTime::Seconds() - LastRequestTime < 30.0;
 }

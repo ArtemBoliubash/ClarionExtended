@@ -178,7 +178,6 @@ FToolResult ClaireonBlueprintGraphTool_RemoveVariable::Execute(const TSharedPtr<
 		TArray<UEdGraph*> AllGraphs;
 		Blueprint->GetAllGraphs(AllGraphs);
 
-		TSet<FName> OpaqueClassesWarned;
 		for (UEdGraph* Graph : AllGraphs)
 		{
 			if (!IsValid(Graph))
@@ -212,30 +211,6 @@ FToolResult ClaireonBlueprintGraphTool_RemoveVariable::Execute(const TSharedPtr<
 							R.Pin = TEXT("");
 							Referrers.Add(R);
 						}
-					}
-					else
-					{
-						// Property exists but is not an FMemberReference -- could not verify safety.
-						const FName ClassName = Node->GetClass()->GetFName();
-						if (!OpaqueClassesWarned.Contains(ClassName))
-						{
-							OpaqueClassesWarned.Add(ClassName);
-							AccumulatedWarnings.Add(FString::Printf(
-								TEXT("could not verify safety - unable to scan node %s"),
-								*ClassName.ToString()));
-						}
-					}
-				}
-				else if (!Prop)
-				{
-					// Opaque node -- emit one warning per unique class.
-					const FName ClassName = Node->GetClass()->GetFName();
-					if (!OpaqueClassesWarned.Contains(ClassName))
-					{
-						OpaqueClassesWarned.Add(ClassName);
-						AccumulatedWarnings.Add(FString::Printf(
-							TEXT("could not verify safety - unable to scan node %s"),
-							*ClassName.ToString()));
 					}
 				}
 			}

@@ -51,8 +51,8 @@ namespace ClaireonBlueprintNodeTypes
 			TEXT("Run several exec outputs in order. num_extra_pins grows then_N beyond the default two."));
 		Add(TEXT("ExecutionSequence"), ENodeTypeKind::Factory, {}, {TEXT("num_extra_pins"), TEXT("position")},
 			TEXT("Alias of Sequence."));
-		Add(TEXT("Cast"), ENodeTypeKind::Factory, {TEXT("target_type")}, Pos,
-			TEXT("Dynamic cast to target_type."));
+		Add(TEXT("Cast"), ENodeTypeKind::Factory, {TEXT("target_class")}, Pos,
+			TEXT("Dynamic cast to target_class, target_type works too."));
 		Add(TEXT("SpawnActor"), ENodeTypeKind::Factory, {}, {TEXT("class_name"), TEXT("position")},
 			TEXT("SpawnActorFromClass. Setting the Class pin grows ExposeOnSpawn pins in the same call."));
 		Add(TEXT("CustomEvent"), ENodeTypeKind::Factory, {TEXT("event_name")}, Pos,
@@ -123,7 +123,7 @@ namespace ClaireonBlueprintNodeTypes
 			TEXT("FIND-ONLY: locates an existing macro graph's entry/exit tunnel. Create macros with bp_add_macro."));
 		Add(TEXT("FunctionEntry"), ENodeTypeKind::Inline, {}, Pos, TEXT("FIND-ONLY: a function graph's entry node."));
 		Add(TEXT("FunctionResult"), ENodeTypeKind::Inline, {}, Pos, TEXT("A function graph's result node."));
-		Add(TEXT("EventOverride"), ENodeTypeKind::Inline, {TEXT("function_name")}, Pos,
+		Add(TEXT("EventOverride"), ENodeTypeKind::Factory, {TEXT("function_name")}, Pos,
 			TEXT("Override an inherited event. bp_add_function_override is the richer route."));
 		Add(TEXT("ComponentBoundEvent"), ENodeTypeKind::Inline,
 			{TEXT("component_name"), TEXT("delegate_name")}, Pos,

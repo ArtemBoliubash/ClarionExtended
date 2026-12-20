@@ -18,7 +18,7 @@ FString ClaireonTool_EditorIsAssetEditorOpen::GetDescription() const
 {
 	return TEXT("Check whether an asset editor is currently open for the given asset. "
 		"Returns is_open=true with the open-editor instance name when present. "
-		"Use after open_asset (which defers to next tick) and wait_seconds to await editor presence.");
+		"open_asset opens the editor right away.");
 }
 
 TSharedPtr<FJsonObject> ClaireonTool_EditorIsAssetEditorOpen::GetInputSchema() const

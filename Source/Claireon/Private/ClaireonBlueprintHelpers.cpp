@@ -27,9 +27,16 @@
 #include "K2Node_CallDataTableFunction.h"
 #include "K2Node_CallMaterialParameterCollectionFunction.h"
 #include "K2Node_CommutativeAssociativeBinaryOperator.h"
+#include "K2Node_CreateDelegate.h"
+#include "K2Node_CustomEvent.h"
 #include "K2Node_Event.h"
 #include "K2Node_FunctionEntry.h"
 #include "K2Node_VariableGet.h"
+#include "K2Node_Knot.h"
+#include "EdGraphUtilities.h"
+#include "Layout/ClaireonBlueprintLayout.h"
+#include "EdGraphNode_Comment.h"
+#include "Misc/App.h"
 #include "K2Node_MakeContainer.h"
 #include "GameplayTask.h"
 #include "Abilities/Tasks/AbilityTask.h"
@@ -40,6 +47,10 @@
 #include "Subsystems/AssetEditorSubsystem.h"
 #include "BlueprintEditor.h"
 #include "GraphEditor.h"
+#include "SGraphPanel.h"
+#include "SGraphNode.h"
+#include "SGraphPin.h"
+#include "BlueprintEditorModule.h"
 #include "Widgets/Docking/SDockTab.h"
 #include "GameplayTagContainer.h"
 #include "StructUtils/InstancedStruct.h"
@@ -3267,6 +3278,1244 @@ namespace ClaireonBlueprintHelpers
 	FString GetNodeTypeAliasForClass(const UClass* NodeClass)
 	{
 		return ::ClaireonNodeTypeAlias::GetAliasForNodeClass(NodeClass);
+	}
+
+	// Walks the laid out children of Widget down to Target
+	static bool AutoLayout_FindChildGeometry(const SWidget& Widget, const FGeometry& Geometry, const SWidget* Target, FGeometry& OutGeometry)
+	{
+		FArrangedChildren Children(EVisibility::All);
+		Widget.ArrangeChildren(Geometry, Children);
+		for (int32 Index = 0; Index < Children.Num(); ++Index)
+		{
+			const FArrangedWidget& Child = Children[Index];
+			if (&Child.Widget.Get() == Target)
+			{
+				OutGeometry = Child.Geometry;
+				return true;
+			}
+			if (AutoLayout_FindChildGeometry(Child.Widget.Get(), Child.Geometry, Target, OutGeometry))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	// Box of a pin inside its node widget, laid out directly so nodes off screen measure too; empty when unknown
+	static FBox2D AutoLayout_PinBox(SGraphNode& NodeWidget, const TSharedPtr<SGraphPin>& PinWidget)
+	{
+		FGeometry PinGeometry;
+		if (!PinWidget.IsValid())
+		{
+			return FBox2D(ForceInit);
+		}
+		NodeWidget.SlatePrepass(1.0f);
+		const FGeometry Root = FGeometry::MakeRoot(NodeWidget.GetDesiredSize(), FSlateLayoutTransform());
+		if (!AutoLayout_FindChildGeometry(NodeWidget, Root, PinWidget.Get(), PinGeometry))
+		{
+			return FBox2D(ForceInit);
+		}
+		const FVector2D Min(PinGeometry.GetAbsolutePosition());
+		const FVector2D Size(PinGeometry.GetAbsoluteSize());
+		if (Size.X < 1.0 || Size.Y < 1.0)
+		{
+			return FBox2D(ForceInit);
+		}
+		return FBox2D(Min, Min + Size);
+	}
+
+	// Real node widget sizes from the graph editor when the Blueprint is open, the layout estimates the rest, returns the graph
+	// editor when open; the view is left at full zoom and the zoom it had goes to OutViewZoom
+	static TSharedPtr<SGraphEditor> AutoLayout_MeasureNodes(UEdGraph* Graph, FClaireonLayoutMetrics& Metrics, float* OutViewZoom = nullptr)
+	{
+		UBlueprint* Blueprint = FBlueprintEditorUtils::FindBlueprintForGraph(Graph);
+		if (!Blueprint)
+		{
+			return nullptr;
+		}
+		// Node sizes come from the editor widgets, a closed editor is opened when the editor can draw
+		TSharedPtr<IBlueprintEditor> Editor = FKismetEditorUtilities::GetIBlueprintEditorForObject(Blueprint, /*bOpenEditor=*/FApp::CanEverRender() && !IsRunningCommandlet());
+		if (!Editor.IsValid())
+		{
+			return nullptr;
+		}
+		TSharedPtr<SGraphEditor> GraphEditor = Editor->OpenGraphAndBringToFront(Graph, /*bSetFocus=*/false);
+		if (!GraphEditor.IsValid())
+		{
+			return nullptr;
+		}
+		SGraphPanel* Panel = GraphEditor->GetGraphPanel();
+		if (!Panel)
+		{
+			return GraphEditor;
+		}
+		// Nodes drop details when zoomed out, they are measured at full zoom and the wires later too
+		FVector2f ViewLocation;
+		float ViewZoom = 1.0f;
+		GraphEditor->GetViewLocation(ViewLocation, ViewZoom);
+		GraphEditor->SetViewLocation(ViewLocation, 1.0f);
+		if (OutViewZoom)
+		{
+			*OutViewZoom = ViewZoom;
+		}
+		// Nodes added since the last tick, copied getters among them, get their widgets now
+		Panel->Update();
+		for (UEdGraphNode* Node : Graph->Nodes)
+		{
+			if (!IsValid(Node))
+			{
+				continue;
+			}
+			TSharedPtr<SGraphNode> Widget = Panel->GetNodeWidgetFromGuid(Node->NodeGuid);
+			if (!Widget.IsValid())
+			{
+				continue;
+			}
+			Widget->SlatePrepass(1.0f);
+			const FVector2D Size = Widget->GetDesiredSize();
+			if (Size.X > 1.0 && Size.Y > 1.0)
+			{
+				Metrics.Sizes.Add(Node, FIntPoint(FMath::CeilToInt(Size.X), FMath::CeilToInt(Size.Y)));
+			}
+
+			// Same visible pin order as the layout node info
+			for (const EEdGraphPinDirection Direction : { EGPD_Input, EGPD_Output })
+			{
+				TArray<int32>& PinY = Direction == EGPD_Input ? Metrics.InputY.Add(Node) : Metrics.OutputY.Add(Node);
+				for (UEdGraphPin* Pin : Node->Pins)
+				{
+					if (!Pin || Pin->bHidden || Pin->Direction != Direction)
+					{
+						continue;
+					}
+					const FBox2D PinBox = AutoLayout_PinBox(*Widget, Widget->FindWidgetForPin(Pin));
+					PinY.Add(PinBox.bIsValid ? FMath::RoundToInt(PinBox.GetCenter().Y) : -1);
+				}
+			}
+		}
+		return GraphEditor;
+	}
+
+	static TArray<UEdGraphNode*> AutoLayout_CollectIsland(UEdGraphNode* Start)
+	{
+		TArray<UEdGraphNode*> Island = { Start };
+		for (int32 Index = 0; Index < Island.Num(); ++Index)
+		{
+			for (const UEdGraphPin* Pin : Island[Index]->Pins)
+			{
+				if (!Pin)
+				{
+					continue;
+				}
+				for (const UEdGraphPin* Linked : Pin->LinkedTo)
+				{
+					UEdGraphNode* Neighbour = Linked ? Linked->GetOwningNodeUnchecked() : nullptr;
+					if (IsValid(Neighbour))
+					{
+						Island.AddUnique(Neighbour);
+					}
+				}
+			}
+		}
+		return Island;
+	}
+
+	// Links and input defaults of a node, each hashed
+	struct FAutoLayout_NodeState
+	{
+		uint32 Links = 0;
+		uint32 Defaults = 0;
+	};
+
+	// Each node when Claireon first opened the graph or last laid it out
+	static TMap<TWeakObjectPtr<UEdGraph>, TMap<FGuid, FAutoLayout_NodeState>> AutoLayout_GraphStates;
+
+	static FAutoLayout_NodeState AutoLayout_NodeState(const UEdGraphNode* Node)
+	{
+		// The order of the links does not matter
+		FAutoLayout_NodeState NodeState;
+		for (const UEdGraphPin* Pin : Node->Pins)
+		{
+			if (!Pin)
+			{
+				continue;
+			}
+			for (const UEdGraphPin* Linked : Pin->LinkedTo)
+			{
+				if (Linked && Linked->GetOwningNodeUnchecked())
+				{
+					NodeState.Links ^= HashCombine(GetTypeHash(Pin->PinId), GetTypeHash(Linked->PinId));
+				}
+			}
+			if (Pin->Direction == EGPD_Input)
+			{
+				NodeState.Defaults = HashCombine(NodeState.Defaults, GetTypeHash(Pin->GetDefaultAsString()));
+			}
+		}
+		return NodeState;
+	}
+
+	void RememberGraphState(UEdGraph* Graph, bool bReplace)
+	{
+		if (!IsValid(Graph) || (!bReplace && AutoLayout_GraphStates.Contains(Graph)))
+		{
+			return;
+		}
+		for (auto It = AutoLayout_GraphStates.CreateIterator(); It; ++It)
+		{
+			if (!It.Key().IsValid())
+			{
+				It.RemoveCurrent();
+			}
+		}
+		TMap<FGuid, FAutoLayout_NodeState>& State = AutoLayout_GraphStates.Add(Graph);
+		State.Reset();
+		for (const UEdGraphNode* Node : Graph->Nodes)
+		{
+			if (IsValid(Node))
+			{
+				State.Add(Node->NodeGuid, AutoLayout_NodeState(Node));
+			}
+		}
+	}
+
+	bool FindChangedNodes(UEdGraph* Graph, TArray<UEdGraphNode*>& OutChanged)
+	{
+		OutChanged.Reset();
+		const TMap<FGuid, FAutoLayout_NodeState>* State = IsValid(Graph) ? AutoLayout_GraphStates.Find(Graph) : nullptr;
+		if (!State)
+		{
+			return false;
+		}
+		for (UEdGraphNode* Node : Graph->Nodes)
+		{
+			if (!IsValid(Node) || Node->IsA<UEdGraphNode_Comment>())
+			{
+				continue;
+			}
+			const FAutoLayout_NodeState* Remembered = State->Find(Node->NodeGuid);
+			if (!Remembered || Remembered->Links != AutoLayout_NodeState(Node).Links)
+			{
+				OutChanged.Add(Node);
+			}
+		}
+		return true;
+	}
+
+	bool FindEditedNodes(UEdGraph* Graph, TArray<UEdGraphNode*>& OutEdited, int32& OutRemoved)
+	{
+		OutEdited.Reset();
+		OutRemoved = 0;
+		const TMap<FGuid, FAutoLayout_NodeState>* State = IsValid(Graph) ? AutoLayout_GraphStates.Find(Graph) : nullptr;
+		if (!State)
+		{
+			return false;
+		}
+		TSet<FGuid> Present;
+		for (UEdGraphNode* Node : Graph->Nodes)
+		{
+			if (!IsValid(Node))
+			{
+				continue;
+			}
+			Present.Add(Node->NodeGuid);
+			const FAutoLayout_NodeState* Remembered = State->Find(Node->NodeGuid);
+			const FAutoLayout_NodeState Now = AutoLayout_NodeState(Node);
+			if (!Remembered || Remembered->Links != Now.Links || Remembered->Defaults != Now.Defaults)
+			{
+				OutEdited.Add(Node);
+			}
+		}
+		for (const TPair<FGuid, FAutoLayout_NodeState>& Entry : *State)
+		{
+			OutRemoved += Present.Contains(Entry.Key) ? 0 : 1;
+		}
+		return true;
+	}
+
+	UEdGraphNode_Comment* AddCommentAround(UEdGraph* Graph, const TArray<UEdGraphNode*>& Nodes, const FString& Text)
+	{
+		FClaireonLayoutMetrics Metrics;
+		AutoLayout_MeasureNodes(Graph, Metrics);
+		FIntRect Bounds(MAX_int32, MAX_int32, MIN_int32, MIN_int32);
+		for (const UEdGraphNode* Node : Nodes)
+		{
+			const FIntPoint* Measured = Metrics.Sizes.Find(Node);
+			const FIntPoint Size = Measured ? *Measured : FIntPoint(200, 100);
+			Bounds.Min = Bounds.Min.ComponentMin(FIntPoint(Node->NodePosX, Node->NodePosY));
+			Bounds.Max = Bounds.Max.ComponentMax(FIntPoint(Node->NodePosX, Node->NodePosY) + Size);
+		}
+		Graph->Modify();
+		UEdGraphNode_Comment* Comment = NewObject<UEdGraphNode_Comment>(Graph, NAME_None, RF_Transactional);
+		Comment->CreateNewGuid();
+		Comment->NodeComment = Text;
+		Graph->AddNode(Comment, /*bFromUI=*/false, /*bSelectNewNode=*/false);
+		Comment->SetBounds(FSlateRect(Bounds.Min.X - 30, Bounds.Min.Y - 70, Bounds.Max.X + 30, Bounds.Max.Y + 30));
+		return Comment;
+	}
+
+	void AutoLayoutNodes(UEdGraph* Graph, const TArray<UEdGraphNode*>& LayoutNodes)
+	{
+		if (!IsValid(Graph))
+		{
+			return;
+		}
+
+		// The given nodes and the pure nodes that feed only them, a node wired to nothing stays where it was put
+		TArray<UEdGraphNode*> Region;
+		for (UEdGraphNode* Node : LayoutNodes)
+		{
+			if (IsValid(Node) && !Node->IsA<UEdGraphNode_Comment>() && Node->Pins.ContainsByPredicate([](const UEdGraphPin* Pin) { return Pin && !Pin->LinkedTo.IsEmpty(); }))
+			{
+				Region.AddUnique(Node);
+			}
+		}
+		if (Region.IsEmpty())
+		{
+			return;
+		}
+		// An exec node reading a pure node of the piece joins it and anchors it
+		const auto HasExecPin = [](const UEdGraphNode* Node)
+		{
+			return Node->Pins.ContainsByPredicate([](const UEdGraphPin* Pin) { return Pin && Pin->PinType.PinCategory == UEdGraphSchema_K2::PC_Exec; });
+		};
+		const int32 GivenCount = Region.Num();
+		for (int32 Index = 0; Index < GivenCount; ++Index)
+		{
+			if (HasExecPin(Region[Index]))
+			{
+				continue;
+			}
+			for (const UEdGraphPin* Pin : Region[Index]->Pins)
+			{
+				if (!Pin || Pin->Direction != EGPD_Output)
+				{
+					continue;
+				}
+				for (const UEdGraphPin* Linked : Pin->LinkedTo)
+				{
+					UEdGraphNode* Reader = Linked ? Linked->GetOwningNodeUnchecked() : nullptr;
+					if (IsValid(Reader) && !Reader->IsA<UEdGraphNode_Comment>() && HasExecPin(Reader))
+					{
+						Region.AddUnique(Reader);
+					}
+				}
+			}
+		}
+		for (int32 Index = 0; Index < Region.Num(); ++Index)
+		{
+			for (UEdGraphPin* Pin : Region[Index]->Pins)
+			{
+				if (!Pin || Pin->Direction != EGPD_Input)
+				{
+					continue;
+				}
+				for (UEdGraphPin* Linked : Pin->LinkedTo)
+				{
+					UEdGraphNode* Feeder = Linked ? Linked->GetOwningNodeUnchecked() : nullptr;
+					if (!IsValid(Feeder) || Region.Contains(Feeder) || Feeder->IsA<UEdGraphNode_Comment>())
+					{
+						continue;
+					}
+					bool bOnlyFeedsRegion = true;
+					for (const UEdGraphPin* FeederPin : Feeder->Pins)
+					{
+						if (!FeederPin)
+						{
+							continue;
+						}
+						if (FeederPin->PinType.PinCategory == UEdGraphSchema_K2::PC_Exec)
+						{
+							bOnlyFeedsRegion = false;
+							break;
+						}
+						if (FeederPin->Direction == EGPD_Output)
+						{
+							for (const UEdGraphPin* Reader : FeederPin->LinkedTo)
+							{
+								bOnlyFeedsRegion = bOnlyFeedsRegion && Reader && Region.Contains(Reader->GetOwningNodeUnchecked());
+							}
+						}
+					}
+					if (bOnlyFeedsRegion)
+					{
+						Region.Add(Feeder);
+					}
+				}
+			}
+		}
+
+		TMap<const UEdGraphNode*, FIntPoint> Kept;
+		for (const UEdGraphNode* Node : Region)
+		{
+			Kept.Add(Node, FIntPoint(Node->NodePosX, Node->NodePosY));
+		}
+		Graph->Modify();
+		FClaireonLayoutMetrics Metrics;
+		float ViewZoom = 1.0f;
+		TSharedPtr<SGraphEditor> GraphEditor = AutoLayout_MeasureNodes(Graph, Metrics, &ViewZoom);
+		const TMap<const UEdGraphNode*, FIntPoint> Sizes = FClaireonBlueprintLayout::Arrange(Region, Metrics);
+		const auto SizeOf = [&Sizes, &Metrics](const UEdGraphNode* Node)
+		{
+			if (const FIntPoint* Size = Sizes.Find(Node))
+			{
+				return *Size;
+			}
+			if (const FIntPoint* Size = Metrics.Sizes.Find(Node))
+			{
+				return *Size;
+			}
+			return FIntPoint(200, 100);
+		};
+
+		// The piece keeps the place of its leftmost old exec node, a new piece follows the exec node wired into it
+		const TMap<FGuid, FAutoLayout_NodeState>* State = AutoLayout_GraphStates.Find(Graph);
+		const UEdGraphNode* Anchor = nullptr;
+		for (const UEdGraphNode* Node : Region)
+		{
+			const bool bOld = State ? State->Contains(Node->NodeGuid) : !LayoutNodes.Contains(Node);
+			const bool bExec = HasExecPin(Node);
+			if (bOld && bExec && (!Anchor || Kept.FindChecked(Node).X < Kept.FindChecked(Anchor).X))
+			{
+				Anchor = Node;
+			}
+		}
+		FIntPoint Offset = Kept.FindChecked(Region[0]) - FIntPoint(Region[0]->NodePosX, Region[0]->NodePosY);
+		if (Anchor)
+		{
+			Offset = Kept.FindChecked(Anchor) - FIntPoint(Anchor->NodePosX, Anchor->NodePosY);
+		}
+		else
+		{
+			bool bFollowed = false;
+			for (const UEdGraphNode* Node : Region)
+			{
+				for (const UEdGraphPin* Pin : Node->Pins)
+				{
+					if (bFollowed || !Pin || Pin->Direction != EGPD_Input || Pin->PinType.PinCategory != UEdGraphSchema_K2::PC_Exec)
+					{
+						continue;
+					}
+					for (const UEdGraphPin* Linked : Pin->LinkedTo)
+					{
+						const UEdGraphNode* Before = Linked ? Linked->GetOwningNodeUnchecked() : nullptr;
+						if (!bFollowed && IsValid(Before) && !Region.Contains(Before))
+						{
+							Offset = FIntPoint(Before->NodePosX + SizeOf(Before).X + 140, Before->NodePosY) - FIntPoint(Node->NodePosX, Node->NodePosY);
+							bFollowed = true;
+						}
+					}
+				}
+			}
+		}
+
+		// The whole piece, inputs included, starts right of the exec nodes wired into it
+		int32 PieceLeft = MAX_int32;
+		int32 PredecessorsRight = MIN_int32;
+		for (const UEdGraphNode* Node : Region)
+		{
+			PieceLeft = FMath::Min(PieceLeft, Node->NodePosX + Offset.X);
+			for (const UEdGraphPin* Pin : Node->Pins)
+			{
+				if (!Pin || Pin->Direction != EGPD_Input || Pin->PinType.PinCategory != UEdGraphSchema_K2::PC_Exec)
+				{
+					continue;
+				}
+				for (const UEdGraphPin* Linked : Pin->LinkedTo)
+				{
+					const UEdGraphNode* Before = Linked ? Linked->GetOwningNodeUnchecked() : nullptr;
+					if (IsValid(Before) && !Region.Contains(Before) && Before->NodePosX < Node->NodePosX + Offset.X)
+					{
+						PredecessorsRight = FMath::Max(PredecessorsRight, Before->NodePosX + SizeOf(Before).X + 80);
+					}
+				}
+			}
+		}
+		if (PredecessorsRight > PieceLeft)
+		{
+			Offset.X += PredecessorsRight - PieceLeft;
+		}
+
+		FIntRect Bounds;
+		for (int32 Index = 0; Index < Region.Num(); ++Index)
+		{
+			UEdGraphNode* Node = Region[Index];
+			Node->NodePosX += Offset.X;
+			Node->NodePosY += Offset.Y;
+			const FIntRect Rect(FIntPoint(Node->NodePosX, Node->NodePosY), FIntPoint(Node->NodePosX, Node->NodePosY) + SizeOf(Node));
+			Bounds = Index == 0 ? Rect : FIntRect(Bounds.Min.ComponentMin(Rect.Min), Bounds.Max.ComponentMax(Rect.Max));
+		}
+
+		// Nodes the piece now covers move right, with everything right of them on the same rows
+		int32 Left = MAX_int32;
+		for (const UEdGraphNode* Node : Graph->Nodes)
+		{
+			if (!IsValid(Node) || Region.Contains(Node) || Node->IsA<UEdGraphNode_Comment>())
+			{
+				continue;
+			}
+			const FIntPoint Size = SizeOf(Node);
+			if (Node->NodePosX + Size.X <= Bounds.Min.X)
+			{
+				continue;
+			}
+			if (Node->NodePosX < Bounds.Max.X + 30 && Node->NodePosY < Bounds.Max.Y + 30 && Bounds.Min.Y - 30 < Node->NodePosY + Size.Y)
+			{
+				Left = FMath::Min(Left, Node->NodePosX);
+			}
+		}
+		if (Left != MAX_int32)
+		{
+			const int32 Shift = Bounds.Max.X + 80 - Left;
+			for (UEdGraphNode* Node : Graph->Nodes)
+			{
+				if (!IsValid(Node) || Region.Contains(Node) || Node->NodePosX < Left)
+				{
+					continue;
+				}
+				const FIntPoint Size = Node->IsA<UEdGraphNode_Comment>() ? FIntPoint(Node->NodeWidth, Node->NodeHeight) : SizeOf(Node);
+				if (Node->NodePosY < Bounds.Max.Y + 30 && Bounds.Min.Y - 30 < Node->NodePosY + Size.Y)
+				{
+					Node->Modify();
+					Node->NodePosX += Shift;
+				}
+			}
+		}
+
+		// The view goes back to the zoom it had
+		if (GraphEditor.IsValid())
+		{
+			FVector2f ViewLocation;
+			float FullZoom = 1.0f;
+			GraphEditor->GetViewLocation(ViewLocation, FullZoom);
+			GraphEditor->SetViewLocation(ViewLocation, ViewZoom);
+		}
+	}
+
+	static bool AutoLayout_IsFreeGetter(const UEdGraphNode* Node)
+	{
+		const UK2Node_VariableGet* Get = Cast<UK2Node_VariableGet>(Node);
+		if (!IsValid(Get) || !Get->IsNodePure())
+		{
+			return false;
+		}
+		for (const UEdGraphPin* Pin : Get->Pins)
+		{
+			if (Pin && Pin->Direction == EGPD_Input && !Pin->LinkedTo.IsEmpty())
+			{
+				return false;
+			}
+		}
+		return true;
+	}
+
+	static void AutoLayout_SpreadEntryParameters(UEdGraph* Graph, const TArray<UEdGraphNode*>& Scope)
+	{
+		for (UEdGraphNode* Node : Scope)
+		{
+			UK2Node_FunctionEntry* Entry = Cast<UK2Node_FunctionEntry>(Node);
+			if (!IsValid(Entry))
+			{
+				continue;
+			}
+			for (UEdGraphPin* Pin : Entry->Pins)
+			{
+				if (!Pin || Pin->Direction != EGPD_Output || Pin->PinType.PinCategory == UEdGraphSchema_K2::PC_Exec
+					|| Pin->LinkedTo.Num() < 2)
+				{
+					continue;
+				}
+				const TArray<UEdGraphPin*> Targets = Pin->LinkedTo;
+				for (int32 Index = 0; Index < Targets.Num(); ++Index)
+				{
+					UEdGraphPin* GetOutput = EmitLocalParameterGet(Graph, Pin, Targets[Index], Index);
+					if (!GetOutput)
+					{
+						continue;
+					}
+					Pin->BreakLinkTo(Targets[Index]);
+					GetOutput->MakeLinkTo(Targets[Index]);
+				}
+			}
+		}
+	}
+
+	// Copies a pure node and its free getters to each extra consumer node, other inputs stay shared, returns true when anything was copied
+	static bool AutoLayout_SpreadSharedPureNodes(UEdGraph* Graph, const TArray<UEdGraphNode*>& Scope)
+	{
+		bool bChanged = false;
+		for (UEdGraphNode* Node : Scope)
+		{
+			UK2Node* Pure = Cast<UK2Node>(Node);
+			if (!IsValid(Pure) || !Pure->IsNodePure() || Pure->IsA<UK2Node_Knot>() || Pure->IsA<UK2Node_FunctionEntry>())
+			{
+				continue;
+			}
+
+			TSet<UObject*> ToCopy = { Pure };
+			// Inputs from anything but a free getter, the copy reads the same source pin
+			TArray<TPair<FName, UEdGraphPin*>> SharedInputs;
+			TArray<UEdGraphNode*> Consumers;
+			for (UEdGraphPin* Pin : Pure->Pins)
+			{
+				if (!Pin)
+				{
+					continue;
+				}
+				for (UEdGraphPin* Linked : Pin->LinkedTo)
+				{
+					UEdGraphNode* Other = Linked ? Linked->GetOwningNode() : nullptr;
+					if (Pin->Direction == EGPD_Output)
+					{
+						Consumers.AddUnique(Other);
+					}
+					else if (AutoLayout_IsFreeGetter(Other))
+					{
+						ToCopy.Add(Other);
+					}
+					else if (Linked)
+					{
+						SharedInputs.Add(TPair<FName, UEdGraphPin*>(Pin->PinName, Linked));
+					}
+				}
+			}
+			if (Consumers.Num() < 2)
+			{
+				continue;
+			}
+
+			for (UObject* Object : ToCopy)
+			{
+				CastChecked<UEdGraphNode>(Object)->PrepareForCopying();
+			}
+			FString Text;
+			FEdGraphUtilities::ExportNodesToText(ToCopy, Text);
+
+			// The first consumer keeps the original
+			for (int32 ConsumerIndex = 1; ConsumerIndex < Consumers.Num(); ++ConsumerIndex)
+			{
+				TSet<UEdGraphNode*> Pasted;
+				FEdGraphUtilities::ImportNodesFromText(Graph, Text, Pasted);
+				UEdGraphNode* Copy = nullptr;
+				for (UEdGraphNode* PastedNode : Pasted)
+				{
+					if (PastedNode->NodeGuid == Pure->NodeGuid)
+					{
+						Copy = PastedNode;
+					}
+					PastedNode->CreateNewGuid();
+				}
+				if (!Copy)
+				{
+					UE_LOG(LogTemp, Warning, TEXT("[AutoLayout] Could not copy shared node '%s'"), *Pure->GetNodeTitle(ENodeTitleType::ListView).ToString());
+					continue;
+				}
+
+				for (const TPair<FName, UEdGraphPin*>& Shared : SharedInputs)
+				{
+					if (UEdGraphPin* CopyPin = Copy->FindPin(Shared.Key, EGPD_Input))
+					{
+						Shared.Value->GetOwningNode()->Modify();
+						CopyPin->MakeLinkTo(Shared.Value);
+					}
+				}
+
+				UEdGraphNode* Consumer = Consumers[ConsumerIndex];
+				for (UEdGraphPin* Pin : Pure->Pins)
+				{
+					if (!Pin || Pin->Direction != EGPD_Output)
+					{
+						continue;
+					}
+					UEdGraphPin* CopyPin = Copy->FindPin(Pin->PinName, EGPD_Output);
+					const TArray<UEdGraphPin*> Targets = Pin->LinkedTo;
+					for (UEdGraphPin* Target : Targets)
+					{
+						if (CopyPin && Target->GetOwningNode() == Consumer)
+						{
+							Pin->BreakLinkTo(Target);
+							CopyPin->MakeLinkTo(Target);
+						}
+					}
+				}
+				bChanged = true;
+			}
+		}
+		return bChanged;
+	}
+
+	// Graph-space point where a wire meets Pin, read from the pin widget when the graph is open
+	static FVector2D AutoLayout_PinPoint(UEdGraphPin* Pin, const FIntPoint& NodeSize, SGraphPanel* Panel)
+	{
+		const UEdGraphNode* Node = Pin->GetOwningNode();
+		const FVector2D NodePos(Node->NodePosX, Node->NodePosY);
+		const bool bOutput = Pin->Direction == EGPD_Output;
+		if (Panel)
+		{
+			TSharedPtr<SGraphNode> NodeWidget = Panel->GetNodeWidgetFromGuid(Node->NodeGuid);
+			if (NodeWidget.IsValid())
+			{
+				const FBox2D PinBox = AutoLayout_PinBox(*NodeWidget, NodeWidget->FindWidgetForPin(Pin));
+				if (PinBox.bIsValid)
+				{
+					return NodePos + FVector2D(bOutput ? PinBox.Max.X : PinBox.Min.X, PinBox.GetCenter().Y);
+				}
+			}
+		}
+
+		// Estimate: one row per visible pin below the title bar
+		int32 Row = 0;
+		for (const UEdGraphPin* Other : Node->Pins)
+		{
+			if (Other == Pin)
+			{
+				break;
+			}
+			if (Other && !Other->bHidden && Other->Direction == Pin->Direction)
+			{
+				++Row;
+			}
+		}
+		return NodePos + FVector2D(bOutput ? NodeSize.X : 0, 48 + 28 * Row + 14);
+	}
+
+	// Gives a wire that crosses another node, or slants far across the graph, a horizontal run on a free height
+	// with a reroute node at each end that is not level with its pin
+	static void AutoLayout_RouteAroundNodes(UEdGraph* Graph, const TArray<UEdGraphNode*>& Scope,
+		const TMap<const UEdGraphNode*, FIntPoint>& Sizes, SGraphPanel* Panel)
+	{
+		TArray<TPair<const UEdGraphNode*, FBox2D>> Obstacles;
+		for (UEdGraphNode* Node : Scope)
+		{
+			const FIntPoint* Size = Sizes.Find(Node);
+			if (!IsValid(Node) || !Size || Node->IsA<UEdGraphNode_Comment>())
+			{
+				continue;
+			}
+			const FVector2D Min(Node->NodePosX - 4, Node->NodePosY - 4);
+			Obstacles.Add(TPair<const UEdGraphNode*, FBox2D>(Node, FBox2D(Min, Min + FVector2D(Size->X + 8, Size->Y + 8))));
+		}
+		if (Obstacles.IsEmpty())
+		{
+			return;
+		}
+
+		// Samples the editor wire curve: a Hermite spline whose horizontal tangent grows with both deltas, as in UGraphEditorSettings
+		const auto WireHitsNode = [&Obstacles](const FVector2D& From, const FVector2D& To, const UEdGraphNode* A, const UEdGraphNode* B, double Margin)
+		{
+			const double Tangent = (FMath::Min(FMath::Abs(To.X - From.X), 1000.0) + FMath::Min(FMath::Abs(To.Y - From.Y), 1000.0)) / 3.0;
+			const FVector2D C1 = From + FVector2D(Tangent, 0.0);
+			const FVector2D C2 = To - FVector2D(Tangent, 0.0);
+			for (int32 Step = 1; Step < 32; ++Step)
+			{
+				const double T = Step / 32.0;
+				const double U = 1.0 - T;
+				const FVector2D Point = From * (U * U * U) + C1 * (3.0 * U * U * T) + C2 * (3.0 * U * T * T) + To * (T * T * T);
+				for (const TPair<const UEdGraphNode*, FBox2D>& Obstacle : Obstacles)
+				{
+					if (Obstacle.Key != A && Obstacle.Key != B && Obstacle.Value.ExpandBy(Margin).IsInside(Point))
+					{
+						return true;
+					}
+				}
+			}
+			return false;
+		};
+		const auto MakeKnot = [Graph](const FVector2D& At)
+		{
+			UK2Node_Knot* Knot = NewObject<UK2Node_Knot>(Graph);
+			Graph->AddNode(Knot, /*bFromUI=*/false, /*bSelectNewNode=*/false);
+			Knot->CreateNewGuid();
+			Knot->PostPlacedNewNode();
+			Knot->AllocateDefaultPins();
+			// Same spacer the schema uses for a double-clicked wire
+			Knot->NodePosX = FMath::RoundToInt(At.X) - 21;
+			Knot->NodePosY = FMath::RoundToInt(At.Y) - 12;
+			return Knot;
+		};
+
+		TArray<TPair<UEdGraphPin*, UEdGraphPin*>> Links;
+		for (UEdGraphNode* Node : Scope)
+		{
+			if (!IsValid(Node) || Node->IsA<UK2Node_Knot>() || !Sizes.Contains(Node))
+			{
+				continue;
+			}
+			for (UEdGraphPin* Pin : Node->Pins)
+			{
+				if (!Pin || Pin->Direction != EGPD_Output)
+				{
+					continue;
+				}
+				for (UEdGraphPin* Linked : Pin->LinkedTo)
+				{
+					UEdGraphNode* Target = Linked ? Linked->GetOwningNode() : nullptr;
+					if (IsValid(Target) && !Target->IsA<UK2Node_Knot>() && Sizes.Contains(Target))
+					{
+						Links.Add(TPair<UEdGraphPin*, UEdGraphPin*>(Pin, Linked));
+					}
+				}
+			}
+		}
+
+		// Short wires first, they have the fewest ways around
+		Links.Sort([](const TPair<UEdGraphPin*, UEdGraphPin*>& A, const TPair<UEdGraphPin*, UEdGraphPin*>& B)
+		{
+			return A.Value->GetOwningNode()->NodePosX - A.Key->GetOwningNode()->NodePosX < B.Value->GetOwningNode()->NodePosX - B.Key->GetOwningNode()->NodePosX;
+		});
+
+		// Horizontal runs already taken: Y, then the X range, and the pins of the wire on it
+		TArray<FVector> Tracks;
+		TArray<TPair<const UEdGraphPin*, const UEdGraphPin*>> TrackPins;
+		// Reroute nodes made for the wires of each output and of each input
+		TMap<const UEdGraphPin*, TArray<UK2Node_Knot*>> SourceKnots;
+		TMap<const UEdGraphPin*, TArray<UK2Node_Knot*>> TargetKnots;
+		const UEdGraphSchema_K2* Schema = GetDefault<UEdGraphSchema_K2>();
+		// Pins are looked up again, a node remade by an earlier rewire has new ones
+		TArray<TPair<FEdGraphPinReference, FEdGraphPinReference>> PinLinks;
+		for (const TPair<UEdGraphPin*, UEdGraphPin*>& Link : Links)
+		{
+			PinLinks.Add(TPair<FEdGraphPinReference, FEdGraphPinReference>(Link.Key, Link.Value));
+		}
+		for (const TPair<FEdGraphPinReference, FEdGraphPinReference>& Link : PinLinks)
+		{
+			UEdGraphPin* Source = Link.Key.Get();
+			UEdGraphPin* Target = Link.Value.Get();
+			if (!Source || !Target || !Source->LinkedTo.Contains(Target))
+			{
+				continue;
+			}
+			UEdGraphNode* SourceNode = Source->GetOwningNode();
+			UEdGraphNode* TargetNode = Target->GetOwningNode();
+			FVector2D From = AutoLayout_PinPoint(Source, Sizes.FindChecked(SourceNode), Panel);
+			FVector2D To = AutoLayout_PinPoint(Target, Sizes.FindChecked(TargetNode), Panel);
+			if (To.X - From.X < 160.0)
+			{
+				continue;
+			}
+			// A long slanted wire is straightened too, it cuts across everything between its ends
+			const bool bLongSlant = To.X - From.X > 680.0 && FMath::Abs(To.Y - From.Y) > 120.0;
+			const bool bHit = WireHitsNode(From, To, SourceNode, TargetNode, 0.0);
+			if (!bHit && !bLongSlant)
+			{
+				continue;
+			}
+
+			// A wire from an output routed before branches off the reroute node of that output nearest its target
+			UEdGraphPin* Start = Source;
+			for (UK2Node_Knot* Knot : SourceKnots.FindRef(Source))
+			{
+				const FVector2D At(Knot->NodePosX + 21, Knot->NodePosY + 12);
+				if (At.X < To.X - 160.0 && FVector2D::Distance(At, To) < FVector2D::Distance(From, To))
+				{
+					From = At;
+					Start = Knot->GetOutputPin();
+				}
+			}
+
+			// An exec wire into an input routed before joins the reroute node of that input nearest its source
+			UEdGraphPin* Finish = Target;
+			const FVector2D PinTo = To;
+			if (Target->PinType.PinCategory == UEdGraphSchema_K2::PC_Exec)
+			{
+				for (UK2Node_Knot* Knot : TargetKnots.FindRef(Target))
+				{
+					const FVector2D At(Knot->NodePosX + 21, Knot->NodePosY + 12);
+					if (At.X > From.X + 160.0 && FVector2D::Distance(From, At) < FVector2D::Distance(From, To))
+					{
+						To = At;
+						Finish = Knot->GetInputPin();
+					}
+				}
+			}
+			if ((Start != Source || Finish != Target) && !WireHitsNode(From, To, SourceNode, TargetNode, 0.0))
+			{
+				SourceNode->Modify();
+				TargetNode->Modify();
+				Source->BreakLinkTo(Target);
+				Schema->TryCreateConnection(Start, Finish);
+				continue;
+			}
+
+			// Finds the bends of a way from From to To around the nodes, empty when the plain wire is clear
+			const auto Route = [&](TArray<FVector2D>& Bends)
+			{
+				// Free horizontal stretches between the pins as lanes: Y, then the X range. Lane 0 leaves the source pin,
+				// lane 1 reaches the target pin, either may be a single point when a node sits right next to the pin
+				const auto FreeStretches = [&Obstacles, &Tracks, &TrackPins, &From, &To, Source, Target, SourceNode, TargetNode](double Y)
+				{
+					TArray<FVector2D> Blocked;
+					for (const TPair<const UEdGraphNode*, FBox2D>& Obstacle : Obstacles)
+					{
+						if (Obstacle.Key != SourceNode && Obstacle.Key != TargetNode && Obstacle.Value.Min.Y < Y + 8.0 && Y - 8.0 < Obstacle.Value.Max.Y)
+						{
+							Blocked.Add(FVector2D(Obstacle.Value.Min.X, Obstacle.Value.Max.X));
+						}
+					}
+					// Wires from the same output or into the same input merge on one run
+					for (int32 Track = 0; Track < Tracks.Num(); ++Track)
+					{
+						if (FMath::Abs(Tracks[Track].X - Y) < 20.0 && TrackPins[Track].Key != Source && TrackPins[Track].Value != Target)
+						{
+							Blocked.Add(FVector2D(Tracks[Track].Y, Tracks[Track].Z));
+						}
+					}
+					Blocked.Sort([](const FVector2D& A, const FVector2D& B) { return A.X < B.X; });
+					TArray<FVector> Stretches;
+					double Cursor = From.X;
+					for (const FVector2D& Range : Blocked)
+					{
+						if (Range.X > Cursor)
+						{
+							Stretches.Add(FVector(Y, Cursor, FMath::Min(Range.X, To.X)));
+						}
+						Cursor = FMath::Max(Cursor, Range.Y);
+						if (Cursor >= To.X)
+						{
+							break;
+						}
+					}
+					if (Cursor < To.X)
+					{
+						Stretches.Add(FVector(Y, Cursor, To.X));
+					}
+					return Stretches;
+				};
+				TArray<FVector> Lanes = { FVector(From.Y, From.X, From.X), FVector(To.Y, To.X, To.X) };
+				for (const FVector& Stretch : FreeStretches(From.Y))
+				{
+					if (Stretch.Y <= From.X)
+					{
+						Lanes[0] = Stretch;
+					}
+				}
+				for (const FVector& Stretch : FreeStretches(To.Y))
+				{
+					if (Stretch.Z >= To.X)
+					{
+						Lanes[1] = Stretch;
+					}
+				}
+				if (FMath::IsNearlyEqual(From.Y, To.Y, 12.0) && Lanes[0].Z >= To.X)
+				{
+					return true;
+				}
+	
+				// Other lanes run just clear of the nodes between the pins
+				TArray<double> Heights = { From.Y, To.Y };
+				for (const TPair<const UEdGraphNode*, FBox2D>& Obstacle : Obstacles)
+				{
+					if (Obstacle.Value.Max.X > From.X && Obstacle.Value.Min.X < To.X)
+					{
+						Heights.Append({ Obstacle.Value.Min.Y - 12.0, Obstacle.Value.Min.Y - 38.0, Obstacle.Value.Max.Y + 12.0, Obstacle.Value.Max.Y + 38.0 });
+					}
+				}
+				Heights.Sort();
+				double LastHeight = -MAX_dbl;
+				for (const double Y : Heights)
+				{
+					if (Y - LastHeight < 4.0 || Y < FMath::Min(From.Y, To.Y) - 800.0 || Y > FMath::Max(From.Y, To.Y) + 800.0)
+					{
+						continue;
+					}
+					LastHeight = Y;
+					for (const FVector& Stretch : FreeStretches(Y))
+					{
+						if (Stretch.Z - Stretch.Y >= 40.0 && !Stretch.Equals(Lanes[0]) && !Stretch.Equals(Lanes[1]))
+						{
+							Lanes.Add(Stretch);
+						}
+					}
+				}
+	
+				// Cheapest way from lane 0 to lane 1: every turn to another lane costs a lot, its height a little more,
+				// so the wire takes few turns and keeps close to its pins. A turn eases over a stretch that grows with
+				// its height and must not cross a node
+				TArray<double> Cost;
+				Cost.Init(MAX_dbl, Lanes.Num());
+				TArray<double> Entry;
+				Entry.Init(From.X, Lanes.Num());
+				TArray<int32> Previous;
+				Previous.Init(INDEX_NONE, Lanes.Num());
+				TArray<FVector2D> Turn;
+				Turn.Init(FVector2D::ZeroVector, Lanes.Num());
+				TArray<bool> bDone;
+				bDone.Init(false, Lanes.Num());
+				Cost[0] = 0.0;
+				for (;;)
+				{
+					int32 Best = INDEX_NONE;
+					for (int32 Index = 0; Index < Lanes.Num(); ++Index)
+					{
+						if (!bDone[Index] && Cost[Index] < MAX_dbl && (Best == INDEX_NONE || Cost[Index] < Cost[Best]))
+						{
+							Best = Index;
+						}
+					}
+					if (Best == INDEX_NONE || Best == 1)
+					{
+						break;
+					}
+					bDone[Best] = true;
+					const FVector& Lane = Lanes[Best];
+					for (int32 Next = 1; Next < Lanes.Num(); ++Next)
+					{
+						const FVector& NextLane = Lanes[Next];
+						const double Height = FMath::Abs(NextLane.X - Lane.X);
+						if (bDone[Next] || Height < 12.0)
+						{
+							continue;
+						}
+						// A soft turn first, a steep one where there is no room for it
+						for (const double Slope : { 0.6, 0.3 })
+						{
+							const double Ease = FMath::Max(60.0, Height * Slope);
+							// Turns as early and as late as both lanes allow, and in the gaps beside the nodes between the lanes
+							const double Earliest = FMath::Max3(Entry[Best], Lane.Y, NextLane.Y - Ease);
+							const double Latest = FMath::Min(Lane.Z, NextLane.Z - Ease);
+							if (Earliest > Latest)
+							{
+								continue;
+							}
+							TArray<double> Starts = { Earliest, Latest };
+							for (const TPair<const UEdGraphNode*, FBox2D>& Obstacle : Obstacles)
+							{
+								if (Obstacle.Value.Max.Y > FMath::Min(Lane.X, NextLane.X) && Obstacle.Value.Min.Y < FMath::Max(Lane.X, NextLane.X))
+								{
+									for (const double StartX : { Obstacle.Value.Max.X + 10.0, Obstacle.Value.Min.X - 10.0 - Ease })
+									{
+										if (StartX > Earliest && StartX < Latest)
+										{
+											Starts.Add(StartX);
+										}
+									}
+								}
+							}
+							for (const double StartX : Starts)
+							{
+								const double EndX = StartX + Ease;
+								if (StartX < Entry[Best] || StartX < Lane.Y || StartX > Lane.Z || EndX < NextLane.Y || EndX > NextLane.Z)
+								{
+									continue;
+								}
+								const double NewCost = Cost[Best] + 1000.0 + Height + (Slope < 0.5 ? 300.0 : 0.0) + (EndX - Entry[Best]) * 0.05;
+								if (NewCost >= Cost[Next] || WireHitsNode(FVector2D(StartX, Lane.X), FVector2D(EndX, NextLane.X), SourceNode, TargetNode, 8.0))
+								{
+									continue;
+								}
+								Cost[Next] = NewCost;
+								Entry[Next] = EndX;
+								Previous[Next] = Best;
+								Turn[Next] = FVector2D(StartX, EndX);
+							}
+						}
+					}
+				}
+				const bool bFound = Previous[1] != INDEX_NONE;
+	
+				// A reroute node at both ends of every turn, none on a pin
+				TArray<int32> Path;
+				for (int32 Index = bFound ? 1 : INDEX_NONE; Index != INDEX_NONE; Index = Previous[Index])
+				{
+					Path.Insert(Index, 0);
+				}
+				Bends.Reset();
+				for (int32 Step = 1; Step < Path.Num(); ++Step)
+				{
+					const FVector& Lane = Lanes[Path[Step - 1]];
+					const FVector& NextLane = Lanes[Path[Step]];
+					const FVector2D& Ends = Turn[Path[Step]];
+					Tracks.Add(FVector(Lane.X, Entry[Path[Step - 1]], Ends.X));
+					TrackPins.Add(TPair<const UEdGraphPin*, const UEdGraphPin*>(Source, Target));
+					if ((Step > 1 || Ends.X > From.X + 1.0) && (Bends.IsEmpty() || !Bends.Last().Equals(FVector2D(Ends.X, Lane.X), 1.0)))
+					{
+						Bends.Add(FVector2D(Ends.X, Lane.X));
+					}
+					if (Step < Path.Num() - 1 || Ends.Y < To.X - 1.0)
+					{
+						Bends.Add(FVector2D(Ends.Y, NextLane.X));
+					}
+				}
+				if (bFound)
+				{
+					Tracks.Add(FVector(To.Y, Entry[1], To.X));
+					TrackPins.Add(TPair<const UEdGraphPin*, const UEdGraphPin*>(Source, Target));
+				}
+				return bFound;
+			};
+
+			// Into the reroute node of the input first, else into the input itself
+			TArray<FVector2D> Bends;
+			bool bFound = Route(Bends);
+			if (!bFound && Finish != Target)
+			{
+				Finish = Target;
+				To = PinTo;
+				bFound = Route(Bends);
+			}
+			// A wire that finds no way from a reroute node of its output still leaves from there, closer than the output
+			if (Bends.IsEmpty() && Start == Source && Finish == Target)
+			{
+				continue;
+			}
+
+			SourceNode->Modify();
+			TargetNode->Modify();
+			Source->BreakLinkTo(Target);
+			UEdGraphPin* Tail = Start;
+			for (const FVector2D& Bend : Bends)
+			{
+				UK2Node_Knot* Knot = MakeKnot(Bend);
+				SourceKnots.FindOrAdd(Source).Add(Knot);
+				TargetKnots.FindOrAdd(Target).Add(Knot);
+				Schema->TryCreateConnection(Tail, Knot->GetInputPin());
+				Tail = Knot->GetOutputPin();
+			}
+			Schema->TryCreateConnection(Tail, Finish);
+		}
+	}
+
+	bool ArrangeGraphLayered(UEdGraph* Graph, UEdGraphNode* RestrictToIslandOf, bool bRemoveReroutes, bool bSpreadGetters, FString& OutError)
+	{
+		if (!IsValid(Graph))
+		{
+			OutError = TEXT("No graph to lay out.");
+			return false;
+		}
+
+		Graph->Modify();
+
+		// Reroute chains are placed like real nodes and stretch wires across the graph, wire through them instead
+		if (bRemoveReroutes)
+		{
+			const TArray<UEdGraphNode*> Candidates = IsValid(RestrictToIslandOf) ? AutoLayout_CollectIsland(RestrictToIslandOf) : TArray<UEdGraphNode*>(Graph->Nodes);
+			for (UEdGraphNode* Node : Candidates)
+			{
+				UK2Node_Knot* Knot = Cast<UK2Node_Knot>(Node);
+				if (!IsValid(Knot) || Knot == RestrictToIslandOf)
+				{
+					continue;
+				}
+				// Pins are looked up again after the break, a node it fed may remake them
+				TArray<FEdGraphPinReference> Sources;
+				TArray<FEdGraphPinReference> Targets;
+				for (UEdGraphPin* Linked : Knot->GetInputPin()->LinkedTo)
+				{
+					Sources.Add(Linked);
+				}
+				for (UEdGraphPin* Linked : Knot->GetOutputPin()->LinkedTo)
+				{
+					Targets.Add(Linked);
+				}
+				Knot->Modify();
+				Knot->BreakAllNodeLinks();
+				for (const FEdGraphPinReference& SourceRef : Sources)
+				{
+					for (const FEdGraphPinReference& TargetRef : Targets)
+					{
+						UEdGraphPin* Source = SourceRef.Get();
+						UEdGraphPin* Target = TargetRef.Get();
+						if (Source && Target)
+						{
+							Source->GetOwningNode()->Modify();
+							Target->GetOwningNode()->Modify();
+							Source->MakeLinkTo(Target);
+						}
+					}
+				}
+				Graph->RemoveNode(Knot);
+			}
+		}
+
+		// Values read by many nodes fan wires across the graph, each reader gets its own getter instead
+		if (bSpreadGetters)
+		{
+			// A custom event wired into a delegate input is named by a Create Event node at the reader instead
+			for (UEdGraphNode* Node : IsValid(RestrictToIslandOf) ? AutoLayout_CollectIsland(RestrictToIslandOf) : TArray<UEdGraphNode*>(Graph->Nodes))
+			{
+				UK2Node_CustomEvent* Event = Cast<UK2Node_CustomEvent>(Node);
+				if (!IsValid(Event))
+				{
+					continue;
+				}
+				UEdGraphPin* DelegatePin = Event->FindPin(UK2Node_Event::DelegateOutputName);
+				if (!DelegatePin)
+				{
+					continue;
+				}
+				const TArray<UEdGraphPin*> Readers = DelegatePin->LinkedTo;
+				for (UEdGraphPin* Reader : Readers)
+				{
+					if (!Reader || !Reader->GetOwningNodeUnchecked())
+					{
+						continue;
+					}
+					UEdGraphNode* ReaderNode = Reader->GetOwningNode();
+					UK2Node_CreateDelegate* CreateEvent = NewObject<UK2Node_CreateDelegate>(Graph);
+					Graph->AddNode(CreateEvent, /*bFromUI=*/false, /*bSelectNewNode=*/false);
+					CreateEvent->CreateNewGuid();
+					CreateEvent->PostPlacedNewNode();
+					CreateEvent->AllocateDefaultPins();
+					CreateEvent->NodePosX = ReaderNode->NodePosX - 300;
+					CreateEvent->NodePosY = ReaderNode->NodePosY;
+					Event->Modify();
+					ReaderNode->Modify();
+					DelegatePin->BreakLinkTo(Reader);
+					CreateEvent->SetFunction(Event->CustomFunctionName);
+					if (!GetDefault<UEdGraphSchema_K2>()->TryCreateConnection(CreateEvent->GetDelegateOutPin(), Reader))
+					{
+						Graph->RemoveNode(CreateEvent);
+						DelegatePin->MakeLinkTo(Reader);
+						continue;
+					}
+					CreateEvent->HandleAnyChangeWithoutNotifying();
+				}
+			}
+			AutoLayout_SpreadEntryParameters(Graph, IsValid(RestrictToIslandOf) ? AutoLayout_CollectIsland(RestrictToIslandOf) : TArray<UEdGraphNode*>(Graph->Nodes));
+			for (int32 Pass = 0; Pass < 4; ++Pass)
+			{
+				const TArray<UEdGraphNode*> Scope = IsValid(RestrictToIslandOf) ? AutoLayout_CollectIsland(RestrictToIslandOf) : TArray<UEdGraphNode*>(Graph->Nodes);
+				if (!AutoLayout_SpreadSharedPureNodes(Graph, Scope))
+				{
+					break;
+				}
+			}
+		}
+
+		FClaireonLayoutMetrics Metrics;
+		TSharedPtr<SGraphEditor> GraphEditor = AutoLayout_MeasureNodes(Graph, Metrics);
+		const TArray<UEdGraphNode*> Scope = IsValid(RestrictToIslandOf) ? AutoLayout_CollectIsland(RestrictToIslandOf) : TArray<UEdGraphNode*>(Graph->Nodes);
+		FIntPoint IslandPos = FIntPoint::ZeroValue;
+		if (IsValid(RestrictToIslandOf))
+		{
+			IslandPos = FIntPoint(RestrictToIslandOf->NodePosX, RestrictToIslandOf->NodePosY);
+		}
+		const TMap<const UEdGraphNode*, FIntPoint> Sizes = FClaireonBlueprintLayout::Arrange(Scope, Metrics);
+
+		// An island stays where its node was
+		if (IsValid(RestrictToIslandOf))
+		{
+			const FIntPoint Delta = IslandPos - FIntPoint(RestrictToIslandOf->NodePosX, RestrictToIslandOf->NodePosY);
+			for (UEdGraphNode* Node : Scope)
+			{
+				Node->NodePosX += Delta.X;
+				Node->NodePosY += Delta.Y;
+			}
+		}
+		SGraphPanel* Panel = nullptr;
+		if (GraphEditor.IsValid())
+		{
+			Panel = GraphEditor->GetGraphPanel();
+		}
+		if (bRemoveReroutes)
+		{
+			AutoLayout_RouteAroundNodes(Graph, Scope, Sizes, Panel);
+		}
+		if (GraphEditor.IsValid())
+		{
+			GraphEditor->ZoomToFit(/*bOnlySelection=*/false);
+		}
+		return true;
 	}
 } // namespace ClaireonBlueprintHelpers
 

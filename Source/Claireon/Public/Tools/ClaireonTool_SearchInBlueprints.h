@@ -6,11 +6,7 @@
 #include "Tools/IClaireonTool.h"
 #include "FindInBlueprintManager.h"
 
-/**
- * MCP tool that searches within Blueprint content (nodes, pins, values, comments).
- * Equivalent to the editor's Edit > Find in Blueprints (Ctrl+Shift+F).
- * Uses the engine's FStreamSearch / FFindInBlueprintSearchManager infrastructure.
- */
+/** MCP tool that searches Blueprint content, plain text the fast way, expressions through Find in Blueprints */
 class ClaireonTool_SearchInBlueprints : public IClaireonTool
 {
 public:
@@ -26,6 +22,9 @@ public:
 private:
 	/** Convert a filter string (e.g. "nodes", "pins") to ESearchQueryFilter. Returns false if invalid. */
 	static bool ParseFilterString(const FString& FilterStr, ESearchQueryFilter& OutFilter);
+
+	/** Occurrences of LowerQuery in saved search data, ignoring case */
+	static int32 CountShiftedMatches(const FString& Encoded, const FString& LowerQuery);
 
 	/** Recursively format a result tree into indented text lines. */
 	static void FormatResultTree(const TSharedPtr<FFindInBlueprintsResult>& Result, int32 Depth, FString& OutText);

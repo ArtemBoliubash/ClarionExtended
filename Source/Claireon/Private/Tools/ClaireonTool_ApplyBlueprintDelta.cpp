@@ -5,6 +5,9 @@
 #include "Tools/ClaireonBlueprintGraphEditToolBase.h"
 #include "Tools/ClaireonAnimEditToolBase.h" // FToolSchemaBuilder
 #include "ClaireonBlueprintNodeFactory.h"
+#include "Tools/ClaireonBlueprintGraphTool_AddFunction.h"
+#include "Tools/ClaireonTool_GetBlueprintGraph.h"
+#include "Tools/ClaireonBlueprintGraphEditToolBase_Internal.h"
 #include "ClaireonBlueprintHelpers.h"
 #include "ClaireonLog.h"
 
@@ -13,12 +16,21 @@
 #include "EdGraph/EdGraphNode.h"
 #include "EdGraph/EdGraphPin.h"
 #include "EdGraphSchema_K2.h"
+#include "K2Node_Knot.h"
+#include "EdGraphNode_Comment.h"
 
 #include "Kismet2/BlueprintEditorUtils.h"
+#include "Kismet2/KismetEditorUtilities.h"
+#include "Kismet2/CompilerResultsLog.h"
+#include "EdGraphToken.h"
 #include "ScopedTransaction.h"
+#include "Editor.h"
+#include "Editor/Transactor.h"
 
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
+#include "Serialization/JsonSerializer.h"
+#include "Misc/ScopeExit.h"
 
 using FToolResult = IClaireonTool::FToolResult;
 
@@ -142,6 +154,37 @@ namespace ClaireonTool_ApplyBlueprintDelta_Private
 			}
 		}
 
+		// The name shown on the node, spaces ignored, as in "True" or "In String"
+		const FString Wanted = PinName.Replace(TEXT(" "), TEXT(""));
+		for (UEdGraphPin* Pin : Node->Pins)
+		{
+			if (Pin && !Pin->bHidden && Node->GetPinDisplayName(Pin).ToString().Replace(TEXT(" "), TEXT("")).Equals(Wanted, ESearchCase::IgnoreCase))
+			{
+				return Pin;
+			}
+		}
+
+		// The default exec names fall back to the only visible pin on that side, as on a variable get
+		const bool bDefaultOut = PinName.Equals(TEXT("then"), ESearchCase::IgnoreCase);
+		const bool bDefaultIn = PinName.Equals(TEXT("execute"), ESearchCase::IgnoreCase);
+		if (bDefaultOut || bDefaultIn)
+		{
+			UEdGraphPin* Only = nullptr;
+			int32 Count = 0;
+			for (UEdGraphPin* Pin : Node->Pins)
+			{
+				if (Pin && !Pin->bHidden && Pin->Direction == (bDefaultOut ? EGPD_Output : EGPD_Input))
+				{
+					Only = Pin;
+					++Count;
+				}
+			}
+			if (Count == 1)
+			{
+				return Only;
+			}
+		}
+
 		TArray<FString> PinNames;
 		for (UEdGraphPin* Pin : Node->Pins)
 		{
@@ -170,9 +213,9 @@ FString ClaireonTool_ApplyBlueprintDelta::GetOperation() const { return TEXT("ap
 FString ClaireonTool_ApplyBlueprintDelta::GetDescription() const
 {
 	return TEXT("Apply a batch of K2 graph edits in one transactional call: disconnects, node removals, node creations, "
-		"pin defaults, and connections, in that order. New nodes are referenced by local 'id', existing nodes by "
-		"GUID or title. Returns full graph state with id_map of local-id -> GUID. Session-mode tool: pass "
-		"session_id from bp_open/bp_create, or asset_path to auto-open.");
+		"pin defaults, and connections, in that order. Write them as 'script' text (cheapest) or as the JSON arrays. "
+		"New nodes are referenced by local 'id', existing nodes by GUID, >=8-hex GUID prefix or title. Returns id_map "
+		"of local-id -> GUID. Pass session_id or asset_path.");
 }
 
 TSharedPtr<FJsonObject> ClaireonTool_ApplyBlueprintDelta::GetInputSchema() const
@@ -180,11 +223,26 @@ TSharedPtr<FJsonObject> ClaireonTool_ApplyBlueprintDelta::GetInputSchema() const
 	FToolSchemaBuilder S;
 	S.AddString(TEXT("session_id"), TEXT("Session ID from a prior bp_open or bp_create call (or pass asset_path to auto-open)"), false);
 	S.AddString(TEXT("asset_path"), TEXT("Blueprint asset path (alternative to session_id; auto-opens a session)"), false);
+	S.AddString(TEXT("graph_name"), TEXT("Graph to edit. Omit for the session cursor graph."), false);
+	S.AddString(TEXT("response_mode"), TEXT("Default returns the touched nodes as bp_get_graph text in data.changed, 'status' leaves it out."), false);
+	S.AddBoolean(TEXT("compile"), TEXT("Compile the Blueprint after a successful edit and list up to 10 errors and warnings under 'compile'."));
+	S.AddBoolean(TEXT("dry_run"), TEXT("Run and check every step, report it with the changed text, then take it all back. The Blueprint stays as it was."));
+	S.AddString(TEXT("script"), TEXT("Edits as text, one per line, '#' starts a comment. Node refs: local id, GUID (prefix) or \"Quoted Title\"; pins by name or shown name, quote ones with spaces.\n"
+		"p = KismetSystemLibrary.PrintString   (also: g = get Var, s = set Var, f = call SelfFunc, e = event ReceiveBeginPlay, b = Branch, c = Cast target_class=X, extra key=value or @x,y)\n"
+		"p.InString = Hello   (pin default, rest of line)\n"
+		"\"Event BeginPlay\" -> b -> p   (exec chain, bare nodes use then/execute, a middle pin is the output it leaves by: b.else)\n"
+		"g -> p.\"In String\"   (data, a bare source with one output uses it)\n"
+		"cut node.pin [other_node]   del node1 node2\n"
+		"var Health float default_value=100   delvar Old1 Old2   (before the nodes, removals last)\n"
+		"func Heal in=Amount:float out=Ok:bool is_pure=true   (made first, graph_name may name it to fill it in the same call)\n"
+		"comment \"Text\" node1 node2   (box around the nodes after layout)\n"
+		"bp_get_graph text pastes back as is: a node line (id first, or id = Type) picks the node, its indented lines edit it: pin = value, pin <- src.pin, pin -> dst. A new link replaces the one an input or exec output had."), false);
 	S.AddArray(TEXT("disconnect"), TEXT("Array of connections to break first. Each: {node (GUID/unique GUID prefix of >= 8 hex chars/title/local_id), pin, target_node? (for selective disconnect)}"));
 	S.AddArray(TEXT("remove_nodes"), TEXT("Array of node GUIDs (full, or a unique prefix of >= 8 hex chars) or titles to remove"));
 	S.AddArray(TEXT("nodes"), TEXT("Array of nodes to create. Each: {id (local ref), node_type, position?: {x,y}, ...typed params (function_name, struct_type, ...), node_properties?: {}, num_extra_pins?: int}"));
 	S.AddArray(TEXT("pin_defaults"), TEXT("Array of pin default values to write after nodes are created and before connections are made. Each: {node (local id/GUID/unique GUID prefix of >= 8 hex chars/title), pin, value}. Input pins only, and the pin must be unconnected. Any failing entry rolls back the WHOLE batch, like every other op here."));
 	S.AddBoolean(TEXT("prefer_local_gets"), TEXT("Default true. When a connection sources a function parameter from the entry node, or a variable read more than 512 units from the consumer, emit a get next to the consumer instead of a long wire. Set false for literal wiring, e.g. when deliberately sharing one source pin."));
+	S.AddBoolean(TEXT("auto_layout"), TEXT("Default true. After wiring, the nodes this call created or rewired are arranged in place with the Epic layered layout, overriding 'position', so no bp_format is needed. A node wired to nothing keeps its 'position'. Existing nodes covered by the new ones shift right. Set false to keep every 'position' as given."));
 	S.AddArray(TEXT("connections"), TEXT("Array of connections. Each: {from (local id/GUID/unique GUID prefix of >= 8 hex chars/title), from_pin, to (same forms), to_pin}. Ambiguous GUID prefixes error naming every candidate. On abort the whole batch rolls back and the error's data carries a structured report: node_specs (per-spec status), id_map (rolled-back local-id -> GUID), and failing_connection_index. Deprecated dict form {connections:[...]} is accepted with a warning."));
 	return S.Build();
 }
@@ -195,13 +253,39 @@ FToolResult ClaireonTool_ApplyBlueprintDelta::Execute(const TSharedPtr<FJsonObje
 	FString SessionId;
 	FBlueprintEditToolData* Data = nullptr;
 	FToolResult SessionError;
-	if (!BeginSessionOp(Arguments, TEXT("apply_delta"), Params, SessionId, Data, SessionError))
+	// A graph the script itself adds with 'func' does not exist yet when the session opens
+	TSharedPtr<FJsonObject> SessionArguments = Arguments;
+	FString RequestedGraph;
+	FString RequestedScript;
+	const bool bGraphFromScript = Arguments->TryGetStringField(TEXT("graph_name"), RequestedGraph)
+		&& Arguments->TryGetStringField(TEXT("script"), RequestedScript)
+		&& RequestedScript.Contains(TEXT("func ") + RequestedGraph);
+	if (bGraphFromScript)
+	{
+		SessionArguments = MakeShared<FJsonObject>(*Arguments);
+		SessionArguments->RemoveField(TEXT("graph_name"));
+	}
+	if (!BeginSessionOp(SessionArguments, TEXT("apply_delta"), Params, SessionId, Data, SessionError))
 	{
 		return SessionError;
+	}
+	if (bGraphFromScript)
+	{
+		Params->SetStringField(TEXT("graph_name"), RequestedGraph);
 	}
 	// Read the op arrays off the unwrapped params, not the raw Arguments, so the
 	// legacy nested-"params" envelope keeps working.
 	const TSharedPtr<FJsonObject>& Ops = Params;
+
+	FString Script;
+	if (Ops->TryGetStringField(TEXT("script"), Script))
+	{
+		FString ScriptError;
+		if (!ParseScript(Script, *Ops, ScriptError))
+		{
+			return MakeErrorResult(ScriptError);
+		}
+	}
 
 	UBlueprint* Blueprint = Data->Blueprint.Get();
 	UEdGraph* Graph = Data->Graph.Get();
@@ -210,20 +294,162 @@ FToolResult ClaireonTool_ApplyBlueprintDelta::Execute(const TSharedPtr<FJsonObje
 		return MakeErrorResult(TEXT("Blueprint or Graph no longer valid for this session"));
 	}
 
-	const UEdGraphSchema* Schema = Graph->GetSchema();
-	if (!IsValid(Schema))
-	{
-		return MakeErrorResult(TEXT("Graph has no schema"));
-	}
-
 	TArray<FString> Warnings;
 
-	FScopedTransaction Transaction(FText::FromString(TEXT("[Claireon] Apply Blueprint Graph (batch)")));
+	// Undo restores all this call touched, removed nodes and broken links included. Inside
+	// an outer transaction only what this call created can be taken back
+	const bool bOwnTransaction = !GEditor->IsTransactionActive();
+	TOptional<FScopedTransaction> Transaction(InPlace, FText::FromString(TEXT("[Claireon] Apply Blueprint Graph (batch)")));
 	Blueprint->Modify();
+	const FGuid TransactionId = bOwnTransaction && GUndo ? GUndo->GetContext().TransactionId : FGuid();
+	// Taking the edit back leaves the package as clean as it was
+	UPackage* Package = Blueprint->GetPackage();
+	const bool bWasDirty = Package->IsDirty();
+
+	// Variables and functions come first so the nodes and graph_name below can use them
+	TArray<FName> CreatedVariables;
+	TArray<UEdGraph*> CreatedFunctions;
+	TArray<UEdGraphNode*> CreatedNodesThisCall;
+	// Old nodes with a default set here, reported with the changed ones
+	TArray<UEdGraphNode*> EditedNodes;
+	const auto RollBack = [&]()
+	{
+		ON_SCOPE_EXIT
+		{
+			// A graph panel adds widgets for new nodes on its next tick, even for nodes taken back by now
+			for (UEdGraphNode* Node : CreatedNodesThisCall)
+			{
+				if (UEdGraph* NodeGraph = Node->GetGraph())
+				{
+					// The node is out of the graph already, this only tells the panel
+					NodeGraph->RemoveNode(Node, /*bBreakAllLinks=*/false, /*bAlwaysMarkDirty=*/false);
+				}
+			}
+			if (!bWasDirty)
+			{
+				Package->SetDirtyFlag(false);
+			}
+		};
+		if (bOwnTransaction)
+		{
+			Transaction.Reset();
+			// A transaction that changed nothing is dropped on close, the last one is then not ours
+			if (GEditor->Trans && GEditor->Trans->GetUndoContext(false).TransactionId == TransactionId)
+			{
+				GEditor->UndoTransaction(/*bCanRedo=*/false);
+			}
+			return;
+		}
+		for (UEdGraphNode* Node : CreatedNodesThisCall)
+		{
+			if (IsValid(Node) && Graph->Nodes.Contains(Node))
+			{
+				Data->LastOperationAffectedNodes.Remove(Node->NodeGuid);
+				// Links to old nodes go first so none of them keeps a dangling entry
+				Node->BreakAllNodeLinks();
+				Graph->RemoveNode(Node);
+			}
+		}
+		for (UEdGraph* Function : CreatedFunctions)
+		{
+			FBlueprintEditorUtils::RemoveGraph(Blueprint, Function, EGraphRemoveFlags::None);
+		}
+		for (const FName& Variable : CreatedVariables)
+		{
+			FBlueprintEditorUtils::RemoveMemberVariable(Blueprint, Variable);
+		}
+		Transaction->Cancel();
+	};
+	FString MemberError;
+	const TArray<TSharedPtr<FJsonValue>>* VariableArray = nullptr;
+	if (Ops->TryGetArrayField(TEXT("variables"), VariableArray))
+	{
+		for (int32 Index = 0; Index < VariableArray->Num() && MemberError.IsEmpty(); ++Index)
+		{
+			const TSharedPtr<FJsonObject>* Spec = nullptr;
+			FString CreateError;
+			if (!(*VariableArray)[Index]->TryGetObject(Spec))
+			{
+				MemberError = FString::Printf(TEXT("variables[%d] is not an object"), Index);
+			}
+			else if (!ClaireonBlueprintHelpers::CreateVariableFromSpec(Blueprint, *Spec, nullptr, CreateError))
+			{
+				MemberError = FString::Printf(TEXT("variables[%d]: %s"), Index, *CreateError);
+			}
+			else
+			{
+				CreatedVariables.Add(FName((*Spec)->GetStringField(TEXT("variable_name"))));
+			}
+		}
+	}
+	// The skeleton class gets the new variables, nodes below bind to them only then
+	if (!CreatedVariables.IsEmpty())
+	{
+		FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(Blueprint);
+	}
+	const TArray<TSharedPtr<FJsonValue>>* FunctionArray = nullptr;
+	if (MemberError.IsEmpty() && Ops->TryGetArrayField(TEXT("functions"), FunctionArray))
+	{
+		// Adding a function moves the session cursor onto it, the cursor stays where it was
+		const FBlueprintEditCursor SavedCursor = Data->Cursor;
+		const TWeakObjectPtr<UEdGraph> SavedGraph = Data->Graph;
+		ClaireonBlueprintGraphTool_AddFunction FunctionTool;
+		for (int32 Index = 0; Index < FunctionArray->Num() && MemberError.IsEmpty(); ++Index)
+		{
+			const TSharedPtr<FJsonObject>* Spec = nullptr;
+			if (!(*FunctionArray)[Index]->TryGetObject(Spec))
+			{
+				MemberError = FString::Printf(TEXT("functions[%d] is not an object"), Index);
+				continue;
+			}
+			const FToolResult Added = FunctionTool.AddFunction_Impl(SessionId, Data, *Spec);
+			if (Added.bIsError)
+			{
+				MemberError = FString::Printf(TEXT("functions[%d]: %s"), Index, *Added.ErrorMessage);
+			}
+			else
+			{
+				CreatedFunctions.Add(Data->Graph.Get());
+			}
+		}
+		Data->Cursor = SavedCursor;
+		Data->Graph = SavedGraph;
+	}
+
+	const TArray<TSharedPtr<FJsonValue>>* RemovedVariables = nullptr;
+	if (MemberError.IsEmpty() && Ops->TryGetArrayField(TEXT("remove_variables"), RemovedVariables))
+	{
+		for (const TSharedPtr<FJsonValue>& Name : *RemovedVariables)
+		{
+			if (FBlueprintEditorUtils::FindNewVariableIndex(Blueprint, FName(Name->AsString())) == INDEX_NONE)
+			{
+				MemberError = FString::Printf(TEXT("remove_variables: no variable '%s' on this Blueprint"), *Name->AsString());
+			}
+		}
+	}
+
+	FString GraphName;
+	if (MemberError.IsEmpty() && Ops->TryGetStringField(TEXT("graph_name"), GraphName) && !GraphName.IsEmpty())
+	{
+		Graph = ClaireonBlueprintHelpers::FindGraphByName(Blueprint, GraphName);
+		if (!IsValid(Graph))
+		{
+			MemberError = FString::Printf(TEXT("No graph named '%s' on this Blueprint."), *GraphName);
+		}
+	}
+	const UEdGraphSchema* Schema = MemberError.IsEmpty() ? Graph->GetSchema() : nullptr;
+	if (MemberError.IsEmpty() && !IsValid(Schema))
+	{
+		MemberError = TEXT("Graph has no schema");
+	}
+	if (!MemberError.IsEmpty())
+	{
+		RollBack();
+		return MakeErrorResult(MemberError);
+	}
 	Graph->Modify();
 
 	Data->LastOperationAffectedNodes.Reset();
-	TArray<UEdGraphNode*> CreatedNodesThisCall;
 
 	// Declared ahead of CancelAndError so the abort report can include them.
 	// LocalIdMap/IdMapJson are populated in Phase 3; NodeSpecReport carries one
@@ -234,33 +460,14 @@ FToolResult ClaireonTool_ApplyBlueprintDelta::Execute(const TSharedPtr<FJsonObje
 	TArray<TSharedPtr<FJsonValue>> NodeSpecReport;
 	int32 FailingConnectionIndex = INDEX_NONE;
 
-	// transaction rollback helper. Every error-return after this point must
-	// go through CancelAndError so the FScopedTransaction destructor discards the
-	// partial work instead of committing half-created nodes with no connections.
+	// Every error return after this point goes through CancelAndError, which rolls the batch back
 	// The returned error carries a structured report in Data so callers can see
 	// which specs were fine: node_specs (per-spec status, created entries marked
 	// rolled back), id_map (local-id -> GUID of the rolled-back nodes), and
 	// failing_connection_index when the failure was in the connections phase.
 	auto CancelAndError = [&](const FString& Msg)
 	{
-		// Safety net: if the transaction did not record node adds for any reason,
-		// remove them explicitly while the nodes are still attached to the graph.
-		// With the RF_Transactional fix in ClaireonBlueprintNodeFactory this is a
-		// no-op (the Contains guard fails after Transaction.Cancel detaches them),
-		// but it keeps apply_delta atomic if the factory ever regresses.
-		for (UEdGraphNode* Node : CreatedNodesThisCall)
-		{
-			if (IsValid(Node) && IsValid(Node) && Graph->Nodes.Contains(Node))
-			{
-				Data->LastOperationAffectedNodes.Remove(Node->NodeGuid);
-				// Break links first so a connection made to a PRE-EXISTING node
-				// earlier in this batch does not leave a dangling LinkedTo entry
-				// on the surviving node after removal.
-				Node->BreakAllNodeLinks();
-				Graph->RemoveNode(Node);
-			}
-		}
-		Transaction.Cancel();
+		RollBack();
 
 		// Mark every successfully created spec as rolled back before attaching
 		// the report -- the nodes no longer exist in the graph.
@@ -458,6 +665,8 @@ FToolResult ClaireonTool_ApplyBlueprintDelta::Execute(const TSharedPtr<FJsonObje
 				}
 			}
 
+			ClaireonNodeTypeAlias::ResolveNodeTypeAlias(NodeParams);
+			ClaireonMacroShorthand::ResolveIfShorthand(NodeParams);
 			ClaireonBlueprintNodeFactory::FCreateResult R = ClaireonBlueprintNodeFactory::CreateNode(
 				Blueprint, Graph, NodeParams, Position);
 
@@ -575,6 +784,7 @@ FToolResult ClaireonTool_ApplyBlueprintDelta::Execute(const TSharedPtr<FJsonObje
 				}
 
 				Node->Modify();
+				EditedNodes.AddUnique(Node);
 				if (IsValid(K2Schema))
 				{
 					K2Schema->TrySetDefaultValue(*Pin, Value);
@@ -631,6 +841,7 @@ FToolResult ClaireonTool_ApplyBlueprintDelta::Execute(const TSharedPtr<FJsonObje
 		}
 	}
 	int32 ConnectionsMade = 0;
+	TArray<UEdGraphNode*> LayoutNodes = CreatedNodesThisCall;
 	const TArray<TSharedPtr<FJsonValue>>* ConnArray = nullptr;
 	if (!Ops->TryGetArrayField(TEXT("connections"), ConnArray))
 	{
@@ -689,6 +900,30 @@ FToolResult ClaireonTool_ApplyBlueprintDelta::Execute(const TSharedPtr<FJsonObje
 			{
 				FailingConnectionIndex = ConnIdx;
 				return CancelAndError(FString::Printf(TEXT("connections[%d] %s.%s: %s"), ConnIdx, *ToRef, *ToPinName, *FindErr));
+			}
+
+			// A link that already exists, directly or through reroute nodes, is left as it is
+			bool bAlreadyLinked = false;
+			TArray<const UEdGraphPin*> Pending(FromPin->LinkedTo);
+			TSet<const UEdGraphNode*> VisitedKnots;
+			while (!Pending.IsEmpty() && !bAlreadyLinked)
+			{
+				const UEdGraphPin* Linked = Pending.Pop();
+				bAlreadyLinked = Linked == ToPin;
+				const UK2Node_Knot* Knot = Linked ? Cast<UK2Node_Knot>(Linked->GetOwningNodeUnchecked()) : nullptr;
+				bool bVisited = true;
+				if (Knot)
+				{
+					VisitedKnots.Add(Knot, &bVisited);
+				}
+				if (!bVisited)
+				{
+					Pending.Append(Knot->GetOutputPin()->LinkedTo);
+				}
+			}
+			if (bAlreadyLinked)
+			{
+				continue;
 			}
 
 			// Substitute only eligible parameter and variable reads; computed values must retain demand-time evaluation.
@@ -755,8 +990,73 @@ FToolResult ClaireonTool_ApplyBlueprintDelta::Execute(const TSharedPtr<FJsonObje
 			if (IsValid(SynthesizedGetNode))
 			{
 				Data->LastOperationAffectedNodes.Add(SynthesizedGetNode->NodeGuid);
+				LayoutNodes.Add(SynthesizedGetNode);
 			}
 			++ConnectionsMade;
+		}
+	}
+
+	bool bAutoLayout = true;
+	if (Params.IsValid())
+	{
+		Params->TryGetBoolField(TEXT("auto_layout"), bAutoLayout);
+	}
+	// A dry run does every step, reports and takes it back. Laying it out would move the remembered graph state
+	bool bDryRun = false;
+	Params->TryGetBoolField(TEXT("dry_run"), bDryRun);
+	bAutoLayout = bAutoLayout && !bDryRun;
+	// Created nodes and the old ones this call rewired
+	TArray<UEdGraphNode*> Changed;
+	const bool bRemembered = ClaireonBlueprintHelpers::FindChangedNodes(Graph, Changed);
+	for (UEdGraphNode* Node : LayoutNodes)
+	{
+		Changed.AddUnique(Node);
+	}
+	if (bAutoLayout)
+	{
+		// So no bp_format is needed after it
+		ClaireonBlueprintHelpers::AutoLayoutNodes(Graph, Changed);
+		if (bRemembered)
+		{
+			ClaireonBlueprintHelpers::RememberGraphState(Graph, true);
+		}
+	}
+
+	// Comment boxes go around their nodes once those have their final place
+	const TArray<TSharedPtr<FJsonValue>>* CommentArray = nullptr;
+	if (Ops->TryGetArrayField(TEXT("comments"), CommentArray))
+	{
+		for (int32 Index = 0; Index < CommentArray->Num(); ++Index)
+		{
+			const TSharedPtr<FJsonObject>* Entry = nullptr;
+			const TArray<TSharedPtr<FJsonValue>>* MemberRefs = nullptr;
+			if (!(*CommentArray)[Index]->TryGetObject(Entry) || !(*Entry)->TryGetArrayField(TEXT("nodes"), MemberRefs))
+			{
+				return CancelAndError(FString::Printf(TEXT("comments[%d] needs {text, nodes: [...]}"), Index));
+			}
+			TArray<UEdGraphNode*> Members;
+			for (const TSharedPtr<FJsonValue>& Ref : *MemberRefs)
+			{
+				FString FindErr;
+				UEdGraphNode* Member = BPApplyDelta_ResolveNodeRef(Ref->AsString(), LocalIdMap, Graph, FindErr);
+				if (!Member)
+				{
+					return CancelAndError(FString::Printf(TEXT("comments[%d] %s: %s"), Index, *Ref->AsString(), *FindErr));
+				}
+				Members.Add(Member);
+			}
+			UEdGraphNode_Comment* Comment = ClaireonBlueprintHelpers::AddCommentAround(Graph, Members, (*Entry)->GetStringField(TEXT("text")));
+			CreatedNodesThisCall.Add(Comment);
+			Data->LastOperationAffectedNodes.Add(Comment->NodeGuid);
+		}
+	}
+
+	// Variables go last, nothing after this can fail and bring them back
+	if (RemovedVariables)
+	{
+		for (const TSharedPtr<FJsonValue>& Name : *RemovedVariables)
+		{
+			FBlueprintEditorUtils::RemoveMemberVariable(Blueprint, FName(Name->AsString()));
 		}
 	}
 
@@ -768,6 +1068,11 @@ FToolResult ClaireonTool_ApplyBlueprintDelta::Execute(const TSharedPtr<FJsonObje
 	Data->Cursor.LastOperationStatus = FString::Printf(
 		TEXT("Applied BP graph: %d nodes created, %d connection(s) made"),
 		LocalIdMap.Num(), ConnectionsMade);
+	if (!CreatedVariables.IsEmpty() || !CreatedFunctions.IsEmpty() || (RemovedVariables && !RemovedVariables->IsEmpty()))
+	{
+		Data->Cursor.LastOperationStatus += FString::Printf(TEXT(", %d variable(s) and %d function(s) added, %d variable(s) removed"),
+			CreatedVariables.Num(), CreatedFunctions.Num(), RemovedVariables ? RemovedVariables->Num() : 0);
+	}
 
 	// Build response by reusing the bp session response builder -- we go through
 	// our own tool's data pointer to reach the private BuildStateResponse. Since we don't
@@ -784,9 +1089,584 @@ FToolResult ClaireonTool_ApplyBlueprintDelta::Execute(const TSharedPtr<FJsonObje
 		OutData->SetObjectField(TEXT("id_map"), IdMapJson);
 	}
 
+	// The touched nodes in bp_get_graph text, so the result needs no second read
+	FString ResponseMode;
+	Params->TryGetStringField(TEXT("response_mode"), ResponseMode);
+	if (ResponseMode != TEXT("status"))
+	{
+		for (UEdGraphNode* Node : EditedNodes)
+		{
+			Changed.AddUnique(Node);
+		}
+		TArray<UEdGraphNode*> Report = Changed.FilterByPredicate([Graph](const UEdGraphNode* Node)
+		{
+			return IsValid(Node) && Graph->Nodes.Contains(Node);
+		});
+		if (Report.Num() > 40)
+		{
+			OutData->SetNumberField(TEXT("changed_nodes_total"), Report.Num());
+			Report.SetNum(40);
+		}
+		if (!Report.IsEmpty())
+		{
+			OutData->SetStringField(TEXT("changed"), ClaireonTool_GetBlueprintGraph::BuildGraphText(Graph, Report, /*bFull=*/false, /*bIncludeDefaults=*/true));
+		}
+	}
+
+	if (bDryRun)
+	{
+		for (const UEdGraphNode* Node : CreatedNodesThisCall)
+		{
+			Data->LastOperationAffectedNodes.Remove(Node->NodeGuid);
+		}
+		RollBack();
+		// The new nodes are gone, their GUIDs name nothing
+		OutData->RemoveField(TEXT("id_map"));
+		Data->Cursor.LastOperationStatus.ReplaceInline(TEXT("Applied BP graph:"), TEXT("Dry run passed, nothing changed. Would apply:"));
+		OutData->SetStringField(TEXT("status"), Data->Cursor.LastOperationStatus);
+		return MakeSuccessResult(OutData, Data->Cursor.LastOperationStatus);
+	}
+
+	bool bCompile = false;
+	Params->TryGetBoolField(TEXT("compile"), bCompile);
+	if (bCompile)
+	{
+		// The edit is committed first, the compile is not part of the undo step
+		Transaction.Reset();
+		FCompilerResultsLog CompilerLog;
+		FKismetEditorUtilities::CompileBlueprint(Blueprint, EBlueprintCompileOptions::SkipSave, &CompilerLog);
+		TArray<TSharedPtr<FJsonValue>> Problems;
+		for (const TSharedRef<FTokenizedMessage>& Message : CompilerLog.Messages)
+		{
+			const EMessageSeverity::Type Severity = Message->GetSeverity();
+			if (Problems.Num() < 10 && (Severity == EMessageSeverity::Error || Severity == EMessageSeverity::Warning))
+			{
+				// The node a message points at, by the 8 hex id bp_get_graph shows
+				FString NodeId;
+				for (const TSharedRef<IMessageToken>& Token : Message->GetMessageTokens())
+				{
+					if (Token->GetType() != EMessageToken::EdGraph || !NodeId.IsEmpty())
+					{
+						continue;
+					}
+					const UEdGraphNode* Node = Cast<UEdGraphNode>(StaticCastSharedRef<FEdGraphToken>(Token)->GetGraphObject());
+					if (const UEdGraphPin* Pin = StaticCastSharedRef<FEdGraphToken>(Token)->GetPin())
+					{
+						Node = Pin->GetOwningNodeUnchecked();
+					}
+					if (Node)
+					{
+						NodeId = Node->NodeGuid.ToString(EGuidFormats::Digits).Left(8) + TEXT(" ");
+					}
+				}
+				Problems.Add(MakeShared<FJsonValueString>(FString::Printf(TEXT("%s: %s%s"),
+					Severity == EMessageSeverity::Error ? TEXT("error") : TEXT("warning"), *NodeId, *Message->ToText().ToString())));
+			}
+		}
+		OutData->SetArrayField(TEXT("compile"), Problems);
+		Data->Cursor.LastOperationStatus += FString::Printf(TEXT(", compiled: %d error(s), %d warning(s)"),
+			CompilerLog.NumErrors, CompilerLog.NumWarnings);
+		OutData->SetStringField(TEXT("status"), Data->Cursor.LastOperationStatus);
+	}
+
 	FToolResult Result = MakeSuccessResult(OutData, Data->Cursor.LastOperationStatus);
 	Result.Warnings = Warnings;
 	return Result;
+}
+
+int32 ClaireonTool_ApplyBlueprintDelta::FindOutsideQuotes(const FString& Text, const TCHAR* Needle)
+{
+	const int32 NeedleLen = FCString::Strlen(Needle);
+	bool bQuoted = false;
+	for (int32 I = 0; I + NeedleLen <= Text.Len(); ++I)
+	{
+		if (bQuoted && Text[I] == TEXT('\\'))
+		{
+			++I;
+		}
+		else if (Text[I] == TEXT('"'))
+		{
+			bQuoted = !bQuoted;
+		}
+		else if (!bQuoted && FCString::Strncmp(*Text + I, Needle, NeedleLen) == 0)
+		{
+			return I;
+		}
+	}
+	return INDEX_NONE;
+}
+
+FString ClaireonTool_ApplyBlueprintDelta::Unquote(const FString& Text)
+{
+	const FString Trimmed = Text.TrimStartAndEnd();
+	if (Trimmed.Len() >= 2 && Trimmed.StartsWith(TEXT("\"")) && Trimmed.EndsWith(TEXT("\"")))
+	{
+		return Trimmed.Mid(1, Trimmed.Len() - 2).ReplaceEscapedCharWithChar();
+	}
+	return Trimmed;
+}
+
+TArray<FString> ClaireonTool_ApplyBlueprintDelta::Tokenize(const FString& Text)
+{
+	TArray<FString> Tokens;
+	FString Current;
+	bool bQuoted = false;
+	int32 Depth = 0;
+	for (int32 I = 0; I < Text.Len(); ++I)
+	{
+		const TCHAR C = Text[I];
+		if (bQuoted && C == TEXT('\\') && I + 1 < Text.Len())
+		{
+			Current.AppendChar(C);
+			Current.AppendChar(Text[++I]);
+			continue;
+		}
+		if (C == TEXT('"'))
+		{
+			bQuoted = !bQuoted;
+		}
+		else if (!bQuoted && (C == TEXT('{') || C == TEXT('[')))
+		{
+			++Depth;
+		}
+		else if (!bQuoted && (C == TEXT('}') || C == TEXT(']')))
+		{
+			--Depth;
+		}
+		if (!bQuoted && Depth <= 0 && FChar::IsWhitespace(C))
+		{
+			if (!Current.IsEmpty())
+			{
+				Tokens.Add(Current);
+				Current.Reset();
+			}
+			continue;
+		}
+		Current.AppendChar(C);
+	}
+	if (!Current.IsEmpty())
+	{
+		Tokens.Add(Current);
+	}
+	return Tokens;
+}
+
+void ClaireonTool_ApplyBlueprintDelta::ParseEndpoint(const FString& Text, const TCHAR* DefaultPin, FString& OutNode, FString& OutPin)
+{
+	const FString Trimmed = Text.TrimStartAndEnd();
+	const int32 Dot = FindOutsideQuotes(Trimmed, TEXT("."));
+	if (Dot == INDEX_NONE)
+	{
+		OutNode = Unquote(Trimmed);
+		OutPin = DefaultPin;
+		return;
+	}
+	OutNode = Unquote(Trimmed.Left(Dot));
+	OutPin = Unquote(Trimmed.Mid(Dot + 1));
+}
+
+bool ClaireonTool_ApplyBlueprintDelta::ParseScript(const FString& Script, FJsonObject& Ops, FString& OutError)
+{
+	TArray<TSharedPtr<FJsonValue>> Nodes;
+	TArray<TSharedPtr<FJsonValue>> PinDefaults;
+	TArray<TSharedPtr<FJsonValue>> Connections;
+	TArray<TSharedPtr<FJsonValue>> Disconnects;
+	TArray<TSharedPtr<FJsonValue>> Removals;
+	TArray<TSharedPtr<FJsonValue>> Variables;
+	TArray<TSharedPtr<FJsonValue>> VariableRemovals;
+	TArray<TSharedPtr<FJsonValue>> Functions;
+	TArray<TSharedPtr<FJsonValue>> Comments;
+	const TArray<TSharedPtr<FJsonValue>>* Existing = nullptr;
+	if (Ops.TryGetArrayField(TEXT("nodes"), Existing)) { Nodes = *Existing; }
+	if (Ops.TryGetArrayField(TEXT("pin_defaults"), Existing)) { PinDefaults = *Existing; }
+	if (Ops.TryGetArrayField(TEXT("connections"), Existing)) { Connections = *Existing; }
+	if (Ops.TryGetArrayField(TEXT("disconnect"), Existing)) { Disconnects = *Existing; }
+	if (Ops.TryGetArrayField(TEXT("remove_nodes"), Existing)) { Removals = *Existing; }
+	if (Ops.TryGetArrayField(TEXT("variables"), Existing)) { Variables = *Existing; }
+	if (Ops.TryGetArrayField(TEXT("remove_variables"), Existing)) { VariableRemovals = *Existing; }
+	if (Ops.TryGetArrayField(TEXT("functions"), Existing)) { Functions = *Existing; }
+	if (Ops.TryGetArrayField(TEXT("comments"), Existing)) { Comments = *Existing; }
+
+	FString Where;
+	FString CurrentNode;
+	// key=value tokens, @x,y a position, values in {} or [] are JSON
+	const auto ParseKeyValues = [&Where, &OutError](const TArray<FString>& Tokens, int32 First, FJsonObject& Spec)
+	{
+		for (int32 I = First; I < Tokens.Num(); ++I)
+		{
+			const FString& Token = Tokens[I];
+			FString Key, Value;
+			if (Token.StartsWith(TEXT("@")) && Token.Mid(1).Split(TEXT(","), &Key, &Value))
+			{
+				TSharedPtr<FJsonObject> Position = MakeShared<FJsonObject>();
+				Position->SetNumberField(TEXT("x"), FCString::Atod(*Key));
+				Position->SetNumberField(TEXT("y"), FCString::Atod(*Value));
+				Spec.SetObjectField(TEXT("position"), Position);
+				continue;
+			}
+			if (!Token.Split(TEXT("="), &Key, &Value) || Key.IsEmpty())
+			{
+				OutError = FString::Printf(TEXT("%s: '%s' is not key=value or @x,y"), *Where, *Token);
+				return false;
+			}
+			if (Value.StartsWith(TEXT("{")) || Value.StartsWith(TEXT("[")))
+			{
+				TSharedPtr<FJsonValue> Parsed;
+				if (!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Value), Parsed) || !Parsed.IsValid())
+				{
+					OutError = FString::Printf(TEXT("%s: value of '%s' is not valid JSON"), *Where, *Key);
+					return false;
+				}
+				Spec.SetField(Key, Parsed);
+			}
+			else if (Value == TEXT("true") || Value == TEXT("false"))
+			{
+				Spec.SetBoolField(Key, Value == TEXT("true"));
+			}
+			else if (Value.IsNumeric())
+			{
+				Spec.SetNumberField(Key, FCString::Atod(*Value));
+			}
+			else
+			{
+				Spec.SetStringField(Key, Unquote(Value));
+			}
+		}
+		return true;
+	};
+
+	TArray<FString> Lines;
+	Script.ParseIntoArrayLines(Lines, false);
+	// Indents count from the least indented line, a script inside indented code shifts every line
+	const auto IndentOf = [](const FString& Text)
+	{
+		int32 Indent = 0;
+		while (Indent < Text.Len() && FChar::IsWhitespace(Text[Indent]))
+		{
+			++Indent;
+		}
+		return Indent;
+	};
+	int32 BaseIndent = MAX_int32;
+	for (const FString& Text : Lines)
+	{
+		if (!Text.TrimStart().IsEmpty() && !Text.TrimStart().StartsWith(TEXT("#")))
+		{
+			BaseIndent = FMath::Min(BaseIndent, IndentOf(Text));
+		}
+	}
+	for (int32 LineIdx = 0; LineIdx < Lines.Num(); ++LineIdx)
+	{
+		FString Line = Lines[LineIdx];
+		const int32 Hash = FindOutsideQuotes(Line, TEXT("#"));
+		if (Hash != INDEX_NONE)
+		{
+			Line.LeftInline(Hash);
+		}
+		Line.TrimStartAndEndInline();
+		if (Line.IsEmpty())
+		{
+			continue;
+		}
+		Where = FString::Printf(TEXT("script line %d '%s'"), LineIdx + 1, *Line);
+
+		// Text as bp_get_graph writes it: a node line picks the node, its indented pin lines edit it
+		const bool bIndented = IndentOf(Lines[LineIdx]) > BaseIndent;
+		if (bIndented && !CurrentNode.IsEmpty())
+		{
+			FString Body = Line;
+			Body.RemoveFromStart(TEXT("out "));
+			const auto StripType = [](const FString& Text)
+			{
+				const int32 Colon = FindOutsideQuotes(Text, TEXT(" : "));
+				return (Colon == INDEX_NONE ? Text : Text.Left(Colon)).TrimStartAndEnd();
+			};
+			const int32 Back = FindOutsideQuotes(Body, TEXT("<-"));
+			const int32 Arrow = FindOutsideQuotes(Body, TEXT("->"));
+			const int32 Assign = FindOutsideQuotes(Body, TEXT("="));
+			if (Back != INDEX_NONE || Arrow != INDEX_NONE)
+			{
+				const bool bIncoming = Back != INDEX_NONE;
+				const FString Pin = Unquote(StripType(Body.Left(bIncoming ? Back : Arrow)));
+				TArray<FString> Others;
+				StripType(Body.Mid((bIncoming ? Back : Arrow) + 2)).ParseIntoArray(Others, TEXT(","));
+				for (const FString& Other : Others)
+				{
+					FString OtherNode, OtherPin;
+					ParseEndpoint(Other.TrimStartAndEnd(), bIncoming ? TEXT("then") : TEXT("execute"), OtherNode, OtherPin);
+					TSharedPtr<FJsonObject> Entry = MakeShared<FJsonObject>();
+					Entry->SetStringField(TEXT("from"), bIncoming ? OtherNode : CurrentNode);
+					Entry->SetStringField(TEXT("from_pin"), bIncoming ? OtherPin : Pin);
+					Entry->SetStringField(TEXT("to"), bIncoming ? CurrentNode : OtherNode);
+					Entry->SetStringField(TEXT("to_pin"), bIncoming ? Pin : OtherPin);
+					Connections.Add(MakeShared<FJsonValueObject>(Entry));
+				}
+			}
+			else if (Assign != INDEX_NONE)
+			{
+				TSharedPtr<FJsonObject> Entry = MakeShared<FJsonObject>();
+				Entry->SetStringField(TEXT("node"), CurrentNode);
+				Entry->SetStringField(TEXT("pin"), Unquote(Body.Left(Assign).TrimStartAndEnd()));
+				Entry->SetStringField(TEXT("value"), Unquote(StripType(Body.Mid(Assign + 1))));
+				PinDefaults.Add(MakeShared<FJsonValueObject>(Entry));
+			}
+			continue;
+		}
+		CurrentNode.Reset();
+
+		// Blueprint level commands, a word followed by '=' is a node id instead
+		const TArray<FString> Words = Tokenize(Line);
+		const FString Command = Words.Num() > 1 && Words[1] != TEXT("=") ? Words[0] : FString();
+
+		// A bp_get_graph node line starts with the GUID id, the rest of it describes the node
+		const bool bHexId = Words.Num() > 0 && Words[0].Len() >= 8
+			&& !Words[0].Contains(TEXT(".")) && Words[0].Len() == FCString::Strspn(*Words[0], TEXT("0123456789ABCDEFabcdef"));
+		if (bHexId && (Words.Num() == 1 || Words[1] != TEXT("=")) && FindOutsideQuotes(Line, TEXT("->")) == INDEX_NONE)
+		{
+			CurrentNode = Words[0];
+			continue;
+		}
+
+		if (Command == TEXT("var"))
+		{
+			if (Words.Num() < 3)
+			{
+				OutError = Where + TEXT(": expected 'var Name Type [default_value=X] [key=value ...]'");
+				return false;
+			}
+			TSharedPtr<FJsonObject> Spec = MakeShared<FJsonObject>();
+			Spec->SetStringField(TEXT("variable_name"), Unquote(Words[1]));
+			Spec->SetStringField(TEXT("variable_type"), Unquote(Words[2]));
+			if (!ParseKeyValues(Words, 3, *Spec))
+			{
+				return false;
+			}
+			Variables.Add(MakeShared<FJsonValueObject>(Spec));
+			continue;
+		}
+		if (Command == TEXT("delvar"))
+		{
+			for (int32 I = 1; I < Words.Num(); ++I)
+			{
+				VariableRemovals.Add(MakeShared<FJsonValueString>(Unquote(Words[I])));
+			}
+			continue;
+		}
+		if (Command == TEXT("func"))
+		{
+			TSharedPtr<FJsonObject> Spec = MakeShared<FJsonObject>();
+			Spec->SetStringField(TEXT("function_name"), Unquote(Words[1]));
+			if (!ParseKeyValues(Words, 2, *Spec))
+			{
+				return false;
+			}
+			// in=A:float,B:int and out=R:bool become the parameter arrays
+			const TCHAR* Keys[] = { TEXT("in"), TEXT("out") };
+			const TCHAR* Fields[] = { TEXT("inputs"), TEXT("outputs") };
+			for (int32 Side = 0; Side < 2; ++Side)
+			{
+				FString List;
+				if (!Spec->TryGetStringField(Keys[Side], List))
+				{
+					continue;
+				}
+				Spec->RemoveField(Keys[Side]);
+				TArray<FString> Params;
+				List.ParseIntoArray(Params, TEXT(","));
+				TArray<TSharedPtr<FJsonValue>> Entries;
+				for (const FString& Param : Params)
+				{
+					FString Name, Type;
+					if (!Param.Split(TEXT(":"), &Name, &Type) || Name.IsEmpty() || Type.IsEmpty())
+					{
+						OutError = FString::Printf(TEXT("%s: parameter '%s' is not Name:Type"), *Where, *Param);
+						return false;
+					}
+					TSharedPtr<FJsonObject> Entry = MakeShared<FJsonObject>();
+					Entry->SetStringField(TEXT("name"), Name);
+					Entry->SetStringField(TEXT("type"), Type);
+					Entries.Add(MakeShared<FJsonValueObject>(Entry));
+				}
+				Spec->SetArrayField(Fields[Side], Entries);
+			}
+			Functions.Add(MakeShared<FJsonValueObject>(Spec));
+			continue;
+		}
+		if (Command == TEXT("comment"))
+		{
+			if (Words.Num() < 3)
+			{
+				OutError = Where + TEXT(": expected 'comment \"Text\" node1 node2 ...'");
+				return false;
+			}
+			TSharedPtr<FJsonObject> Entry = MakeShared<FJsonObject>();
+			Entry->SetStringField(TEXT("text"), Unquote(Words[1]));
+			TArray<TSharedPtr<FJsonValue>> Members;
+			for (int32 I = 2; I < Words.Num(); ++I)
+			{
+				Members.Add(MakeShared<FJsonValueString>(Unquote(Words[I])));
+			}
+			Entry->SetArrayField(TEXT("nodes"), Members);
+			Comments.Add(MakeShared<FJsonValueObject>(Entry));
+			continue;
+		}
+
+		if (Line.StartsWith(TEXT("del ")))
+		{
+			for (const FString& Token : Tokenize(Line.Mid(4)))
+			{
+				Removals.Add(MakeShared<FJsonValueString>(Unquote(Token)));
+			}
+			continue;
+		}
+
+		if (Line.StartsWith(TEXT("cut ")))
+		{
+			const TArray<FString> Tokens = Tokenize(Line.Mid(4));
+			if (Tokens.Num() < 1 || Tokens.Num() > 2)
+			{
+				OutError = Where + TEXT(": expected 'cut node.pin [other_node]'");
+				return false;
+			}
+			FString NodeRef, PinName;
+			ParseEndpoint(Tokens[0], TEXT(""), NodeRef, PinName);
+			if (PinName.IsEmpty())
+			{
+				OutError = Where + TEXT(": cut needs a pin, as in node.pin");
+				return false;
+			}
+			TSharedPtr<FJsonObject> Entry = MakeShared<FJsonObject>();
+			Entry->SetStringField(TEXT("node"), NodeRef);
+			Entry->SetStringField(TEXT("pin"), PinName);
+			if (Tokens.Num() == 2)
+			{
+				Entry->SetStringField(TEXT("target_node"), Unquote(Tokens[1]));
+			}
+			Disconnects.Add(MakeShared<FJsonValueObject>(Entry));
+			continue;
+		}
+
+		// A chain: the first pin is an output, the last an input, a middle pin is the output it leaves by
+		if (FindOutsideQuotes(Line, TEXT("->")) != INDEX_NONE)
+		{
+			TArray<FString> Parts;
+			FString Rest = Line;
+			for (int32 Arrow = FindOutsideQuotes(Rest, TEXT("->")); Arrow != INDEX_NONE; Arrow = FindOutsideQuotes(Rest, TEXT("->")))
+			{
+				Parts.Add(Rest.Left(Arrow));
+				Rest.MidInline(Arrow + 2);
+			}
+			Parts.Add(Rest);
+			for (int32 I = 0; I + 1 < Parts.Num(); ++I)
+			{
+				FString FromNode, FromPin, ToNode, ToPin, Unused;
+				ParseEndpoint(Parts[I], TEXT("then"), FromNode, FromPin);
+				if (I + 2 < Parts.Num())
+				{
+					ParseEndpoint(Parts[I + 1], TEXT("execute"), ToNode, Unused);
+					ToPin = TEXT("execute");
+				}
+				else
+				{
+					ParseEndpoint(Parts[I + 1], TEXT("execute"), ToNode, ToPin);
+				}
+				if (FromNode.IsEmpty() || ToNode.IsEmpty())
+				{
+					OutError = Where + TEXT(": empty node in a '->' chain");
+					return false;
+				}
+				TSharedPtr<FJsonObject> Entry = MakeShared<FJsonObject>();
+				Entry->SetStringField(TEXT("from"), FromNode);
+				Entry->SetStringField(TEXT("from_pin"), FromPin);
+				Entry->SetStringField(TEXT("to"), ToNode);
+				Entry->SetStringField(TEXT("to_pin"), ToPin);
+				Connections.Add(MakeShared<FJsonValueObject>(Entry));
+			}
+			continue;
+		}
+
+		const int32 Equals = FindOutsideQuotes(Line, TEXT("="));
+		if (Equals == INDEX_NONE)
+		{
+			OutError = Where + TEXT(": expected 'id = Type ...', 'node.pin = value', 'a.pin -> b.pin', 'cut node.pin' or 'del node'");
+			return false;
+		}
+		const FString Left = Line.Left(Equals).TrimStartAndEnd();
+		const FString Right = Line.Mid(Equals + 1).TrimStartAndEnd();
+
+		if (FindOutsideQuotes(Left, TEXT(".")) != INDEX_NONE)
+		{
+			FString NodeRef, PinName;
+			ParseEndpoint(Left, TEXT(""), NodeRef, PinName);
+			TSharedPtr<FJsonObject> Entry = MakeShared<FJsonObject>();
+			Entry->SetStringField(TEXT("node"), NodeRef);
+			Entry->SetStringField(TEXT("pin"), PinName);
+			Entry->SetStringField(TEXT("value"), Unquote(Right));
+			PinDefaults.Add(MakeShared<FJsonValueObject>(Entry));
+			continue;
+		}
+
+		const TArray<FString> Tokens = Tokenize(Right);
+		if (Left.IsEmpty() || Left.Contains(TEXT(" ")) || Left.Contains(TEXT("\"")) || Tokens.IsEmpty())
+		{
+			OutError = Where + TEXT(": a new node is 'id = Type [key=value ...] [@x,y]' with a one word id");
+			return false;
+		}
+		TSharedPtr<FJsonObject> Spec = MakeShared<FJsonObject>();
+		Spec->SetStringField(TEXT("id"), Left);
+		int32 First = 1;
+		const FString& Type = Tokens[0];
+		if (Type == TEXT("get") && Tokens.Num() > 1)
+		{
+			Spec->SetStringField(TEXT("node_type"), TEXT("VariableGet"));
+			Spec->SetStringField(TEXT("variable_name"), Unquote(Tokens[1]));
+			First = 2;
+		}
+		else if (Type == TEXT("set") && Tokens.Num() > 1)
+		{
+			Spec->SetStringField(TEXT("node_type"), TEXT("VariableSet"));
+			Spec->SetStringField(TEXT("variable_name"), Unquote(Tokens[1]));
+			First = 2;
+		}
+		else if (Type == TEXT("event") && Tokens.Num() > 1)
+		{
+			Spec->SetStringField(TEXT("node_type"), TEXT("EventOverride"));
+			Spec->SetStringField(TEXT("function_name"), Unquote(Tokens[1]));
+			First = 2;
+		}
+		else if (Type == TEXT("call") && Tokens.Num() > 1)
+		{
+			Spec->SetStringField(TEXT("node_type"), TEXT("CallFunction"));
+			Spec->SetStringField(TEXT("function_name"), Unquote(Tokens[1]));
+			First = 2;
+		}
+		else if (Type.Contains(TEXT(".")))
+		{
+			Spec->SetStringField(TEXT("node_type"), TEXT("CallFunction"));
+			Spec->SetStringField(TEXT("function_name"), Type);
+		}
+		else
+		{
+			Spec->SetStringField(TEXT("node_type"), Type);
+		}
+		if (!ParseKeyValues(Tokens, First, *Spec))
+		{
+			return false;
+		}
+		Nodes.Add(MakeShared<FJsonValueObject>(Spec));
+		CurrentNode = Left;
+	}
+
+	Ops.SetArrayField(TEXT("nodes"), Nodes);
+	Ops.SetArrayField(TEXT("pin_defaults"), PinDefaults);
+	Ops.SetArrayField(TEXT("connections"), Connections);
+	Ops.SetArrayField(TEXT("disconnect"), Disconnects);
+	Ops.SetArrayField(TEXT("remove_nodes"), Removals);
+	Ops.SetArrayField(TEXT("variables"), Variables);
+	Ops.SetArrayField(TEXT("remove_variables"), VariableRemovals);
+	Ops.SetArrayField(TEXT("functions"), Functions);
+	Ops.SetArrayField(TEXT("comments"), Comments);
+	return true;
 }
 
 #undef LOCTEXT_NAMESPACE

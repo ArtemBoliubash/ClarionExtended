@@ -535,15 +535,13 @@ IClaireonTool::FToolResult ClaireonTool_ExecutePython::Execute(const TSharedPtr<
 		FPlatformProcess::GetCurrentProcessId(), FileIndex);
 	const FString TempFilePath = PythonDir / TempFileName;
 
-	// Wrap user code to capture exception details.
-	FString IndentedCode;
+	// User code runs from its own file, indenting it into the try block would shift multiline string literals
+	const FString UserFilePath = PythonDir / FString::Printf(TEXT("mcp_exec_%d_%d_user.py"),
+		FPlatformProcess::GetCurrentProcessId(), FileIndex);
+	if (!FFileHelper::SaveStringToFile(Code, *UserFilePath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
 	{
-		TArray<FString> Lines;
-		Code.ParseIntoArray(Lines, TEXT("\n"), false);
-		for (const FString& Line : Lines)
-		{
-			IndentedCode += TEXT("    ") + Line + TEXT("\n");
-		}
+		return MakeErrorResult(
+			FString::Printf(TEXT("Failed to write temp Python file: %s. Check disk space and file permissions."), *UserFilePath));
 	}
 
 	// Build the full script: prefix + try-wrapped user code + except + suffix.
@@ -551,7 +549,9 @@ IClaireonTool::FToolResult ClaireonTool_ExecutePython::Execute(const TSharedPtr<
 	FString FullScript = GetPythonPrefix()
 		+ TEXT("_mcp_error_handled = False\n")
 		+ TEXT("try:\n")
-		+ IndentedCode
+		+ FString::Printf(TEXT("    with open(r'%s', encoding='utf-8') as _mcp_user_file:\n"), *UserFilePath)
+		+ FString::Printf(TEXT("        _mcp_user_code = compile(_mcp_user_file.read(), r'%s', 'exec')\n"), *UserFilePath)
+		+ TEXT("    exec(_mcp_user_code)\n")
 		+ TEXT("except Exception as _mcp_user_error:\n")
 		+ TEXT("    import traceback as _tb\n")
 		+ TEXT("    _mcp_error_msg = _tb.format_exc()\n")
@@ -737,6 +737,7 @@ IClaireonTool::FToolResult ClaireonTool_ExecutePython::Execute(const TSharedPtr<
 	}
 
 	IFileManager::Get().Delete(*TempFilePath);
+	IFileManager::Get().Delete(*UserFilePath);
 
 	// Step 10: Build structured FToolResult
 	FToolResult FinalResult;

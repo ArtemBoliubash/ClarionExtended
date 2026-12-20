@@ -358,16 +358,13 @@ void EmitSessionHintIfNeeded(
 	TSharedPtr<FJsonObject>& OutHint)
 {
 	OutHint.Reset();
-	if (ConsecutiveAssetPathCalls > 5 && ConsecutiveAssetPathCalls % 5 == 1)
+	// Once per session, a hint repeated in a loop only costs tokens
+	if (ConsecutiveAssetPathCalls == 6)
 	{
 		const FString HintText = FString::Printf(
-			TEXT("You've called tools on '%s' %d times in a row with asset_path (no session_id). ")
-			TEXT("Session %s is still locked on that asset and will not release until idle timeout. ")
-			TEXT("For multi-step edits on this asset, read Data.session_id from any response and pass ")
-			TEXT("it on subsequent calls. Call operation='close' when done to release the lock."),
-			*AssetPath,
-			ConsecutiveAssetPathCalls,
-			*SessionId);
+			TEXT("Session %s on '%s' (no session_id) stays locked until idle timeout. Pass Data.session_id on further calls and operation='close' when done."),
+			*SessionId,
+			*AssetPath);
 		ResponseData->SetStringField(TEXT("session_hint"), HintText);
 
 		// Keep hints separate from Summary, which contains serialized JSON. Omit args

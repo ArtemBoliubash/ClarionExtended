@@ -7,6 +7,7 @@
 
 class UBlueprint;
 class UEdGraph;
+class UEdGraphNode;
 
 /**
  * apply_spec applicator for Blueprint graph assets.
@@ -48,4 +49,7 @@ private:
 	 * connections / pin_defaults would be dropped with only a warning.
 	 */
 	TMap<FString, TWeakObjectPtr<UEdGraph>> IdToGraph;
+
+	/** Nodes created without a position, laid out after Pass 2 wires them */
+	TArray<TWeakObjectPtr<UEdGraphNode>> UnpositionedNodes;
 };

@@ -84,7 +84,7 @@ bool FClaireonEmbeddingModel::Load(const FClaireonEmbedderMeta& InMeta)
 	Meta = InMeta;
 
 	// 1. Resolve the model path under the Claireon plugin base dir.
-	const TSharedPtr<IPlugin> Plugin = IPluginManager::Get().FindPlugin(TEXT("Claireon"));
+	const TSharedPtr<IPlugin> Plugin = IPluginManager::Get().FindPlugin(TEXT("ClarionExtended"));
 	if (!Plugin.IsValid())
 	{
 		UE_LOG(LogClaireon, Warning,

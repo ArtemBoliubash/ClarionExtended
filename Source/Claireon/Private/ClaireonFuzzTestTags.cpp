@@ -11,7 +11,7 @@ namespace ClaireonFuzzTestTags
 {
 	void RegisterFuzzTestTags()
 	{
-		const TSharedPtr<IPlugin> Plugin = IPluginManager::Get().FindPlugin(TEXT("Claireon"));
+		const TSharedPtr<IPlugin> Plugin = IPluginManager::Get().FindPlugin(TEXT("ClarionExtended"));
 		if (!Plugin.IsValid())
 		{
 			return;

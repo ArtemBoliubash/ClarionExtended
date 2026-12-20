@@ -190,7 +190,7 @@ public:
     /** Timeout in seconds for Blueprint search (Find in Blueprints). Increase if FiB index is slow to build. */
     UPROPERTY(Config, EditAnywhere, Category="Search",
         meta=(DisplayName="Blueprint Search Timeout (seconds)", ClampMin=5.0, ClampMax=300.0))
-    float BlueprintSearchTimeoutSeconds = 30.0f;
+    float BlueprintSearchTimeoutSeconds = 60.0f;
 
     // --- PIE ---
 

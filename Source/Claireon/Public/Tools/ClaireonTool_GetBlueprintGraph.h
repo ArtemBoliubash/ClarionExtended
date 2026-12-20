@@ -31,6 +31,9 @@ public:
 	// synonym/abbreviation keywords for search ranking
 	virtual TArray<FString> GetSearchKeywords() const override;
 
+	/** Compact text view: one line per node keyed by an 8-hex GUID prefix, then its input sources, changed defaults and exec targets */
+	static FString BuildGraphText(const class UEdGraph* Graph, const TArray<class UEdGraphNode*>& Nodes, bool bFull, bool bIncludeDefaults);
+
 private:
 	/** Load a Blueprint from an asset path and validate it */
 	class UBlueprint* LoadBlueprintFromPath(const FString& AssetPath, FString& OutError);

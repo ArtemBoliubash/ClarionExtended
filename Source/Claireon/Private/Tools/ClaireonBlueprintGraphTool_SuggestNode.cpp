@@ -157,7 +157,7 @@ namespace ClaireonSuggestNode
 
 	static FString ResolveCatalogPath()
 	{
-		TSharedPtr<IPlugin> Plugin = IPluginManager::Get().FindPlugin(TEXT("Claireon"));
+		TSharedPtr<IPlugin> Plugin = IPluginManager::Get().FindPlugin(TEXT("ClarionExtended"));
 		if (!Plugin.IsValid())
 		{
 			return FString();

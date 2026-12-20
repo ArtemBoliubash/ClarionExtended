@@ -25,7 +25,7 @@ namespace ClaireonMCPContentReloadTestsNS
 
 	static FString ReloadProbe_InstructionsDir()
 	{
-		const TSharedPtr<IPlugin> Plugin = IPluginManager::Get().FindPlugin(TEXT("Claireon"));
+		const TSharedPtr<IPlugin> Plugin = IPluginManager::Get().FindPlugin(TEXT("ClarionExtended"));
 		if (!Plugin.IsValid())
 		{
 			return FString();

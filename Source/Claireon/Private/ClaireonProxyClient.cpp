@@ -318,7 +318,7 @@ FString FClaireonProxyClient::ResolveVendoredPythonExe()
 
 FString FClaireonProxyClient::ResolveProxyScriptPath()
 {
-	TSharedPtr<IPlugin> Plugin = IPluginManager::Get().FindPlugin(TEXT("Claireon"));
+	TSharedPtr<IPlugin> Plugin = IPluginManager::Get().FindPlugin(TEXT("ClarionExtended"));
 	if (!Plugin.IsValid())
 	{
 		return FString();
