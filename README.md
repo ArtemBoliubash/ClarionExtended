@@ -6,6 +6,7 @@
   <img src="https://img.shields.io/badge/Unreal%20Engine-5.7-black?logo=unrealengine" alt="Unreal Engine 5.7">
   <img src="https://img.shields.io/badge/platform-Win64-lightgrey" alt="Platform: Win64">
   <img src="https://img.shields.io/badge/MCP-Streamable%20HTTP-green" alt="MCP: Streamable HTTP">
+  <a href="https://www.patreon.com/c/Arbo82"><img src="https://img.shields.io/badge/Patreon-support-F96854?logo=patreon&logoColor=white" alt="Support on Patreon"></a>
 </p>
 
 ---
@@ -16,14 +17,50 @@ The plugin is based on [Claireon 2.2.0](https://github.com/believer-oss/claireon
 
 ## Contents
 
+- [Formatting: before and after](#formatting-before-and-after)
+- [Before and after: numbers](#before-and-after-numbers)
 - [Installation](#installation)
 - [What changed compared to Claireon](#what-changed-compared-to-claireon)
-- [Before and after: numbers](#before-and-after-numbers)
-- [Formatting: before and after](#formatting-before-and-after)
 - [Reading a graph: JSON vs text](#reading-a-graph-json-vs-text)
 - [Editing a graph in one call](#editing-a-graph-in-one-call)
 - [Blueprint search](#blueprint-search)
 - [Console commands](#console-commands)
+- [Support the project](#support-the-project)
+
+## Formatting: before and after
+
+An agent built the graph with nodes placed at random, then `bp_format` laid it out.
+
+**Example 1. BeginPlay, Sequence, health check**
+
+| Before | After |
+|---|---|
+| ![Before](Docs/Images/format_before_1.jpg) | ![After](Docs/Images/format_after_1.jpg) |
+
+**Example 2. Tick with vector math and a branch**
+
+The shared `float * float` and the `Speed` getter are copied to each reader, so no long wires cross the graph.
+
+| Before | After |
+|---|---|
+| ![Before](Docs/Images/format_before_2.jpg) | ![After](Docs/Images/format_after_2.jpg) |
+
+## Before and after: numbers
+
+Measured in the same UE 5.7 project: 2249 Blueprints, the largest EventGraph has 1057 nodes.
+
+| What | Claireon | Clarion Extended |
+|---|---|---|
+| Empty call (`ping`) | ~280 ms | 5-15 ms |
+| `python_execute` with no tools | ~290 ms | 30-70 ms |
+| 10-node graph, reply size | 18,627 chars of JSON | 714 chars of text |
+| 40-node graph, reply size | 43,150 chars of JSON | 4,417 chars of text |
+| 5 nodes + a variable + links | 5-10 calls, 2-3 s | 1 call, ~20 ms |
+| Same with compile | compile could hang | 140 ms |
+| `bp_search`, first search of a session | timed out after 30 s | 0.14-0.4 s |
+| `bp_search`, repeated | 3.4 s | 0.14-0.4 s |
+| Searching for text that is nowhere | 3.4-27 s | 0.2 s |
+| Layout after an agent edit | a mess, manual cleanup needed | tidy, only the changed part |
 
 ## Installation
 
@@ -74,41 +111,6 @@ Internal names are kept from Claireon: module `Claireon`, Python module `claireo
 - **Compile errors** name the node id in the same format as `bp_get_graph`.
 - **`python_execute`** no longer breaks multiline strings in the sent code, and traceback line numbers match the code.
 - **No crash without rendering (`-nullrhi`):** under automation the plugin does not open asset editor windows.
-
-## Before and after: numbers
-
-Measured in the same UE 5.7 project: 2249 Blueprints, the largest EventGraph has 1057 nodes.
-
-| What | Claireon | Clarion Extended |
-|---|---|---|
-| Empty call (`ping`) | ~280 ms | 5-15 ms |
-| `python_execute` with no tools | ~290 ms | 30-70 ms |
-| 10-node graph, reply size | 18,627 chars of JSON | 714 chars of text |
-| 40-node graph, reply size | 43,150 chars of JSON | 4,417 chars of text |
-| 5 nodes + a variable + links | 5-10 calls, 2-3 s | 1 call, ~20 ms |
-| Same with compile | compile could hang | 140 ms |
-| `bp_search`, first search of a session | timed out after 30 s | 0.14-0.4 s |
-| `bp_search`, repeated | 3.4 s | 0.14-0.4 s |
-| Searching for text that is nowhere | 3.4-27 s | 0.2 s |
-| Layout after an agent edit | a mess, manual cleanup needed | tidy, only the changed part |
-
-## Formatting: before and after
-
-An agent built the graph with nodes placed at random, then `bp_format` laid it out.
-
-**Example 1. BeginPlay, Sequence, health check**
-
-| Before | After |
-|---|---|
-| ![Before](Docs/Images/format_before_1.jpg) | ![After](Docs/Images/format_after_1.jpg) |
-
-**Example 2. Tick with vector math and a branch**
-
-The shared `float * float` and the `Speed` getter are copied to each reader, so no long wires cross the graph.
-
-| Before | After |
-|---|---|
-| ![Before](Docs/Images/format_before_2.jpg) | ![After](Docs/Images/format_after_2.jpg) |
 
 ## Reading a graph: JSON vs text
 
@@ -212,6 +214,12 @@ Layout can be run by hand from the editor console, without an agent or tokens:
 |---|---|
 | `Claireon.FormatGraph [/Game/Path/BP] [keep_reroutes] [keep_getters]` | Lays out the open graph, or the graph of the given Blueprint |
 | `Claireon.ViewGraph X Y Zoom` | Moves the view of the open graph to X, Y with the given zoom |
+
+## Support the project
+
+Clarion Extended is free and open source. If it saves you time, you can support further work on it on [Patreon](https://www.patreon.com/c/Arbo82).
+
+<a href="https://www.patreon.com/c/Arbo82"><img src="https://img.shields.io/badge/Patreon-Support%20Clarion%20Extended-F96854?logo=patreon&logoColor=white&style=for-the-badge" alt="Support on Patreon"></a>
 
 ## License
 
