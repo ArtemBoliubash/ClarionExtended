@@ -25,6 +25,8 @@ private:
 
 	/** Occurrences of LowerQuery in saved search data, ignoring case */
 	static int32 CountShiftedMatches(const FString& Encoded, const FString& LowerQuery);
+	/** Whether a package file has the text in its names, ignoring case */
+	static bool FileHasText(const TArray<uint8>& Bytes, const FString& LowerText);
 
 	/** Recursively format a result tree into indented text lines. */
 	static void FormatResultTree(const TSharedPtr<FFindInBlueprintsResult>& Result, int32 Depth, FString& OutText);

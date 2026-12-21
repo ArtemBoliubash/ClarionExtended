@@ -665,9 +665,9 @@ TSharedPtr<FJsonObject> FClaireonServer::HandleInitialize(const FMCPRequestConte
 			"several per call; tool_search(tool_name=X) gives one tool's schema. Blueprint work: read with bp_get_graph "
 			"(compact text by default, comment=X for one comment block, changed_only=true for what the user edited since), make all edits in ONE "
 			"bp_apply_delta call with a 'script', it lays out what it changed itself (bp_format only for other edits), "
-			"compile=true checks the result, dry_run=true only checks it. graph_name picks the graph on every bp tool. "
-			"bp_search with plain text finds nodes in about a second, assets_only=true lists only the Blueprints. Pass response_mode='status' to "
-			"bp edit tools when the graph state is not needed."));
+			"compile=true checks the result, save=true also checks the file out and saves it, dry_run=true only checks the script. graph_name picks the graph on every bp tool. "
+			"bp_search with plain text finds nodes in about a second, assets_only=true lists only the Blueprints. Edit tools answer with "
+			"a short status, response_mode='changed' or 'full' adds the graph state."));
 
 	UE_LOG(LogClaireon, Display, TEXT("[MCP] Initialize handshake completed"));
 

@@ -43,7 +43,7 @@ TSharedPtr<FJsonObject> ClaireonBlueprintGraphTool_TimelineAddTrack::GetInputSch
     Builder.AddString(TEXT("interpolation"), TEXT("'linear' | 'cubic' | 'constant' key interpolation (float/vector tracks; default 'linear')."));
     Builder.AddArray(TEXT("keys"), TEXT("Curve keys: float [{time,value}], vector [{time,x,y,z}], event [{time}]."));
     Builder.AddNumber(TEXT("length"), TEXT("Optional new timeline length in seconds; when omitted the length is extended to the latest key time if needed."));
-    Builder.AddString(TEXT("response_mode"), TEXT("Response verbosity: 'full' | 'changed' | 'status' (default 'changed')."));
+    Builder.AddString(TEXT("response_mode"), TEXT("Response verbosity: 'full' | 'changed' | 'status' (default 'status')."));
     return Builder.Build();
 }
 

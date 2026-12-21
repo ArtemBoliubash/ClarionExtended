@@ -175,7 +175,7 @@ TSharedPtr<FJsonObject> ClaireonBlueprintGraphTool_Format::GetInputSchema() cons
     Builder.AddBoolean(TEXT("report_delta"), TEXT("Return the per-island report alone instead of the session state. A post-format report, not a dry run -- nothing is rolled back."), false);
     Builder.AddBoolean(TEXT("keep_reroutes"), TEXT("Without BlueprintAssist only: keep reroute nodes. Default false, reroute nodes in the arranged graph or islands are removed and their wires connected directly before layout."), false);
     Builder.AddBoolean(TEXT("keep_shared_getters"), TEXT("Without BlueprintAssist only: keep shared getters. Default false, a function input or a pure node fed only by variable gets that is read by several nodes is replaced with its own copy next to each reader, so long wires do not cross the graph. Behavior is unchanged, pure nodes are evaluated per reader anyway."), false);
-    Builder.AddString(TEXT("response_mode"), TEXT("Response verbosity: 'full' | 'changed' | 'status' (default 'changed')."));
+    Builder.AddString(TEXT("response_mode"), TEXT("Response verbosity: 'full' | 'changed' | 'status' (default 'status')."));
     return Builder.Build();
 }
 

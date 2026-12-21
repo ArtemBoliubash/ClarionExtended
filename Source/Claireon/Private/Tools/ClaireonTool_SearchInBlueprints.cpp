@@ -19,6 +19,8 @@
 #include "EdGraph/EdGraph.h"
 #include "EdGraphSchema_K2.h"
 #include "K2Node_FunctionEntry.h"
+#include "LevelSequence.h"
+#include "Misc/FileHelper.h"
 #include "Misc/PackageName.h"
 #include "UObject/Package.h"
 #include "Algo/AllOf.h"
@@ -320,6 +322,12 @@ IClaireonTool::FToolResult ClaireonTool_SearchInBlueprints::Execute(const TShare
 		AssetsData->SetStringField(TEXT("query"), Query);
 		AssetsData->SetNumberField(TEXT("total_assets"), TotalAssets);
 		AssetsData->SetArrayField(TEXT("assets"), Found);
+		FString AssetsText;
+		for (const TSharedPtr<FJsonValue>& Entry : Found)
+		{
+			AssetsText += FString::Printf(TEXT("%s (%d)\n"), *Entry->AsObject()->GetStringField(TEXT("path")), static_cast<int32>(Entry->AsObject()->GetNumberField(TEXT("matches"))));
+		}
+		AssetsData->SetStringField(TEXT("text"), AssetsText);
 		return MakeSuccessResult(AssetsData, FString::Printf(TEXT("'%s' is in %d saved Blueprint(s)"), *Query, TotalAssets));
 	}
 
@@ -412,6 +420,28 @@ IClaireonTool::FToolResult ClaireonTool_SearchInBlueprints::Execute(const TShare
 				}
 			}
 		}
+		// The director Blueprint of a level sequence has no search data of its own, the names saved in the file tell enough
+		TArray<FAssetData> Sequences;
+		if (AssetPath.IsEmpty())
+		{
+			IAssetRegistry::GetChecked().GetAssetsByClass(ULevelSequence::StaticClass()->GetClassPathName(), Sequences);
+		}
+		for (const FAssetData& Asset : Sequences)
+		{
+			FString FileName;
+			TArray<uint8> Bytes;
+			if (!PathFilter.IsEmpty() && !Asset.PackageName.ToString().Contains(PathFilter, ESearchCase::IgnoreCase))
+			{
+				continue;
+			}
+			const ULevelSequence* Loaded = Cast<ULevelSequence>(Asset.FastGetAsset(false));
+			if (Loaded ? Loaded->GetDirectorBlueprint() != nullptr
+				: FPackageName::DoesPackageExist(Asset.PackageName.ToString(), &FileName) && FFileHelper::LoadFileToArray(Bytes, *FileName)
+					&& FileHasText(Bytes, TEXT("levelsequencedirector")) && Algo::AllOf(Words, [&Bytes](const FString& Word) { return FileHasText(Bytes, Word); }))
+			{
+				Candidates.Add(Asset);
+			}
+		}
 		// A few Blueprints without saved search data are opened as well, many would take too long
 		if (Unindexed.Num() <= 20)
 		{
@@ -438,7 +468,9 @@ IClaireonTool::FToolResult ClaireonTool_SearchInBlueprints::Execute(const TShare
 				NotOpened.Add(MakeShared<FJsonValueString>(Path));
 				continue;
 			}
-			UBlueprint* Blueprint = Cast<UBlueprint>(Asset.GetAsset());
+			UObject* Opening = Asset.GetAsset();
+			const ULevelSequence* Sequence = Cast<ULevelSequence>(Opening);
+			UBlueprint* Blueprint = Sequence ? Sequence->GetDirectorBlueprint() : Cast<UBlueprint>(Opening);
 			if (!Blueprint)
 			{
 				continue;
@@ -935,6 +967,24 @@ FString ClaireonTool_SearchInBlueprints::FormatResultNode(const TSharedPtr<FFind
 	}
 
 	return DisplayStr;
+}
+
+bool ClaireonTool_SearchInBlueprints::FileHasText(const TArray<uint8>& Bytes, const FString& LowerText)
+{
+	const auto Lower = [](uint8 C) { return C >= 'A' && C <= 'Z' ? uint8(C + 32) : C; };
+	for (int32 Start = 0; Start + LowerText.Len() <= Bytes.Num(); ++Start)
+	{
+		int32 Index = 0;
+		while (Index < LowerText.Len() && Lower(Bytes[Start + Index]) == LowerText[Index])
+		{
+			++Index;
+		}
+		if (Index == LowerText.Len())
+		{
+			return true;
+		}
+	}
+	return false;
 }
 
 int32 ClaireonTool_SearchInBlueprints::CountShiftedMatches(const FString& Encoded, const FString& LowerQuery)

@@ -19,6 +19,10 @@
 #include "Editor.h"
 #include "UObject/UObjectIterator.h"
 #include "Misc/ScopedSlowTask.h"
+#include "HAL/FileManager.h"
+#include "ISourceControlModule.h"
+#include "ISourceControlProvider.h"
+#include "SourceControlOperations.h"
 
 namespace ClaireonAssetUtils
 {
@@ -261,6 +265,65 @@ TArray<UClass*> FindDerivedClasses(UClass* BaseClass, bool bIncludeAbstract, con
 	return Results;
 }
 
+FString CheckedOutBy(const UPackage* Package)
+{
+	FString FileName;
+	ISourceControlProvider& Provider = ISourceControlModule::Get().GetProvider();
+	if (!FPackageName::DoesPackageExist(Package->GetName(), &FileName) || !IFileManager::Get().IsReadOnly(*FileName)
+		|| !Provider.IsEnabled() || !Provider.IsAvailable())
+	{
+		return FString();
+	}
+	const FSourceControlStatePtr State = Provider.GetState(FPaths::ConvertRelativePathToFull(FileName), EStateCacheUsage::ForceUpdate);
+	FString Who;
+	if (State.IsValid() && State->IsCheckedOutOther(&Who) && Who.IsEmpty())
+	{
+		Who = TEXT("another user");
+	}
+	// Perforce gives user@client, the client is often empty
+	int32 At = INDEX_NONE;
+	return Who.FindChar(TEXT('@'), At) ? Who.Left(At).TrimEnd() : Who;
+}
+
+bool MakeWritable(const FString& FileName, FString& OutError)
+{
+	if (!IFileManager::Get().FileExists(*FileName) || !IFileManager::Get().IsReadOnly(*FileName))
+	{
+		return true;
+	}
+	ISourceControlProvider& Provider = ISourceControlModule::Get().GetProvider();
+	if (!Provider.IsEnabled() || !Provider.IsAvailable())
+	{
+		OutError = FString::Printf(TEXT("%s is read-only and the editor is not connected to source control"), *FileName);
+		return false;
+	}
+	const FString FullName = FPaths::ConvertRelativePathToFull(FileName);
+	const FSourceControlStatePtr State = Provider.GetState(FullName, EStateCacheUsage::ForceUpdate);
+	FString Who;
+	if (State.IsValid() && !State->CanCheckout() && State->IsCheckedOutOther(&Who))
+	{
+		OutError = FString::Printf(TEXT("%s is checked out by %s"), *FileName, *Who);
+		return false;
+	}
+	if (State.IsValid() && !State->IsSourceControlled())
+	{
+		OutError = FString::Printf(TEXT("%s is read-only and not in source control"), *FileName);
+		return false;
+	}
+	if (State.IsValid() && !State->IsCurrent())
+	{
+		OutError = FString::Printf(TEXT("%s is not the latest revision, sync it first"), *FileName);
+		return false;
+	}
+	Provider.Execute(ISourceControlOperation::Create<FCheckOut>(), FullName);
+	if (IFileManager::Get().IsReadOnly(*FileName))
+	{
+		OutError = FString::Printf(TEXT("could not check out %s, the file is still read-only"), *FileName);
+		return false;
+	}
+	return true;
+}
+
 bool SaveAsset(UObject* Asset, FString& OutError)
 {
 	if (!IsValid(Asset))
@@ -286,7 +349,7 @@ bool SaveAsset(UObject* Asset, FString& OutError)
 
 		UPackage* Package = Blueprint->GetOutermost();
 		FString PackageFileName;
-		if (!ResolvePackageSaveFilename(Package, PackageFileName, OutError))
+		if (!ResolvePackageSaveFilename(Package, PackageFileName, OutError) || !MakeWritable(PackageFileName, OutError))
 		{
 			return false;
 		}
@@ -309,7 +372,7 @@ bool SaveAsset(UObject* Asset, FString& OutError)
 	Package->MarkPackageDirty();
 
 	FString PackageFileName;
-	if (!ResolvePackageSaveFilename(Package, PackageFileName, OutError))
+	if (!ResolvePackageSaveFilename(Package, PackageFileName, OutError) || !MakeWritable(PackageFileName, OutError))
 	{
 		return false;
 	}

@@ -91,9 +91,9 @@ TSharedPtr<FJsonObject> ClaireonTool_UObjectInspect::GetInputSchema() const
 	S.AddInteger(TEXT("max_depth"),
 		TEXT("Recursion depth for nested structs and instanced sub-objects. Clamped to [0, 8]. Default: 2."));
 	S.AddString(TEXT("filter"),
-		TEXT("Substring filter on property names; listing mode only. Default: empty (no filter)."));
+		TEXT("Only properties with this text in the name, ignoring case, with their values. Listing mode only."));
 	S.AddBoolean(TEXT("include_values"),
-		TEXT("Listing mode only. When true, each entry includes a 'value' field serialized to max_depth. Default: false."));
+		TEXT("Listing mode only. Adds the values, as 'value' of each entry and as 'Name = value' lines in data.text. Default: true with a filter, false without."));
 	S.AddBoolean(TEXT("allow_load"),
 		TEXT("When true (default), fall back to StaticLoadObject for asset paths not already in memory. When false, return 'object not loaded'."));
 	return S.Build();
@@ -124,6 +124,8 @@ IClaireonTool::FToolResult ClaireonTool_UObjectInspect::Execute(const TSharedPtr
 	Arguments->TryGetStringField(TEXT("filter"), Filter);
 
 	bool bIncludeValues = false;
+	// Whoever asks for a few properties wants their values
+	bIncludeValues = !Filter.IsEmpty();
 	Arguments->TryGetBoolField(TEXT("include_values"), bIncludeValues);
 
 	bool bAllowLoad = true;
@@ -165,6 +167,19 @@ IClaireonTool::FToolResult ClaireonTool_UObjectInspect::Execute(const TSharedPtr
 			PropertiesArray.Add(MakeShared<FJsonValueObject>(EntryToJson(Entry)));
 		}
 		Data->SetArrayField(TEXT("properties"), PropertiesArray);
+
+		if (bIncludeValues)
+		{
+			FString Text;
+			for (const FPropertyEntry& Entry : Entries)
+			{
+				const FProperty* Property = Object->GetClass()->FindPropertyByName(FName(*Entry.Name));
+				FString Value;
+				Property->ExportTextItem_InContainer(Value, Object, nullptr, Object, PPF_None);
+				Text += FString::Printf(TEXT("%s = %s\n"), *Entry.Name, *Value.Left(300));
+			}
+			Data->SetStringField(TEXT("text"), Text);
+		}
 
 		const FString Summary = FString::Printf(
 			TEXT("uobject_inspect: %s (%s) -- %d propert%s"),
@@ -271,8 +286,7 @@ namespace ClaireonToolUObjectInspect_Internal
 			FProperty* Property = *It;
 			const FString Name = Property->GetName();
 
-			// Substring filter (case-sensitive, matches sibling tools).
-			if (!Filter.IsEmpty() && !Name.Contains(Filter))
+			if (!Filter.IsEmpty() && !Name.Contains(Filter, ESearchCase::IgnoreCase))
 			{
 				continue;
 			}

@@ -3015,6 +3015,11 @@ namespace ClaireonBlueprintHelpers
 		{
 			NewVar.PropertyFlags &= ~CPF_DisableEditOnInstance;
 		}
+		bool bSaveGame = false;
+		if (Params->TryGetBoolField(TEXT("save_game"), bSaveGame) && bSaveGame)
+		{
+			NewVar.PropertyFlags |= CPF_SaveGame;
+		}
 
 		// Event dispatchers need the dispatcher flags (CallDelegate/AddDelegate/
 		// ClearDelegate nodes reject non-assignable delegates at compile) and a
@@ -3529,6 +3534,40 @@ namespace ClaireonBlueprintHelpers
 				State.Add(Node->NodeGuid, AutoLayout_NodeState(Node));
 			}
 		}
+	}
+
+	FString GraphRevision(const UEdGraph* Graph)
+	{
+		uint32 Hash = 0;
+		for (const UEdGraphNode* Node : Graph->Nodes)
+		{
+			if (!IsValid(Node) || Node->IsA<UEdGraphNode_Comment>())
+			{
+				continue;
+			}
+			// Neither the order of the nodes nor that of the links matters
+			Hash += GetTypeHash(Node->NodeGuid);
+			for (const UEdGraphPin* Pin : Node->Pins)
+			{
+				if (!Pin)
+				{
+					continue;
+				}
+				const uint32 PinHash = HashCombine(GetTypeHash(Node->NodeGuid), FCrc::StrCrc32(*Pin->PinName.ToString()));
+				for (const UEdGraphPin* Linked : Pin->LinkedTo)
+				{
+					if (Linked && Linked->GetOwningNodeUnchecked())
+					{
+						Hash += HashCombine(PinHash, HashCombine(GetTypeHash(Linked->GetOwningNodeUnchecked()->NodeGuid), FCrc::StrCrc32(*Linked->PinName.ToString())));
+					}
+				}
+				if (Pin->Direction == EGPD_Input && Pin->LinkedTo.IsEmpty())
+				{
+					Hash += HashCombine(PinHash, FCrc::StrCrc32(*Pin->GetDefaultAsString()));
+				}
+			}
+		}
+		return FString::Printf(TEXT("%08x"), Hash);
 	}
 
 	bool FindChangedNodes(UEdGraph* Graph, TArray<UEdGraphNode*>& OutChanged)

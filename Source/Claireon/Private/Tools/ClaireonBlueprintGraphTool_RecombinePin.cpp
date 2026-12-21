@@ -112,7 +112,7 @@ TSharedPtr<FJsonObject> ClaireonBlueprintGraphTool_RecombinePin::GetInputSchema(
     Builder.AddString(TEXT("node_title"), TEXT("Title of the target node."));
     Builder.AddString(TEXT("node_guid"), TEXT("GUID of the target node (alternative to node_title)."));
     Builder.AddString(TEXT("pin_name"), TEXT("Parent pin name (struct)."), true);
-    Builder.AddString(TEXT("response_mode"), TEXT("Response verbosity: 'full' | 'changed' | 'status' (default 'changed')."));
+    Builder.AddString(TEXT("response_mode"), TEXT("Response verbosity: 'full' | 'changed' | 'status' (default 'status')."));
     return Builder.Build();
 }
 

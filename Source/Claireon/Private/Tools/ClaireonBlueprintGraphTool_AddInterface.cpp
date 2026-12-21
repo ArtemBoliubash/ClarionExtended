@@ -111,7 +111,7 @@ TSharedPtr<FJsonObject> ClaireonBlueprintGraphTool_AddInterface::GetInputSchema(
     Builder.AddString(TEXT("session_id"), TEXT("Session id from a prior open/create (or use asset_path to auto-open)."), false);
     Builder.AddString(TEXT("asset_path"), TEXT("Blueprint asset path (alternative to session_id)."), false);
     Builder.AddString(TEXT("interface_class"), TEXT("Interface class path (e.g. /Script/Engine.Interactable_Interface)."), true);
-    Builder.AddString(TEXT("response_mode"), TEXT("Response verbosity: 'full' | 'changed' | 'status' (default 'changed')."));
+    Builder.AddString(TEXT("response_mode"), TEXT("Response verbosity: 'full' | 'changed' | 'status' (default 'status')."));
     return Builder.Build();
 }
 

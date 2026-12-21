@@ -242,7 +242,7 @@ TSharedPtr<FJsonObject> ClaireonBlueprintGraphTool_AddFunctionOverride::GetInput
     Builder.AddString(TEXT("function_name"), TEXT("Name of the parent function to override."), true);
     Builder.AddString(TEXT("interface_class"), TEXT("Optional interface class path if overriding an interface function."));
     Builder.AddBoolean(TEXT("force_function_graph"), TEXT("Create the override as a FUNCTION graph even when the signature could be placed as an event node (UPARAM(ref) signatures pass the event check; replay callers pass true when the source implements a function graph)."));
-    Builder.AddString(TEXT("response_mode"), TEXT("Response verbosity: 'full' | 'changed' | 'status' (default 'changed')."));
+    Builder.AddString(TEXT("response_mode"), TEXT("Response verbosity: 'full' | 'changed' | 'status' (default 'status')."));
     return Builder.Build();
 }
 

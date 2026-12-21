@@ -47,7 +47,7 @@ TSharedPtr<FJsonObject> ClaireonBlueprintGraphTool_AddFunction::GetInputSchema()
 	Builder.AddBoolean(TEXT("is_static"), TEXT("If true, the function is static."));
 	Builder.AddString(TEXT("is_network_call"), TEXT("Optional: 'None' | 'Server' | 'Client' | 'NetMulticast'."));
 	Builder.AddString(TEXT("tooltip"), TEXT("Optional tooltip text."));
-	Builder.AddString(TEXT("response_mode"), TEXT("Response verbosity: 'full' | 'changed' | 'status' (default 'changed')."));
+	Builder.AddString(TEXT("response_mode"), TEXT("Response verbosity: 'full' | 'changed' | 'status' (default 'status')."));
 	return Builder.Build();
 }
 

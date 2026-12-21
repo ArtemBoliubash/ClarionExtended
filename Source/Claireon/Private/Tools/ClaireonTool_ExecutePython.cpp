@@ -453,7 +453,7 @@ TSharedPtr<FJsonObject> ClaireonTool_ExecutePython::GetInputSchema() const
 
 	TSharedPtr<FJsonObject> CodeProp = MakeShared<FJsonObject>();
 	CodeProp->SetStringField(TEXT("type"), TEXT("string"));
-	CodeProp->SetStringField(TEXT("description"), TEXT("Python code to execute. Has access to 'unreal' module and claireon.* bridge functions."));
+	CodeProp->SetStringField(TEXT("description"), TEXT("Python code to execute. Has access to 'unreal' module and claireon.* bridge functions. Plain values, functions and imports stay for the next call, Unreal objects do not."));
 	Properties->SetObjectField(TEXT("code"), CodeProp);
 
 	TSharedPtr<FJsonObject> QuietProp = MakeShared<FJsonObject>();
@@ -546,17 +546,36 @@ IClaireonTool::FToolResult ClaireonTool_ExecutePython::Execute(const TSharedPtr<
 
 	// Build the full script: prefix + try-wrapped user code + except + suffix.
 	// The except block prints the traceback so it appears in PythonCommand.LogOutput.
+	// Variables live on between calls, each client has its own. Unreal objects are dropped after the call,
+	// a reference to one would keep its map loaded
 	FString FullScript = GetPythonPrefix()
+		+ TEXT("import sys as _mcp_sys, types as _mcp_types\n")
+		+ TEXT("def _mcp_plain(v, depth=0):\n")
+		+ TEXT("    if v is None or isinstance(v, (bool, int, float, str, bytes, _mcp_types.ModuleType)):\n")
+		+ TEXT("        return True\n")
+		+ TEXT("    if isinstance(v, _mcp_types.FunctionType):\n")
+		+ TEXT("        return not v.__closure__ and _mcp_plain(v.__defaults__, depth + 1) and _mcp_plain(v.__kwdefaults__, depth + 1)\n")
+		+ TEXT("    if depth > 8:\n")
+		+ TEXT("        return False\n")
+		+ TEXT("    if type(v) in (list, tuple, set, frozenset):\n")
+		+ TEXT("        return all(_mcp_plain(i, depth + 1) for i in v)\n")
+		+ TEXT("    return type(v) is dict and all(_mcp_plain(k, depth + 1) and _mcp_plain(i, depth + 1) for k, i in v.items())\n")
+		+ FString::Printf(TEXT("_mcp_vars = _mcp_sys.modules.setdefault('_claireon_vars', _mcp_types.ModuleType('_claireon_vars')).__dict__.setdefault('%s', {'__name__': '__main__'})\n"),
+			*FClaireonBridge::GetCurrentConversationId().ReplaceCharWithEscapedChar().Replace(TEXT("'"), TEXT("")))
+		+ TEXT("_mcp_vars.update(unreal=unreal, claireon=claireon)\n")
 		+ TEXT("_mcp_error_handled = False\n")
 		+ TEXT("try:\n")
 		+ FString::Printf(TEXT("    with open(r'%s', encoding='utf-8') as _mcp_user_file:\n"), *UserFilePath)
 		+ FString::Printf(TEXT("        _mcp_user_code = compile(_mcp_user_file.read(), r'%s', 'exec')\n"), *UserFilePath)
-		+ TEXT("    exec(_mcp_user_code)\n")
+		+ TEXT("    exec(_mcp_user_code, _mcp_vars)\n")
 		+ TEXT("except Exception as _mcp_user_error:\n")
 		+ TEXT("    import traceback as _tb\n")
 		+ TEXT("    _mcp_error_msg = _tb.format_exc()\n")
 		+ TEXT("    print(_mcp_error_msg)\n")
 		+ TEXT("    _mcp_error_handled = True\n")
+		+ TEXT("finally:\n")
+		+ TEXT("    for _mcp_name in [k for k, v in _mcp_vars.items() if k != '__builtins__' and not _mcp_plain(v)]:\n")
+		+ TEXT("        del _mcp_vars[_mcp_name]\n")
 		+ GetPythonSuffix();
 
 	if (!FFileHelper::SaveStringToFile(FullScript, *TempFilePath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))

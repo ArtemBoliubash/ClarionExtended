@@ -150,7 +150,7 @@ TSharedPtr<FJsonObject> ClaireonBlueprintGraphTool_GetComponentDetails::GetInput
     // Read at Execute but never declared until now, so the generated Python
     // signature rejected it and an HTTP caller's value was dropped in silence.
     Builder.AddBoolean(TEXT("include_defaults"), TEXT("Include each property's default_value and override flags (default: false)."));
-    Builder.AddString(TEXT("response_mode"), TEXT("Response verbosity: 'full' | 'changed' | 'status' (default 'changed')."));
+    Builder.AddString(TEXT("response_mode"), TEXT("Response verbosity: 'full' | 'changed' | 'status' (default 'status')."));
     return Builder.Build();
 }
 

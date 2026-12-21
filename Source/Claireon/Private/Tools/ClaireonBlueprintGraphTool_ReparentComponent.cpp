@@ -111,7 +111,7 @@ TSharedPtr<FJsonObject> ClaireonBlueprintGraphTool_ReparentComponent::GetInputSc
     Builder.AddString(TEXT("asset_path"), TEXT("Blueprint asset path (alternative to session_id)."), false);
     Builder.AddString(TEXT("component_name"), TEXT("Component to reparent."), true);
     Builder.AddString(TEXT("parent_component"), TEXT("New parent component name; omit to move to root."));
-    Builder.AddString(TEXT("response_mode"), TEXT("Response verbosity: 'full' | 'changed' | 'status' (default 'changed')."));
+    Builder.AddString(TEXT("response_mode"), TEXT("Response verbosity: 'full' | 'changed' | 'status' (default 'status')."));
     return Builder.Build();
 }
 

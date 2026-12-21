@@ -113,7 +113,7 @@ TSharedPtr<FJsonObject> ClaireonBlueprintGraphTool_InspectNode::GetInputSchema()
     Builder.AddString(TEXT("asset_path"), TEXT("Blueprint asset path (alternative to session_id)."), false);
     Builder.AddString(TEXT("node_title"), TEXT("Title of the target node."));
     Builder.AddString(TEXT("node_guid"), TEXT("GUID of the target node (alternative to node_title)."));
-    Builder.AddString(TEXT("response_mode"), TEXT("Response verbosity: 'full' | 'changed' | 'status' (default 'changed')."));
+    Builder.AddString(TEXT("response_mode"), TEXT("Response verbosity: 'full' | 'changed' | 'status' (default 'status')."));
     Builder.AddBoolean(TEXT("include_connections"), TEXT("Include per-pin connection info (linked node GUIDs/pins) in the serialized node. Default: true."));
     Builder.AddBoolean(TEXT("include_pin_defaults"), TEXT("Include pin default values in the serialized node. Default: true."));
     Builder.AddString(TEXT("format"), TEXT("'text' (default): the node in bp_get_graph full text, every pin with its type, links and default. 'json': the structured node with pin ids and full pin types."));

@@ -44,7 +44,7 @@ TSharedPtr<FJsonObject> ClaireonBlueprintGraphTool_AddMacro::GetInputSchema() co
     Builder.AddString(TEXT("macro_name"), TEXT("Name for the new macro graph. May contain spaces."), true);
     Builder.AddArray(TEXT("inputs"), TEXT("Optional array of {name, type}. Each becomes an output pin on the macro's entry tunnel (values flow into the macro body). 'type' uses the same grammar as bp_add_variable: 'float', 'bool', 'int', 'string', 'Array<int>', a struct/class name, etc."));
     Builder.AddArray(TEXT("outputs"), TEXT("Optional array of {name, type}. Each becomes an input pin on the macro's exit tunnel (values flow out of the macro). Same 'type' grammar as inputs."));
-    Builder.AddString(TEXT("response_mode"), TEXT("Response verbosity: 'full' | 'changed' | 'status' (default 'changed')."));
+    Builder.AddString(TEXT("response_mode"), TEXT("Response verbosity: 'full' | 'changed' | 'status' (default 'status')."));
     return Builder.Build();
 }
 

@@ -31,38 +31,12 @@ The MCP transport stays JSON-RPC. Everything an agent reads and writes moves to 
 | Reroute knots can be recreated with new ids by auto layout, so a knot id read earlier may no longer exist | Read the graph again after an edit before you refer to a knot | Planned |
 | Data nodes can be placed on an exec row, so the exec wire runs behind them | Move them by hand or run `bp_format` on the graph | Planned |
 
-## Editing graphs with a script
-
-| Issue | Workaround | Status |
-|---|---|---|
-| Plan: a stable code in error lines, for example `[unknown-pin] script line 12: ...` | | Planned |
-| Plan: a revision token from `bp_get_graph`; an edit made from an older read is refused if the graph changed in between | | Planned |
-| Plan: short status replies by default on every Blueprint edit tool (`bp_add_pin` and `bp_create` return the whole graph state), the full state only when asked | | Planned |
-| Plan: `save=true` on edits that checks the asset out in Perforce and saves it, and names the user who holds a lock | | Planned |
-| Plan: warn about a file locked by another user when the session opens, not only on save | | Planned |
-| Plan: edit several Blueprints in one call, for example the same property on a few assets | | Planned |
-
-## Reading graphs
-
-| Issue | Workaround | Status |
-|---|---|---|
-| Compact text hides call arguments that equal the default of the function (values of Set and Return nodes are always shown) | Read with `node_detail_level="full"` | Planned |
-| Reroute knots are not shown in compact text | Read with `node_detail_level="full"` | Planned |
-| Plan: allow reading graphs and logs while Play In Editor runs, edits stay blocked | | Planned |
-
 ## Behavior Trees
 
 | Issue | Workaround | Status |
 |---|---|---|
 | Loose service and decorator copies left by earlier versions stay in the trees they were made in | Delete them once in the Behavior Tree editor | Planned |
 | A node added next to an existing one can overlap it | Use Auto Arrange in the Behavior Tree editor | Planned |
-
-## Level sequences
-
-| Issue | Workaround | Status |
-|---|---|---|
-| `level_sequence_inspect` does not show event arguments | Open the director Blueprint with `bp_get_graph` | Planned |
-| Blueprint search does not look inside level sequence director Blueprints | Open the director Blueprint directly | Planned |
 
 ## Automated tests
 
@@ -74,12 +48,7 @@ The MCP transport stays JSON-RPC. Everything an agent reads and writes moves to 
 
 | Issue | Workaround | Status |
 |---|---|---|
-| `uobject_inspect` on a component of a placed actor shows every value as empty, and has no filter | Read the property directly with `get_editor_property` | Planned |
-| No tool lists a Blueprint's components with inherited ones marked | Use `SubobjectDataSubsystem` from Python | Planned |
 | Result layout differs between tools (for example `bp_search` with `assets_only=true` has no `text`) | Check the result keys before reading | Planned |
-| No shortcut to mark a variable as SaveGame | `bp_set_variable_properties(flags=["SaveGame"])` | Planned |
-| Plan: keep Python variables between `python_execute` calls of one session | | Planned |
-| Plan: shorter tool schemas in `tool_search` (`bp_get_graph` is about 10 KB) | | Planned |
 | Plan: show a `<hint>` only when it applies to the call that was made | | Planned |
 | Plan: the same text script for Behavior Trees, State Trees and Data Assets | | Planned |
 

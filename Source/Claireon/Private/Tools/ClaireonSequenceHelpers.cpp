@@ -393,7 +393,13 @@ FString FormatSectionKeyframes(const UMovieSceneSection* Section, const FString&
 				{
 					EndpointName = Func->GetName();
 				}
-				Output += FString::Printf(TEXT("%s  [%d] endpoint=%s\n"), *Indent, EvIdx, *EndpointName);
+				TArray<FString> Arguments;
+				for (const TPair<FName, FMovieSceneEventPayloadVariable>& Argument : Ev.PayloadVariables)
+				{
+					const FString Value = Argument.Value.ObjectValue.IsNull() ? Argument.Value.Value : Argument.Value.ObjectValue.ToString();
+					Arguments.Add(FString::Printf(TEXT("%s=%s"), *Argument.Key.ToString(), *Value));
+				}
+				Output += FString::Printf(TEXT("%s  [%d] endpoint=%s(%s)\n"), *Indent, EvIdx, *EndpointName, *FString::Join(Arguments, TEXT(", ")));
 			}
 		}
 	}

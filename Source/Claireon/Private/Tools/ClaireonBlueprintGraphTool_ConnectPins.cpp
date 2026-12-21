@@ -132,7 +132,7 @@ TSharedPtr<FJsonObject> ClaireonBlueprintGraphTool_ConnectPins::GetInputSchema()
     // a pin name needed the hint, and supplying it was a silent no-op.
     Builder.AddString(TEXT("source_pin_direction"), TEXT("Disambiguates the source pin when input and output share a name: 'input' | 'output'."));
     Builder.AddString(TEXT("target_pin_direction"), TEXT("Disambiguates the target pin when input and output share a name: 'input' | 'output'."));
-    Builder.AddString(TEXT("response_mode"), TEXT("Response verbosity: 'full' | 'changed' | 'status' (default 'changed')."));
+    Builder.AddString(TEXT("response_mode"), TEXT("Response verbosity: 'full' | 'changed' | 'status' (default 'status')."));
     return Builder.Build();
 }
 

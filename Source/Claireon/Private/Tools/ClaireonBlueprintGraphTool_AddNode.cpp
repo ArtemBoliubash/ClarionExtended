@@ -166,7 +166,7 @@ TSharedPtr<FJsonObject> ClaireonBlueprintGraphTool_AddNode::GetInputSchema() con
     Builder.AddArray(TEXT("float_tracks"), TEXT("Timeline only: [{track_name, interpolation('linear'|'cubic'|'constant'), keys:[{time,value}]}] float tracks authored at create time."));
     Builder.AddArray(TEXT("vector_tracks"), TEXT("Timeline only: [{track_name, interpolation('linear'|'cubic'|'constant'), keys:[{time,x,y,z}]}] vector tracks authored at create time."));
     Builder.AddArray(TEXT("event_tracks"), TEXT("Timeline only: [{track_name, keys:[{time}]}] event trigger tracks authored at create time."));
-    Builder.AddString(TEXT("response_mode"), TEXT("Response verbosity: 'full' | 'changed' | 'status' (default 'changed')."));
+    Builder.AddString(TEXT("response_mode"), TEXT("Response verbosity: 'full' | 'changed' | 'status' (default 'status')."));
     return Builder.Build();
 }
 

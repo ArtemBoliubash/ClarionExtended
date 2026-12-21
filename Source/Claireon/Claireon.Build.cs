@@ -84,6 +84,7 @@ public class Claireon : ModuleRules
 			"AnimGraphRuntime",  // FAnimNode_Base runtime struct access for animgraph inspection
 
 			// Asset management tools dependencies
+			"SourceControl",     // Check out before a save
 			"AssetTools",        // IAssetTools, FAssetToolsModule (redirector fixup)
 			"MessageLog",        // FMessageLogModule, IMessageLogListing, FMessageLogListingViewModel for ClaireonTool_EditorMessageLogGet
 

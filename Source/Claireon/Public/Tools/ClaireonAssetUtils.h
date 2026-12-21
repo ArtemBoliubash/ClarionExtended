@@ -46,6 +46,12 @@ namespace ClaireonAssetUtils
 	 */
 	CLAIREON_API bool ResolvePackageSaveFilename(const UPackage* Package, FString& OutFileName, FString& OutError);
 
+	/** Who else has the file of Package checked out, empty when nobody does or the file is writable here */
+	CLAIREON_API FString CheckedOutBy(const UPackage* Package);
+
+	/** Checks out FileName when it is read-only. False names the user who holds it */
+	CLAIREON_API bool MakeWritable(const FString& FileName, FString& OutError);
+
 	/**
 	 * Find assets of a given class via AssetRegistry.
 	 * @param Class - The UClass to search for

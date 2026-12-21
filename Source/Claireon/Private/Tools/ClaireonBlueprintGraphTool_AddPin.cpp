@@ -118,7 +118,7 @@ TSharedPtr<FJsonObject> ClaireonBlueprintGraphTool_AddPin::GetInputSchema() cons
     Builder.AddString(TEXT("pin_direction"), TEXT("'input' | 'output' for the user-defined pin. Defaults to whichever direction the node supports (entry tunnels emit outputs, result tunnels take inputs)."));
     // Read at Execute and never declared until now.
     Builder.AddString(TEXT("pin_value"), TEXT("Optional default value for the new pin, in the pin type's ImportText form."));
-    Builder.AddString(TEXT("response_mode"), TEXT("Response verbosity: 'full' | 'changed' | 'status' (default 'changed')."));
+    Builder.AddString(TEXT("response_mode"), TEXT("Response verbosity: 'full' | 'changed' | 'status' (default 'status')."));
     return Builder.Build();
 }
 

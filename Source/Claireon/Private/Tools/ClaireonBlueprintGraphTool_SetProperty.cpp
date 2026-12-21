@@ -118,7 +118,7 @@ TSharedPtr<FJsonObject> ClaireonBlueprintGraphTool_SetProperty::GetInputSchema()
     Builder.AddString(TEXT("property_value"), TEXT("New value as a string (ImportText_Direct format; for FGameplayTagContainer pass a JSON array of tag names)."), true);
     Builder.AddString(TEXT("component_name"), TEXT("Optional component name; defaults to the Blueprint CDO. Components inherited from a parent Blueprint are written through this Blueprint's override template, as the Details panel does."));
     Builder.AddBoolean(TEXT("allow_non_editable"), TEXT("Write a property the details panel would refuse (EditConst, or no EditAnywhere/EditDefaultsOnly specifier). Same flag and same rule as uobject_set_property."));
-    Builder.AddString(TEXT("response_mode"), TEXT("Response verbosity: 'full' | 'changed' | 'status' (default 'changed')."));
+    Builder.AddString(TEXT("response_mode"), TEXT("Response verbosity: 'full' | 'changed' | 'status' (default 'status')."));
     return Builder.Build();
 }
 

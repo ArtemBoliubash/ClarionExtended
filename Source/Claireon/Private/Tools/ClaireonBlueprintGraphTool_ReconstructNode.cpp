@@ -111,7 +111,7 @@ TSharedPtr<FJsonObject> ClaireonBlueprintGraphTool_ReconstructNode::GetInputSche
     Builder.AddString(TEXT("asset_path"), TEXT("Blueprint asset path (stateless mode, or alternative to session_id)."), false);
     Builder.AddString(TEXT("graph_name"), TEXT("Graph name (required in stateless mode)."), false);
     Builder.AddString(TEXT("node_guid"), TEXT("GUID of the node to reconstruct."), true);
-    Builder.AddString(TEXT("response_mode"), TEXT("Response verbosity: 'full' | 'changed' | 'status' (default 'changed')."));
+    Builder.AddString(TEXT("response_mode"), TEXT("Response verbosity: 'full' | 'changed' | 'status' (default 'status')."));
     return Builder.Build();
 }
 

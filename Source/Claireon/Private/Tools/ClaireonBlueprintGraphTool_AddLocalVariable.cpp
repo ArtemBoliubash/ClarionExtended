@@ -40,7 +40,7 @@ TSharedPtr<FJsonObject> ClaireonBlueprintGraphTool_AddLocalVariable::GetInputSch
     Builder.AddString(TEXT("variable_type"), TEXT("Variable type (primitive name like 'bool'/'int'/'float', struct/class name, or full path). Required unless variable_type_spec is provided."));
     Builder.AddObject(TEXT("variable_type_spec"), TEXT("Structured type spec (same grammar as bp_add_variable). Takes precedence over variable_type."));
     Builder.AddString(TEXT("default_value"), TEXT("Optional default value (string form)."));
-    Builder.AddString(TEXT("response_mode"), TEXT("Response verbosity: 'full' | 'changed' | 'status' (default 'changed')."));
+    Builder.AddString(TEXT("response_mode"), TEXT("Response verbosity: 'full' | 'changed' | 'status' (default 'status')."));
     return Builder.Build();
 }
 

@@ -113,7 +113,7 @@ TSharedPtr<FJsonObject> ClaireonBlueprintGraphTool_MoveCursor::GetInputSchema() 
     Builder.AddString(TEXT("node_guid"), TEXT("GUID of the target node (alternative to node_title)."));
     Builder.AddString(TEXT("pin_name"), TEXT("Optional pin name to focus on."));
     Builder.AddString(TEXT("direction"), TEXT("Optional pin direction: 'input' | 'output'."));
-    Builder.AddString(TEXT("response_mode"), TEXT("Response verbosity: 'full' | 'changed' | 'status' (default 'changed')."));
+    Builder.AddString(TEXT("response_mode"), TEXT("Response verbosity: 'full' | 'changed' | 'status' (default 'status')."));
     return Builder.Build();
 }
 

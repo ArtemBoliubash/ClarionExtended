@@ -257,10 +257,11 @@ FToolResult ClaireonBlueprintGraphTool_Open::Execute(const TSharedPtr<FJsonObjec
 		EnsureSessionEditorWindow(*Data);
 	}
 
-	Data->Cursor.LastOperationStatus = FString::Printf(TEXT("Opened Blueprint %s, Graph %s"), *AssetPath, *GraphName);
+	Data->Cursor.LastOperationStatus = FString::Printf(TEXT("Opened Blueprint %s, Graph %s. Session ID: %s\nGraphs: %s"), *AssetPath, *GraphName, *SessionId, *BuildAvailableGraphsList(Blueprint));
 
-	// "open" always returns the full graph regardless of response_mode -- gives initial orientation
-	Data->ResponseMode = TEXT("full");
+	// The node list only on request, session_id is in the data
+	Data->ResponseMode = TEXT("status");
+	Params->TryGetStringField(TEXT("response_mode"), Data->ResponseMode);
 	Data->bSuppressOutput = false;
 
 	FToolResult OpenToolResult = BuildStateResponse(SessionId, Data);

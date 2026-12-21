@@ -584,7 +584,7 @@ TSharedPtr<FJsonObject> ClaireonBlueprintGraphTool_SetPinValue::GetInputSchema()
     Builder.AddString(TEXT("pin_name"), TEXT("Pin name on that node."), true);
     Builder.AddString(TEXT("value"), TEXT("Default value, encoded as the pin's literal string form."), true);
     Builder.AddEnum(TEXT("pin_direction"), TEXT("Direction hint for pin_name lookup when an input and an output pin share the name. Defaults to 'input' -- only input pins accept defaults."), { TEXT("input"), TEXT("output") });
-    Builder.AddString(TEXT("response_mode"), TEXT("Response verbosity: 'full' | 'changed' | 'status' (default 'changed')."));
+    Builder.AddString(TEXT("response_mode"), TEXT("Response verbosity: 'full' | 'changed' | 'status' (default 'status')."));
     return Builder.Build();
 }
 

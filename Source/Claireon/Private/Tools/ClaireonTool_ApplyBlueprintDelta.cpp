@@ -6,6 +6,7 @@
 #include "Tools/ClaireonAnimEditToolBase.h" // FToolSchemaBuilder
 #include "ClaireonBlueprintNodeFactory.h"
 #include "Tools/ClaireonBlueprintGraphTool_AddFunction.h"
+#include "Tools/ClaireonTool_SetBlueprintCDOProperty.h"
 #include "Tools/ClaireonGraphExpression.h"
 #include "Tools/ClaireonScriptBlocks.h"
 #include "Tools/ClaireonTool_GetBlueprintGraph.h"
@@ -21,6 +22,7 @@
 #include "EdGraph/EdGraphPin.h"
 #include "EdGraphSchema_K2.h"
 #include "GameplayTagContainer.h"
+#include "K2Node_CallFunction.h"
 #include "K2Node_CustomEvent.h"
 #include "K2Node_EnumEquality.h"
 #include "K2Node_FunctionEntry.h"
@@ -284,6 +286,8 @@ TSharedPtr<FJsonObject> ClaireonTool_ApplyBlueprintDelta::GetInputSchema() const
 	S.AddString(TEXT("graph_name"), TEXT("Graph to edit. Omit for the session cursor graph."), false);
 	S.AddString(TEXT("response_mode"), TEXT("Default answers with status and id_map, 'changed' adds the touched nodes as bp_get_graph text in data.changed (a dry run adds it unless 'status')."), false);
 	S.AddBoolean(TEXT("compile"), TEXT("Compile the Blueprint after a successful edit and list up to 10 errors and warnings under 'compile'."));
+	S.AddBoolean(TEXT("save"), TEXT("Compile and save after a successful edit. A read-only file is checked out first, the answer names the user who holds it if that fails. Not saved with compile errors."));
+	S.AddString(TEXT("revision"), TEXT("The 'revision' of the graph as bp_get_graph or the last edit gave it. The edit is refused when the graph changed since."), false);
 	S.AddBoolean(TEXT("dry_run"), TEXT("Run and check every step, report it with the changed text, then take it all back. The Blueprint stays as it was."));
 	S.AddString(TEXT("script"), TEXT("Edits as text, one per line, '#' starts a comment. Node refs: local id, GUID (prefix) or \"Quoted Title\"; pins by name or shown name, quote ones with spaces.\n"
 		"p = KismetSystemLibrary.PrintString   (also: g = get Var or get Var@Class, s = set Var, u = parent Func, f = SelfFunc, d = Delay, e = event ReceiveBeginPlay, h = event TakeHit in=Amount:float, b = Branch, c = Cast target_class=X, extra key=value or @x,y)\n"
@@ -297,6 +301,8 @@ TSharedPtr<FJsonObject> ClaireonTool_ApplyBlueprintDelta::GetInputSchema() const
 		"        PrintString(\"dead\")\n"
 		"cut node.pin [other_node]   del node1 node2\n"
 		"var Health float default_value=100   delvar Old1 Old2   (before the nodes, removals last)\n"
+		"default Health = 50   default Mesh.CastShadow = false   (value of the class or one of its components)\n"
+		"asset /Game/A /Game/B [graph=Name]   (the lines below edit these Blueprints, up to the next asset line. All are checked before the first is changed)\n"
 		"func Heal in=Amount:float out=Ok:bool is_pure=true   (made first, graph_name may name it to fill it in the same call)\n"
 		"comment \"Text\" node1 node2   (box around the nodes after layout)\n"
 		"bp_get_graph text pastes back as is: a node line (id first, or id = Type) picks the node, its indented lines edit it: pin = value, pin <- src.pin, pin -> dst. A new link, value or expression replaces what the pin had, pure nodes only it read go away. Node lines of another graph are made here, so graph text can be copied."), false);
@@ -311,6 +317,197 @@ TSharedPtr<FJsonObject> ClaireonTool_ApplyBlueprintDelta::GetInputSchema() const
 }
 
 FToolResult ClaireonTool_ApplyBlueprintDelta::Execute(const TSharedPtr<FJsonObject>& Arguments)
+{
+	FString Script;
+	if (!Arguments->TryGetStringField(TEXT("script"), Script))
+	{
+		const TSharedPtr<FJsonObject>* Nested = nullptr;
+		if (Arguments->TryGetObjectField(TEXT("params"), Nested))
+		{
+			(*Nested)->TryGetStringField(TEXT("script"), Script);
+		}
+	}
+	TArray<FString> Lines;
+	Script.ParseIntoArrayLines(Lines);
+	const bool bManyAssets = Lines.ContainsByPredicate([](const FString& Line)
+	{
+		return Line.TrimStart().StartsWith(TEXT("asset /"));
+	});
+	FToolResult Result = bManyAssets ? ApplyMany(Arguments, Script) : ApplyOne(Arguments);
+	if (Result.bIsError)
+	{
+		Result.ErrorMessage = WithCode(Result.ErrorMessage);
+	}
+	return Result;
+}
+
+FString ClaireonTool_ApplyBlueprintDelta::WithCode(const FString& Message)
+{
+	// Quoted names say nothing about the kind of the error
+	FString Plain;
+	bool bQuoted = false;
+	for (const TCHAR C : Message)
+	{
+		bQuoted = C == TEXT('\'') ? !bQuoted : bQuoted;
+		if (!bQuoted)
+		{
+			Plain.AppendChar(FChar::ToLower(C));
+		}
+	}
+	// The first phrase found wins
+	static const TPair<const TCHAR*, const TCHAR*> Codes[] = {
+		{ TEXT("changed since revision"), TEXT("stale-graph") },
+		{ TEXT("asset is locked by"), TEXT("asset-locked") },
+		{ TEXT("ambiguous"), TEXT("ambiguous-node") },
+		{ TEXT("cannot connect"), TEXT("bad-link") },
+		{ TEXT("trycreateconnection"), TEXT("bad-link") },
+		{ TEXT("node reference"), TEXT("unknown-node") },
+		{ TEXT("node not found"), TEXT("unknown-node") },
+		{ TEXT("pin ' not found"), TEXT("unknown-pin") },
+		{ TEXT("gives no value"), TEXT("unknown-pin") },
+		{ TEXT("has no input number"), TEXT("unknown-pin") },
+		{ TEXT("function ' not found"), TEXT("unknown-function") },
+		{ TEXT("did not bind"), TEXT("unknown-function") },
+		{ TEXT("no variable '"), TEXT("unknown-variable") },
+		{ TEXT("graph ' not found"), TEXT("unknown-graph") },
+		{ TEXT("no graph named"), TEXT("unknown-graph") },
+		{ TEXT("property"), TEXT("bad-default") },
+		{ TEXT("node type"), TEXT("unknown-node-type") },
+		{ TEXT("node_type"), TEXT("unknown-node-type") },
+		{ TEXT("class"), TEXT("unknown-class") },
+		{ TEXT("failed to load"), TEXT("unknown-asset") },
+		{ TEXT("default"), TEXT("bad-value") },
+		{ TEXT("value"), TEXT("bad-value") },
+		{ TEXT("script line"), TEXT("syntax") },
+	};
+	for (const TPair<const TCHAR*, const TCHAR*>& Entry : Codes)
+	{
+		if (Plain.Contains(Entry.Key, ESearchCase::CaseSensitive))
+		{
+			return FString::Printf(TEXT("[%s] %s"), Entry.Value, *Message);
+		}
+	}
+	return TEXT("[failed] ") + Message;
+}
+
+FToolResult ClaireonTool_ApplyBlueprintDelta::ApplyMany(const TSharedPtr<FJsonObject>& Arguments, const FString& Script)
+{
+	struct FPart
+	{
+		TArray<FString> Assets;
+		FString Graph;
+		FString Script;
+		bool bEmpty = true;
+	};
+	TArray<FPart> Parts;
+	FPart& First = Parts.AddDefaulted_GetRef();
+	FString OwnAsset;
+	if (Arguments->TryGetStringField(TEXT("asset_path"), OwnAsset))
+	{
+		First.Assets.Add(OwnAsset);
+	}
+	Arguments->TryGetStringField(TEXT("graph_name"), First.Graph);
+	TArray<FString> Lines;
+	Script.ParseIntoArrayLines(Lines, false);
+	for (int32 Index = 0; Index < Lines.Num(); ++Index)
+	{
+		if (Lines[Index].TrimStart().StartsWith(TEXT("asset /")))
+		{
+			FPart& Part = Parts.AddDefaulted_GetRef();
+			// Blank lines keep the line numbers of errors right
+			Part.Script = FString::ChrN(Index + 1, TEXT('\n'));
+			TArray<FString> Words = Tokenize(Lines[Index].Replace(TEXT(","), TEXT(" ")).TrimStartAndEnd());
+			for (int32 Word = 1; Word < Words.Num() && !Words[Word].StartsWith(TEXT("#")); ++Word)
+			{
+				if (!Words[Word].StartsWith(TEXT("graph=")))
+				{
+					Part.Assets.AddUnique(Words[Word]);
+				}
+				else
+				{
+					Part.Graph = Unquote(Words[Word].Mid(6));
+				}
+			}
+			continue;
+		}
+		FPart& Part = Parts.Last();
+		Part.Script += Lines[Index] + TEXT("\n");
+		const FString Text = Lines[Index].TrimStart();
+		Part.bEmpty = Part.bEmpty && (Text.IsEmpty() || Text.StartsWith(TEXT("#")));
+	}
+	Parts.RemoveAll([](const FPart& Part) { return Part.bEmpty; });
+
+	const auto ArgumentsFor = [&Arguments](const FPart& Part, const FString& Asset)
+	{
+		TSharedPtr<FJsonObject> One = MakeShared<FJsonObject>(*Arguments);
+		One->RemoveField(TEXT("session_id"));
+		One->RemoveField(TEXT("graph_name"));
+		One->RemoveField(TEXT("revision"));
+		One->SetStringField(TEXT("asset_path"), Asset);
+		One->SetStringField(TEXT("script"), Part.Script);
+		if (!Part.Graph.IsEmpty())
+		{
+			One->SetStringField(TEXT("graph_name"), Part.Graph);
+		}
+		return One;
+	};
+	// A second part of the same asset may need what the first one makes, only the first is checked ahead
+	TSet<FString> Checked;
+	for (const FPart& Part : Parts)
+	{
+		if (Part.Assets.IsEmpty())
+		{
+			return MakeErrorResult(TEXT("The lines above the first 'asset /Game/...' line need asset_path"));
+		}
+		for (const FString& Asset : Part.Assets)
+		{
+			bool bSeen = false;
+			Checked.Add(Asset, &bSeen);
+			if (bSeen)
+			{
+				continue;
+			}
+			const TSharedPtr<FJsonObject> Check = ArgumentsFor(Part, Asset);
+			Check->SetBoolField(TEXT("dry_run"), true);
+			Check->SetStringField(TEXT("response_mode"), TEXT("status"));
+			FToolResult Result = ApplyOne(Check);
+			if (Result.bIsError)
+			{
+				Result.ErrorMessage = FString::Printf(TEXT("%s: %s (no asset was changed)"), *Asset, *Result.ErrorMessage);
+				return Result;
+			}
+		}
+	}
+
+	FToolResult Total;
+	Total.Data = MakeShared<FJsonObject>();
+	TArray<TSharedPtr<FJsonValue>> Reports;
+	TArray<FString> Done;
+	for (const FPart& Part : Parts)
+	{
+		for (const FString& Asset : Part.Assets)
+		{
+			FToolResult Result = ApplyOne(ArgumentsFor(Part, Asset));
+			if (Result.bIsError)
+			{
+				Result.ErrorMessage = FString::Printf(TEXT("%s: %s (changed already: %s)"), *Asset, *Result.ErrorMessage,
+					Done.IsEmpty() ? TEXT("none") : *FString::Join(Done, TEXT(", ")));
+				return Result;
+			}
+			Done.Add(Asset);
+			Reports.Add(MakeShared<FJsonValueObject>(Result.Data));
+			Total.Summary += FString::Printf(TEXT("%s%s: %s"), Total.Summary.IsEmpty() ? TEXT("") : TEXT("\n"), *Asset, *Result.Summary);
+			for (const FString& Warning : Result.Warnings)
+			{
+				Total.Warnings.Add(Asset + TEXT(": ") + Warning);
+			}
+		}
+	}
+	Total.Data->SetArrayField(TEXT("assets"), Reports);
+	return Total;
+}
+
+FToolResult ClaireonTool_ApplyBlueprintDelta::ApplyOne(const TSharedPtr<FJsonObject>& Arguments)
 {
 	TSharedPtr<FJsonObject> Params;
 	FString SessionId;
@@ -504,6 +701,15 @@ FToolResult ClaireonTool_ApplyBlueprintDelta::Execute(const TSharedPtr<FJsonObje
 				MemberError = FString::Printf(TEXT("remove_variables: no variable '%s' on this Blueprint"), *Name->AsString());
 			}
 		}
+	}
+
+	// An edit written for an older state of the graph would rewire what somebody changed since
+	FString Revision;
+	if (MemberError.IsEmpty() && Params->TryGetStringField(TEXT("revision"), Revision) && !CreatedFunctions.Contains(Graph)
+		&& Revision != ClaireonBlueprintHelpers::GraphRevision(Graph))
+	{
+		MemberError = FString::Printf(TEXT("Graph '%s' has changed since revision %s was read, read it again (it is %s now)"),
+			*Graph->GetName(), *Revision, *ClaireonBlueprintHelpers::GraphRevision(Graph));
 	}
 
 	const UEdGraphSchema* Schema = MemberError.IsEmpty() ? Graph->GetSchema() : nullptr;
@@ -818,6 +1024,14 @@ FToolResult ClaireonTool_ApplyBlueprintDelta::Execute(const TSharedPtr<FJsonObje
 			for (const FString& W : R.Warnings)
 			{
 				Warnings.Add(FString::Printf(TEXT("nodes[%d] '%s': %s"), NodeIdx, *LocalId, *W));
+			}
+			const UK2Node_CallFunction* CallNode = Cast<UK2Node_CallFunction>(R.Node);
+			if (CallNode && NodeParams->HasField(TEXT("script_line")) && !CallNode->GetTargetFunction())
+			{
+				CreatedNodesThisCall.Add(R.Node);
+				const UClass* Owner = CallNode->FunctionReference.GetMemberParentClass(CallNode->GetBlueprintClassFromNode());
+				return CancelAndError(FString::Printf(TEXT("nodes[%d]: function '%s' not found on '%s'"), NodeIdx,
+					*CallNode->GetFunctionName().ToString(), Owner ? *Owner->GetName() : *Blueprint->GetName()));
 			}
 
 			LocalIdMap.Add(LocalId, R.Node);
@@ -1269,6 +1483,29 @@ FToolResult ClaireonTool_ApplyBlueprintDelta::Execute(const TSharedPtr<FJsonObje
 		}
 	}
 
+	// Values of the class and its components, the same setter as bp_set_cdo_property
+	const TArray<TSharedPtr<FJsonValue>>* DefaultArray = nullptr;
+	int32 DefaultsSet = 0;
+	if (Ops->TryGetArrayField(TEXT("class_defaults"), DefaultArray))
+	{
+		ClaireonTool_SetBlueprintCDOProperty Setter;
+		for (const TSharedPtr<FJsonValue>& Value : *DefaultArray)
+		{
+			const TSharedPtr<FJsonObject> Entry = Value->AsObject();
+			const TSharedRef<FJsonObject> SetArguments = MakeShared<FJsonObject>();
+			SetArguments->SetStringField(TEXT("asset_path"), Blueprint->GetPathName());
+			SetArguments->SetStringField(TEXT("property_name"), Entry->GetStringField(TEXT("property")));
+			SetArguments->SetStringField(TEXT("value"), Entry->GetStringField(TEXT("value")));
+			const FToolResult Set = Setter.Execute(SetArguments);
+			if (Set.bIsError)
+			{
+				return CancelAndError(FString::Printf(TEXT("script line %d: property '%s': %s"), static_cast<int32>(Entry->GetNumberField(TEXT("script_line"))),
+					*Entry->GetStringField(TEXT("property")), *Set.ErrorMessage));
+			}
+			++DefaultsSet;
+		}
+	}
+
 	// Variables go last, nothing after this can fail and bring them back
 	if (RemovedVariables)
 	{
@@ -1290,6 +1527,15 @@ FToolResult ClaireonTool_ApplyBlueprintDelta::Execute(const TSharedPtr<FJsonObje
 	{
 		Data->Cursor.LastOperationStatus += FString::Printf(TEXT(", %d variable(s) and %d function(s) added, %d variable(s) removed"),
 			CreatedVariables.Num(), CreatedFunctions.Num(), RemovedVariables ? RemovedVariables->Num() : 0);
+	}
+	if (DefaultsSet > 0)
+	{
+		Data->Cursor.LastOperationStatus += FString::Printf(TEXT(", %d class default(s) set"), DefaultsSet);
+	}
+	if (!Data->CheckedOutBy.IsEmpty())
+	{
+		Warnings.Add(FString::Printf(TEXT("Checked out by %s, edits cannot be saved here"), *Data->CheckedOutBy));
+		Data->CheckedOutBy.Reset();
 	}
 
 	// Build response by reusing the bp session response builder -- we go through
@@ -1350,7 +1596,10 @@ FToolResult ClaireonTool_ApplyBlueprintDelta::Execute(const TSharedPtr<FJsonObje
 
 	bool bCompile = false;
 	Params->TryGetBoolField(TEXT("compile"), bCompile);
-	if (bCompile)
+	bool bSave = false;
+	Params->TryGetBoolField(TEXT("save"), bSave);
+	bool bCompiled = true;
+	if (bCompile || bSave)
 	{
 		// The edit is committed first, the compile is not part of the undo step
 		Transaction.Reset();
@@ -1387,8 +1636,17 @@ FToolResult ClaireonTool_ApplyBlueprintDelta::Execute(const TSharedPtr<FJsonObje
 		OutData->SetArrayField(TEXT("compile"), Problems);
 		Data->Cursor.LastOperationStatus += FString::Printf(TEXT(", compiled: %d error(s), %d warning(s)"),
 			CompilerLog.NumErrors, CompilerLog.NumWarnings);
-		OutData->SetStringField(TEXT("status"), Data->Cursor.LastOperationStatus);
+		bCompiled = CompilerLog.NumErrors == 0;
 	}
+	if (bSave)
+	{
+		FString SaveResult = TEXT("the Blueprint does not compile");
+		const bool bSaved = bCompiled && CompileAndSaveSession(Data, SaveResult, Warnings);
+		OutData->SetBoolField(TEXT("saved"), bSaved);
+		Data->Cursor.LastOperationStatus += bSaved ? FString(TEXT(", saved")) : TEXT(", NOT saved: ") + SaveResult;
+	}
+	OutData->SetStringField(TEXT("status"), Data->Cursor.LastOperationStatus);
+	OutData->SetStringField(TEXT("revision"), ClaireonBlueprintHelpers::GraphRevision(Graph));
 
 	FToolResult Result = MakeSuccessResult(OutData, Data->Cursor.LastOperationStatus);
 	Result.Warnings = Warnings;
@@ -1490,6 +1748,7 @@ bool ClaireonTool_ApplyBlueprintDelta::ParseScript(const FString& Script, const 
 {
 	TArray<TSharedPtr<FJsonValue>> Nodes;
 	TArray<TSharedPtr<FJsonValue>> PinDefaults;
+	TArray<TSharedPtr<FJsonValue>> ClassDefaults;
 	TArray<TSharedPtr<FJsonValue>> Connections;
 	TArray<TSharedPtr<FJsonValue>> Disconnects;
 	TArray<TSharedPtr<FJsonValue>> Removals;
@@ -1739,6 +1998,21 @@ bool ClaireonTool_ApplyBlueprintDelta::ParseScript(const FString& Script, const 
 			}
 		}
 
+		if (Command == TEXT("default"))
+		{
+			const int32 Assign = FindOutsideQuotes(Line, TEXT("="));
+			if (Assign == INDEX_NONE)
+			{
+				OutError = Where + TEXT(": expected 'default Name = value' or 'default Component.Name = value'");
+				return false;
+			}
+			TSharedPtr<FJsonObject> Entry = MakeShared<FJsonObject>();
+			Entry->SetStringField(TEXT("property"), Line.Mid(8, Assign - 8).TrimStartAndEnd());
+			Entry->SetStringField(TEXT("value"), Unquote(Line.Mid(Assign + 1).TrimStartAndEnd()));
+			Entry->SetNumberField(TEXT("script_line"), LineIdx + 1);
+			ClassDefaults.Add(MakeShared<FJsonValueObject>(Entry));
+			continue;
+		}
 		if (Command == TEXT("var"))
 		{
 			if (Words.Num() < 3)
@@ -2061,6 +2335,10 @@ bool ClaireonTool_ApplyBlueprintDelta::ParseScript(const FString& Script, const 
 
 	Ops.SetArrayField(TEXT("nodes"), Nodes);
 	Ops.SetArrayField(TEXT("pin_defaults"), PinDefaults);
+	if (!ClassDefaults.IsEmpty())
+	{
+		Ops.SetArrayField(TEXT("class_defaults"), ClassDefaults);
+	}
 	Ops.SetArrayField(TEXT("connections"), Connections);
 	Ops.SetArrayField(TEXT("disconnect"), Disconnects);
 	Ops.SetArrayField(TEXT("remove_nodes"), Removals);

@@ -584,6 +584,7 @@ IClaireonTool::FToolResult ClaireonTool_GetBlueprintGraph::Execute(const TShared
 			GraphObj->SetStringField(TEXT("outline"),
 				BuildGraphJsonSummary(Graph, DetailLevel, MaxNodes, AnchorGuid, TraversalDepth));
 			GraphObj->SetNumberField(TEXT("total_nodes_in_graph"), Graph->Nodes.Num());
+			GraphObj->SetStringField(TEXT("revision"), ClaireonBlueprintHelpers::GraphRevision(Graph));
 			if (bIncludeT3D)
 			{
 				GraphObj->SetStringField(TEXT("t3d"), BuildGraphT3DExport(Graph));
@@ -795,6 +796,7 @@ IClaireonTool::FToolResult ClaireonTool_GetBlueprintGraph::Execute(const TShared
 			GraphObj->SetStringField(TEXT("text"), BuildGraphText(Graph, NodesToProcess, DetailLevel == TEXT("full"), bIncludePinDefaults));
 			GraphObj->SetNumberField(TEXT("node_count"), NodesToProcess.Num());
 			GraphObj->SetNumberField(TEXT("total_nodes_in_graph"), Graph->Nodes.Num());
+			GraphObj->SetStringField(TEXT("revision"), ClaireonBlueprintHelpers::GraphRevision(Graph));
 			if (TotalFiltered != NodesToProcess.Num())
 			{
 				GraphObj->SetNumberField(TEXT("total_filtered"), TotalFiltered);
@@ -1089,6 +1091,7 @@ IClaireonTool::FToolResult ClaireonTool_GetBlueprintGraph::Execute(const TShared
 		GraphObj->SetArrayField(TEXT("connections"), ConnectionsArray);
 		GraphObj->SetNumberField(TEXT("connection_count"), ConnectionsArray.Num());
 		GraphObj->SetNumberField(TEXT("total_nodes_in_graph"), Graph->Nodes.Num());
+		GraphObj->SetStringField(TEXT("revision"), ClaireonBlueprintHelpers::GraphRevision(Graph));
 		GraphObj->SetNumberField(TEXT("total_filtered"), TotalFiltered);
 
 		if (bIncludeT3D)

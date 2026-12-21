@@ -112,7 +112,7 @@ TSharedPtr<FJsonObject> ClaireonBlueprintGraphTool_RemovePin::GetInputSchema() c
     Builder.AddString(TEXT("node_guid"), TEXT("GUID of the node that owns the pin."), true);
     Builder.AddString(TEXT("pin_name"), TEXT("Name of the pin to remove (alternative to pin_index)."), false);
     Builder.AddInteger(TEXT("pin_index"), TEXT("Index into the node's dynamic/removable pins (alternative to pin_name)."), false);
-    Builder.AddString(TEXT("response_mode"), TEXT("Response verbosity: 'full' | 'changed' | 'status' (default 'changed')."));
+    Builder.AddString(TEXT("response_mode"), TEXT("Response verbosity: 'full' | 'changed' | 'status' (default 'status')."));
     return Builder.Build();
 }
 

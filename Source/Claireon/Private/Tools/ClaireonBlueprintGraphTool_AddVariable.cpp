@@ -129,7 +129,7 @@ TSharedPtr<FJsonObject> ClaireonBlueprintGraphTool_AddVariable::GetInputSchema()
         TEXT("Optional OnRep handler function name. Defaults to OnRep_<VariableName> when replication='RepNotify'. Ignored for other replication modes."));
     Builder.AddString(TEXT("replication_condition"),
         TEXT("Optional ELifetimeCondition name (used when replication='RepNotify')."));
-    Builder.AddString(TEXT("response_mode"), TEXT("Response verbosity: 'full' | 'changed' | 'status' (default 'changed')."));
+    Builder.AddString(TEXT("response_mode"), TEXT("Response verbosity: 'full' | 'changed' | 'status' (default 'status')."));
     return Builder.Build();
 }
 

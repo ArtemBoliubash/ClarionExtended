@@ -110,7 +110,7 @@ TArray<FString> ClaireonTool_SearchTools::GetSearchKeywords() const
 
 FString ClaireonTool_SearchTools::GetDescription() const
 {
-	return TEXT("Search and inspect Claireon tools. Pass `tool_name=\"<name>\"` for that tool's exact input schema, "
+	return TEXT("Search and inspect Claireon tools. Pass `tool_name=\"<name>\"` for that tool's parameters (detail=\"full\" adds the JSON schema), "
 		"parameter tooltips, and example usage -- always do this before invoking a non-trivial tool. "
 		"Otherwise `query` returns a rank-ordered tools[] list (bm25 + semantic, with abbreviation "
 		"expansion: 'bp', 'dt'); narrow with `category`. Stateless and read-only. Tools listed here run "
@@ -516,6 +516,50 @@ IClaireonTool::FToolResult ClaireonTool_SearchTools::Execute(const TSharedPtr<FJ
 
 		TSharedPtr<FJsonObject> ToolObj = MakeShared<FJsonObject>();
 		ToolObj->SetStringField(TEXT("name"), Tool->GetName());
+		// The schema says every description twice, a line per parameter is enough to call the tool
+		if (Detail != TEXT("full"))
+		{
+			const TSharedPtr<FJsonObject> Schema = Tool->GetInputSchema();
+			FString Text = FClaireonXmlFormatter::GenerateTypeSignature(Tool->GetName(), Schema) + TEXT("\n") + Tool->GetDescription() + TEXT("\n");
+			const TSharedPtr<FJsonObject>* Parameters = nullptr;
+			if (Schema.IsValid() && Schema->TryGetObjectField(TEXT("properties"), Parameters))
+			{
+				const bool bHasScript = (*Parameters)->HasField(TEXT("script"));
+				for (const auto& Pair : (*Parameters)->Values)
+				{
+					const TSharedPtr<FJsonObject>* Parameter = nullptr;
+					FString Description;
+					FString Type;
+					if (!Pair.Value->TryGetObject(Parameter))
+					{
+						continue;
+					}
+					(*Parameter)->TryGetStringField(TEXT("description"), Description);
+					(*Parameter)->TryGetStringField(TEXT("type"), Type);
+					const FString Name(*Pair.Key);
+					// The script does all the JSON arrays do
+					if (bHasScript && Type == TEXT("array"))
+					{
+						continue;
+					}
+					if (Name != TEXT("script") && Description.Len() > 240)
+					{
+						const int32 Stop = Description.Left(240).Find(TEXT(". "), ESearchCase::CaseSensitive, ESearchDir::FromEnd);
+						Description = Stop == INDEX_NONE ? Description.Left(240) + TEXT("...") : Description.Left(Stop + 1);
+					}
+					Text += FString::Printf(TEXT("- %s: %s\n"), *Name, *Description);
+				}
+			}
+			if (const FString Example = Tool->GetExampleUsage(); !Example.IsEmpty())
+			{
+				Text += TEXT("Example: ") + Example + TEXT("\n");
+			}
+			ToolObj->SetStringField(TEXT("text"), Text);
+			TSharedPtr<FJsonObject> ShortData = MakeShared<FJsonObject>();
+			ShortData->SetBoolField(TEXT("deep_inspect"), true);
+			ShortData->SetObjectField(TEXT("tool"), ToolObj);
+			return MakeSuccessResult(ShortData, Text);
+		}
 		ToolObj->SetStringField(TEXT("category"), Tool->GetCategory());
 		ToolObj->SetStringField(TEXT("description"), Tool->GetDescription());
 		ToolObj->SetStringField(TEXT("brief_description"), Tool->GetBriefDescription());

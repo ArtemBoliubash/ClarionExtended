@@ -8,6 +8,7 @@
 
 #if WITH_DEV_AUTOMATION_TESTS && WITH_EDITOR
 
+#include "ClaireonBlueprintHelpers.h"
 #include "ClaireonModule.h"
 #include "ClaireonServer.h"
 #include "Tools/IClaireonTool.h"
@@ -23,6 +24,9 @@
 #include "EdGraphSchema_K2.h"
 #include "Editor.h"
 #include "Engine/Blueprint.h"
+#include "GameFramework/Actor.h"
+#include "HAL/FileManager.h"
+#include "HAL/PlatformFileManager.h"
 #include "K2Node_CallFunction.h"
 #include "K2Node_CustomEvent.h"
 #include "K2Node_Event.h"
@@ -685,6 +689,248 @@ bool FClarionReadExpressionsTest::RunTest(const FString& Parameters)
 			TestTrue(TEXT("The new one is there"), ReadText().Contains(TEXT("Condition <- Dead")));
 		}
 	}
+	return true;
+}
+
+IMPLEMENT_CUSTOM_SIMPLE_AUTOMATION_TEST(FClarionErrorCodesTest, FClarionExtendedTestBase, "ClarionExtended.Script.ErrorCodes",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FClarionErrorCodesTest::RunTest(const FString& Parameters)
+{
+	ON_SCOPE_EXIT { Cleanup(); };
+	if (!MakeBlueprint() || !ApplyOk(TEXT("var Health real default_value=10\nx = event Go\np = PrintString\nx -> p")))
+	{
+		return false;
+	}
+	const FString Before = ReadText();
+	const TPair<const TCHAR*, const TCHAR*> Cases[] = {
+		{ TEXT("b = Branch\nb.Nope = 1"), TEXT("[unknown-pin] script line 2") },
+		{ TEXT("b = Branch\nb -> Nowhere"), TEXT("[unknown-node] script line 2") },
+		{ TEXT("b = Branch\nk = KismetSystemLibrary.NoSuchThing"), TEXT("[unknown-function] script line 2") },
+		{ TEXT("delvar Nope"), TEXT("[unknown-variable]") },
+		{ TEXT("s = GetActorLocation\nb = Branch\ns.ReturnValue -> b.Condition"), TEXT("[bad-link] script line 3") },
+		{ TEXT("event Bad():\n    Delay(1"), TEXT("[syntax] script line 2") },
+		{ TEXT("default NoProperty = 1"), TEXT("[bad-default] script line 1") },
+	};
+	for (const TPair<const TCHAR*, const TCHAR*>& Case : Cases)
+	{
+		const IClaireonTool::FToolResult Result = Apply(Case.Key);
+		TestTrue(FString::Printf(TEXT("%s: %s"), Case.Value, *Result.ErrorMessage), Result.bIsError && Result.ErrorMessage.StartsWith(Case.Value));
+	}
+	TestEqual(TEXT("Failed scripts change nothing"), ReadText(), Before);
+	return true;
+}
+
+IMPLEMENT_CUSTOM_SIMPLE_AUTOMATION_TEST(FClarionRevisionTest, FClarionExtendedTestBase, "ClarionExtended.Script.Revision",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FClarionRevisionTest::RunTest(const FString& Parameters)
+{
+	ON_SCOPE_EXIT { Cleanup(); };
+	if (!MakeBlueprint())
+	{
+		return false;
+	}
+	const auto Edit = [this](const TCHAR* Script, const FString& Revision)
+	{
+		const TSharedRef<FJsonObject> Args = MakeShared<FJsonObject>();
+		Args->SetStringField(TEXT("asset_path"), AssetPath);
+		Args->SetStringField(TEXT("script"), Script);
+		if (!Revision.IsEmpty())
+		{
+			Args->SetStringField(TEXT("revision"), Revision);
+		}
+		return Call(TEXT("bp_apply_delta"), Args);
+	};
+	const IClaireonTool::FToolResult First = Edit(TEXT("p = PrintString"), FString());
+	if (!TestFalse(TEXT("First edit: ") + First.ErrorMessage, First.bIsError))
+	{
+		return false;
+	}
+	const FString Old = First.Data->GetStringField(TEXT("revision"));
+	const TSharedRef<FJsonObject> ReadArgs = MakeShared<FJsonObject>();
+	ReadArgs->SetStringField(TEXT("asset_path"), AssetPath);
+	ReadArgs->SetStringField(TEXT("graph_name"), TEXT("EventGraph"));
+	const IClaireonTool::FToolResult Read = Call(TEXT("bp_get_graph"), ReadArgs);
+	TestEqual(TEXT("A read gives the same revision"), Read.Data->GetArrayField(TEXT("graphs"))[0]->AsObject()->GetStringField(TEXT("revision")), Old);
+
+	// Somebody changes a value by hand
+	FindNode<UK2Node_CallFunction>(TEXT("Print String"))->FindPinChecked(TEXT("InString"))->DefaultValue = TEXT("By hand");
+	const IClaireonTool::FToolResult Stale = Edit(TEXT("d = Delay"), Old);
+	TestTrue(TEXT("An old revision is refused: ") + Stale.ErrorMessage, Stale.bIsError && Stale.ErrorMessage.StartsWith(TEXT("[stale-graph]")));
+	const IClaireonTool::FToolResult Fresh = Edit(TEXT("d = Delay"), ClaireonBlueprintHelpers::GraphRevision(EventGraph()));
+	TestFalse(TEXT("The current one is accepted: ") + Fresh.ErrorMessage, Fresh.bIsError);
+	return true;
+}
+
+IMPLEMENT_CUSTOM_SIMPLE_AUTOMATION_TEST(FClarionManyAssetsTest, FClarionExtendedTestBase, "ClarionExtended.Script.ManyAssets",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FClarionManyAssetsTest::RunTest(const FString& Parameters)
+{
+	// Two Blueprints, AssetPath switches between them
+	const auto Use = [this](const TCHAR* Suffix)
+	{
+		AssetPath = TEXT("/Game/__MCPTests/Auto/BP_Many") + FString(Suffix);
+	};
+	ON_SCOPE_EXIT
+	{
+		for (const TCHAR* Suffix : { TEXT("A"), TEXT("B") })
+		{
+			Use(Suffix);
+			Cleanup();
+		}
+	};
+	TArray<UBlueprint*> Made;
+	for (const TCHAR* Suffix : { TEXT("A"), TEXT("B") })
+	{
+		Use(Suffix);
+		Cleanup();
+		const TSharedRef<FJsonObject> Args = MakeShared<FJsonObject>();
+		Args->SetStringField(TEXT("asset_path"), AssetPath);
+		Args->SetStringField(TEXT("parent_class"), TEXT("Actor"));
+		const IClaireonTool::FToolResult Created = Call(TEXT("bp_create"), Args);
+		if (!TestFalse(TEXT("bp_create: ") + Created.ErrorMessage, Created.bIsError))
+		{
+			return false;
+		}
+		TestTrue(TEXT("bp_create answers with a short status: ") + Created.Summary, Created.Summary.Len() < 300);
+		Made.Add(FindObject<UBlueprint>(nullptr, *(AssetPath + TEXT(".") + FPackageName::GetShortName(AssetPath))));
+	}
+	const auto Edit = [this](const TCHAR* Script)
+	{
+		const TSharedRef<FJsonObject> Args = MakeShared<FJsonObject>();
+		Args->SetStringField(TEXT("script"), Script);
+		Args->SetBoolField(TEXT("compile"), true);
+		return Call(TEXT("bp_apply_delta"), Args);
+	};
+	const auto NodeCount = [&Made](int32 Index) { return FBlueprintEditorUtils::FindEventGraph(Made[Index])->Nodes.Num(); };
+
+	const IClaireonTool::FToolResult Wrong = Edit(TEXT("asset /Game/__MCPTests/Auto/BP_ManyA\np = PrintString\nasset /Game/__MCPTests/Auto/BP_ManyB\nq = Delay\nq.Nope = 1"));
+	TestTrue(TEXT("The line number counts the whole script: ") + Wrong.ErrorMessage, Wrong.bIsError && Wrong.ErrorMessage.Contains(TEXT("script line 5")));
+	TestEqual(TEXT("A mistake in the second asset leaves the first alone"), NodeCount(0), 0);
+
+	const IClaireonTool::FToolResult Right = Edit(TEXT("asset /Game/__MCPTests/Auto/BP_ManyA, /Game/__MCPTests/Auto/BP_ManyB\ndefault InitialLifeSpan = 7\np = PrintString\nasset /Game/__MCPTests/Auto/BP_ManyB\nq = Delay"));
+	if (TestFalse(TEXT("Both are edited: ") + Right.ErrorMessage, Right.bIsError))
+	{
+		TestEqual(TEXT("Nodes in A"), NodeCount(0), 1);
+		TestEqual(TEXT("Nodes in B"), NodeCount(1), 2);
+		for (const UBlueprint* Each : Made)
+		{
+			TestEqual(TEXT("Class default"), Each->GeneratedClass->GetDefaultObject<AActor>()->InitialLifeSpan, 7.0f);
+		}
+	}
+	return true;
+}
+
+IMPLEMENT_CUSTOM_SIMPLE_AUTOMATION_TEST(FClarionSaveTest, FClarionExtendedTestBase, "ClarionExtended.Script.Save",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FClarionSaveTest::RunTest(const FString& Parameters)
+{
+	if (!MakeBlueprint())
+	{
+		return false;
+	}
+	const FString FileName = FPackageName::LongPackageNameToFilename(AssetPath, FPackageName::GetAssetPackageExtension());
+	ON_SCOPE_EXIT
+	{
+		FPlatformFileManager::Get().GetPlatformFile().SetReadOnly(*FileName, false);
+		Cleanup();
+		IFileManager::Get().Delete(*FileName, /*RequireExists=*/false, /*EvenReadOnly=*/true);
+	};
+	const auto Save = [this](const TCHAR* Script)
+	{
+		const TSharedRef<FJsonObject> Args = MakeShared<FJsonObject>();
+		Args->SetStringField(TEXT("asset_path"), AssetPath);
+		Args->SetStringField(TEXT("script"), Script);
+		Args->SetBoolField(TEXT("save"), true);
+		return Call(TEXT("bp_apply_delta"), Args);
+	};
+	const IClaireonTool::FToolResult First = Save(TEXT("p = PrintString"));
+	TestTrue(TEXT("Saved: ") + First.Summary + First.ErrorMessage, !First.bIsError && First.Data->GetBoolField(TEXT("saved")) && IFileManager::Get().FileExists(*FileName));
+	TestFalse(TEXT("The package is clean"), Blueprint->GetPackage()->IsDirty());
+
+	// A read-only file nobody can check out, the edit stays and the answer says why it is not saved
+	FPlatformFileManager::Get().GetPlatformFile().SetReadOnly(*FileName, true);
+	const IClaireonTool::FToolResult Second = Save(TEXT("d = Delay"));
+	TestTrue(TEXT("Not saved: ") + Second.Summary, !Second.bIsError && !Second.Data->GetBoolField(TEXT("saved")) && Second.Summary.Contains(TEXT("NOT saved")));
+	TestEqual(TEXT("The edit itself is there"), EventGraph()->Nodes.Num(), 2);
+	return true;
+}
+
+IMPLEMENT_CUSTOM_SIMPLE_AUTOMATION_TEST(FClarionReadInPIETest, FClarionExtendedTestBase, "ClarionExtended.Read.WhilePlaying",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FClarionReadInPIETest::RunTest(const FString& Parameters)
+{
+	FClaireonServer* Server = FModuleManager::GetModuleChecked<FClaireonModule>(TEXT("Claireon")).GetServer();
+	for (const TCHAR* Name : { TEXT("python_execute"), TEXT("bp_get_graph"), TEXT("bp_inspect_node"), TEXT("bp_list_graphs"), TEXT("bp_get_state"), TEXT("bp_search"),
+		TEXT("bp_get_properties"), TEXT("bp_get_component_details"), TEXT("behaviortree_inspect"), TEXT("level_sequence_inspect"), TEXT("uobject_inspect"), TEXT("log_tail") })
+	{
+		const TSharedPtr<IClaireonTool> Tool = Server->FindTool(Name);
+		if (TestNotNull(Name, Tool.Get()))
+		{
+			TestFalse(FString::Printf(TEXT("%s is refused while the game runs"), Name), Tool->RequiresNoPIE());
+		}
+	}
+	return true;
+}
+
+IMPLEMENT_CUSTOM_SIMPLE_AUTOMATION_TEST(FClarionPythonStateTest, FClarionExtendedTestBase, "ClarionExtended.Tools.PythonState",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FClarionPythonStateTest::RunTest(const FString& Parameters)
+{
+	const auto Run = [this](const TCHAR* Code)
+	{
+		const TSharedRef<FJsonObject> Args = MakeShared<FJsonObject>();
+		Args->SetStringField(TEXT("code"), Code);
+		Args->SetBoolField(TEXT("quiet"), true);
+		return Call(TEXT("python_execute"), Args);
+	};
+	Run(TEXT("import math\nclarion_values = {'a': [1, 2]}\nclarion_actor_class = [unreal.Vector(1, 2, 3)]\ndef clarion_twice(x):\n    return math.floor(x) * 2"));
+	const IClaireonTool::FToolResult Next = Run(TEXT("print('sum', sum(clarion_values['a']) + clarion_twice(4.5), 'clarion_actor_class' in globals())"));
+	TestTrue(TEXT("Plain values, imports and functions stay, Unreal ones do not: ") + Next.Logs, Next.Logs.Contains(TEXT("sum 11 False")));
+	Run(TEXT("del clarion_values, clarion_twice"));
+	return true;
+}
+
+IMPLEMENT_CUSTOM_SIMPLE_AUTOMATION_TEST(FClarionToolHelpTest, FClarionExtendedTestBase, "ClarionExtended.Tools.ShortHelp",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FClarionToolHelpTest::RunTest(const FString& Parameters)
+{
+	const auto Help = [this](const TCHAR* Tool)
+	{
+		const TSharedRef<FJsonObject> Args = MakeShared<FJsonObject>();
+		Args->SetStringField(TEXT("tool_name"), Tool);
+		return Call(TEXT("tool_search"), Args).Data->GetObjectField(TEXT("tool"))->GetStringField(TEXT("text"));
+	};
+	const FString Read = Help(TEXT("bp_get_graph"));
+	TestTrue(FString::Printf(TEXT("bp_get_graph help is short: %d"), Read.Len()), Read.Len() < 6000 && Read.Contains(TEXT("- event:")));
+	const FString Edit = Help(TEXT("bp_apply_delta"));
+	TestTrue(TEXT("The script syntax is there in full, the arrays are not"), Edit.Contains(TEXT("asset /Game/A")) && !Edit.Contains(TEXT("- pin_defaults:")));
+	return true;
+}
+
+IMPLEMENT_CUSTOM_SIMPLE_AUTOMATION_TEST(FClarionInspectTest, FClarionExtendedTestBase, "ClarionExtended.Tools.InspectAndSaveGame",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FClarionInspectTest::RunTest(const FString& Parameters)
+{
+	ON_SCOPE_EXIT { Cleanup(); };
+	if (!MakeBlueprint() || !ApplyOk(TEXT("var Kept int save_game=true default_value=4\nvar Other int")))
+	{
+		return false;
+	}
+	const auto IsSaved = [this](const TCHAR* Name) { return (Blueprint->GeneratedClass->FindPropertyByName(Name)->PropertyFlags & CPF_SaveGame) != 0; };
+	TestTrue(TEXT("save_game=true in a script"), IsSaved(TEXT("Kept")) && !IsSaved(TEXT("Other")));
+	const TSharedRef<FJsonObject> Args = MakeShared<FJsonObject>();
+	Args->SetStringField(TEXT("asset_path"), AssetPath);
+	Args->SetStringField(TEXT("variable_name"), TEXT("Other"));
+	Args->SetBoolField(TEXT("save_game"), true);
+	const IClaireonTool::FToolResult Set = Call(TEXT("bp_set_variable_properties"), Args);
+	ApplyOk(TEXT("p = PrintString"));
+	TestTrue(TEXT("save_game on an old variable ") + Set.ErrorMessage, IsSaved(TEXT("Other")));
+
+	const TSharedRef<FJsonObject> InspectArgs = MakeShared<FJsonObject>();
+	InspectArgs->SetStringField(TEXT("object_path"), Blueprint->GeneratedClass->GetDefaultObject()->GetPathName());
+	InspectArgs->SetStringField(TEXT("filter"), TEXT("kept"));
+	const IClaireonTool::FToolResult Inspected = Call(TEXT("uobject_inspect"), InspectArgs);
+	TestEqual(TEXT("A filter ignores case and gives values"), Inspected.Data->GetStringField(TEXT("text")), FString(TEXT("Kept = 4\n")));
 	return true;
 }
 

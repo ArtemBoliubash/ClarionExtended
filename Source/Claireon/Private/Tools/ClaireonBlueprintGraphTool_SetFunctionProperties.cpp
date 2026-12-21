@@ -670,7 +670,7 @@ TSharedPtr<FJsonObject> ClaireonBlueprintGraphTool_SetFunctionProperties::GetInp
 	Builder.AddString(TEXT("tooltip"), TEXT("Optional tooltip text."));
 	Builder.AddString(TEXT("access_specifier"), TEXT("Optional: 'Public' | 'Protected' | 'Private'."));
 	Builder.AddString(TEXT("is_network_call"), TEXT("Optional: 'None' | 'Server' | 'Client' | 'NetMulticast'. 'None' clears all five net bits including FUNC_NetReliable."));
-	Builder.AddString(TEXT("response_mode"), TEXT("Response verbosity: 'full' | 'changed' | 'status' (default 'changed')."));
+	Builder.AddString(TEXT("response_mode"), TEXT("Response verbosity: 'full' | 'changed' | 'status' (default 'status')."));
 	return Builder.Build();
 }
 

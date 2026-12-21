@@ -114,7 +114,7 @@ TSharedPtr<FJsonObject> ClaireonBlueprintGraphTool_MoveNode::GetInputSchema() co
     Builder.AddNumber(TEXT("position_x"), TEXT("New X coordinate. Required together with position_y unless a position={x,y} object is supplied; the object wins when both forms are present."));
     Builder.AddNumber(TEXT("position_y"), TEXT("New Y coordinate. Required together with position_x unless a position={x,y} object is supplied."));
     Builder.AddObject(TEXT("position"), TEXT("{x,y} position object; alternative to position_x/position_y. Must contain BOTH x and y when present -- a partial object is an error, never a zero-default. Wins over the scalar form when both are supplied."));
-    Builder.AddString(TEXT("response_mode"), TEXT("Response verbosity: 'full' | 'changed' | 'status' (default 'changed')."));
+    Builder.AddString(TEXT("response_mode"), TEXT("Response verbosity: 'full' | 'changed' | 'status' (default 'status')."));
     return Builder.Build();
 }
 

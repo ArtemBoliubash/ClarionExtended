@@ -112,7 +112,7 @@ TSharedPtr<FJsonObject> ClaireonBlueprintGraphTool_AddComponent::GetInputSchema(
     Builder.AddString(TEXT("component_class"), TEXT("Component class path (e.g. /Script/Engine.StaticMeshComponent)."), true);
     Builder.AddString(TEXT("component_name"), TEXT("Name for the new component."), true);
     Builder.AddString(TEXT("parent_name"), TEXT("Optional parent component name; defaults to root. 'parent_component' is accepted as a back-compat alias. Errors if the named parent is not found (the component is never silently rooted)."));
-    Builder.AddString(TEXT("response_mode"), TEXT("Response verbosity: 'full' | 'changed' | 'status' (default 'changed')."));
+    Builder.AddString(TEXT("response_mode"), TEXT("Response verbosity: 'full' | 'changed' | 'status' (default 'status')."));
     return Builder.Build();
 }
 

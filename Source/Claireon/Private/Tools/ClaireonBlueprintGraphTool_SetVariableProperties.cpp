@@ -118,6 +118,7 @@ TSharedPtr<FJsonObject> ClaireonBlueprintGraphTool_SetVariableProperties::GetInp
     Builder.AddString(TEXT("replication_condition"), TEXT("ELifetimeCondition name (used when replication='RepNotify')."));
     Builder.AddObject(TEXT("metadata"), TEXT("Map of metadata key -> string value."));
 
+    Builder.AddBoolean(TEXT("save_game"), TEXT("Whether the variable goes into save games, the SaveGame flag."));
     // flags[] and clear_flags[] are string arrays; inject directly.
     {
         TSharedPtr<FJsonObject> FlagsProp = MakeShared<FJsonObject>();
@@ -138,7 +139,7 @@ TSharedPtr<FJsonObject> ClaireonBlueprintGraphTool_SetVariableProperties::GetInp
         Builder.Properties->SetObjectField(TEXT("clear_flags"), ClearProp);
     }
 
-    Builder.AddString(TEXT("response_mode"), TEXT("Response verbosity: 'full' | 'changed' | 'status' (default 'changed')."));
+    Builder.AddString(TEXT("response_mode"), TEXT("Response verbosity: 'full' | 'changed' | 'status' (default 'status')."));
     return Builder.Build();
 }
 
@@ -151,6 +152,19 @@ FToolResult ClaireonBlueprintGraphTool_SetVariableProperties::Execute(const TSha
     if (!BeginSessionOp(Arguments, TEXT("set_variable_properties"), Params, SessionId, Data, Error))
     {
         return Error;
+    }
+    bool bSaveGame = false;
+    if (Params->TryGetBoolField(TEXT("save_game"), bSaveGame))
+    {
+        const TCHAR* Field = bSaveGame ? TEXT("flags") : TEXT("clear_flags");
+        TArray<TSharedPtr<FJsonValue>> Flags;
+        const TArray<TSharedPtr<FJsonValue>>* Given = nullptr;
+        if (Params->TryGetArrayField(Field, Given))
+        {
+            Flags = *Given;
+        }
+        Flags.Add(MakeShared<FJsonValueString>(TEXT("SaveGame")));
+        Params->SetArrayField(Field, Flags);
     }
 	UBlueprint* Blueprint = Data->Blueprint.Get();
 

@@ -362,7 +362,7 @@ namespace ClaireonExtractInternal
 		Builder.AddString(TEXT("anchor_node_guid"), TEXT("Walk outward from this node instead of listing node_guids. Pair with traversal_depth."), false);
 		Builder.AddNumber(TEXT("traversal_depth"), TEXT("Exec hops to walk out from anchor_node_guid (default 1). Reroutes are traversed but never selected."));
 		Builder.AddString(TEXT("new_name"), TEXT("Name for the extracted graph. Omitted means the engine's default name."), false);
-		Builder.AddString(TEXT("response_mode"), TEXT("Response verbosity: 'full' | 'changed' | 'status' (default 'changed')."));
+		Builder.AddString(TEXT("response_mode"), TEXT("Response verbosity: 'full' | 'changed' | 'status' (default 'status')."));
 		{
 			TSharedPtr<FJsonObject> GuidsProp = MakeShared<FJsonObject>();
 			GuidsProp->SetStringField(TEXT("type"), TEXT("array"));

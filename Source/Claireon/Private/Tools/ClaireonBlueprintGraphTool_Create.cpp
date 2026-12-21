@@ -315,12 +315,11 @@ FToolResult ClaireonBlueprintGraphTool_Create::Execute(const TSharedPtr<FJsonObj
 
 	UE_LOG(LogClaireon, Log, TEXT("[EditBlueprintGraph] Created session %s for new Blueprint %s"), *SessionId, *Blueprint->GetPathName());
 
-	Data->Cursor.LastOperationStatus = FString::Printf(TEXT("Created new Blueprint %s with parent class %s"), *AssetPath, *ParentClassName);
+	Data->Cursor.LastOperationStatus = FString::Printf(TEXT("Created new Blueprint %s with parent class %s. Session ID: %s\n"), *AssetPath, *ParentClassName, *SessionId);
 
-	// "create" always returns the full state regardless of response_mode so the
-	// caller can parse the newly-minted Session ID out of the response (mirrors
-	// Operation_Open behavior).
-	Data->ResponseMode = TEXT("full");
+	// The node list only on request, session_id is in the data
+	Data->ResponseMode = TEXT("status");
+	Params->TryGetStringField(TEXT("response_mode"), Data->ResponseMode);
 	Data->bSuppressOutput = false;
 
 	FToolResult CreateResult = BuildStateResponse(SessionId, Data);

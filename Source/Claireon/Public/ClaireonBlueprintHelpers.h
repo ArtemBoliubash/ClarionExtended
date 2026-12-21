@@ -244,6 +244,9 @@ struct FBlueprintEditToolData
 	// Stale-to-current GUID corrections from FindNodeByGuid, returned so clients can update references.
 	TMap<FGuid, FGuid> GuidCorrections;
 
+	/** Who else has the asset checked out, told once after the session opens */
+	FString CheckedOutBy;
+
 	// Consecutive asset_path calls; explicit session_id resets the count.
 	// Session hints fire at calls 6, 11, 16, and so on.
 	int32 ConsecutiveAssetPathCalls = 0;
@@ -756,6 +759,9 @@ namespace ClaireonBlueprintHelpers
 
 	/** Remember the links of every node of Graph, kept as they are unless bReplace */
 	void RememberGraphState(class UEdGraph* Graph, bool bReplace);
+
+	/** Short hash of the nodes, links and input values of Graph. Positions do not count */
+	FString GraphRevision(const class UEdGraph* Graph);
 
 	/** Nodes added or rewired since RememberGraphState, false when Graph has no remembered state */
 	bool FindChangedNodes(class UEdGraph* Graph, TArray<class UEdGraphNode*>& OutChanged);

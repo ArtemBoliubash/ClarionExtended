@@ -95,12 +95,15 @@ Internal names are kept from Claireon: module `Claireon`, Python module `claireo
 ### Tokens
 - **`bp_get_graph` returns compact text** instead of JSON: one line per node, then its input sources, changed defaults and exec targets. Pure nodes are written inline as expressions. Graphs are 10-40 times shorter.
 - **`bp_inspect_node`** returns text by default too. The old output is available with `format=json`.
-- **Edit replies** from `bp_apply_delta` are a one-line status and the ids of the new nodes. `response_mode=changed` adds the changed nodes as text, at most 40.
+- **Edit replies** of all Blueprint tools are a one-line status, `bp_apply_delta` adds the ids of the new nodes. `response_mode=changed` adds the changed nodes as text, at most 40.
 - **Reading part of a graph:**
   - `event=` - one event or function with everything it runs;
   - `comment=` - one comment block only;
   - `anchor_node_guid` + `traversal_depth` - the neighbourhood of one node;
   - `changed_only=true` - only what changed since the last read.
+
+- **Reroute knots and unchanged call arguments** are left out of the text, `node_detail_level=full` shows them.
+- **`tool_search(tool_name=...)`** answers with one line per parameter instead of the JSON schema (`detail=full` still gives it), 2-3 times shorter.
 
 ### Speed
 - **No ~280 ms wait** on every call. The editor throttled its frame rate in the background, and each request waited for the next tick.
@@ -116,6 +119,9 @@ Internal names are kept from Claireon: module `Claireon`, Python module `claireo
   - aliases are understood (`DynamicCast`, `Switch`, class names without `K2Node_`);
   - a typo gets a "Did you mean" suggestion.
 - **Compile errors** name the node id in the same format as `bp_get_graph`.
+- **Python variables** stay between `python_execute` calls: plain values, functions and imports. Unreal objects are dropped so they cannot keep a map loaded.
+- **A file checked out by another user** is reported when the Blueprint is opened, not only on save.
+- **Reading works while Play In Editor runs:** graphs, properties, search and logs. Edits stay blocked.
 - **`python_execute`** no longer breaks multiline strings in the sent code, and traceback line numbers match the code.
 - **No crash without rendering (`-nullrhi`):** under automation the plugin does not open asset editor windows.
 
@@ -203,7 +209,11 @@ del D16401A3
 - **Where statements go:** `event Name(Param: type):` starts an event, `after node.pin:` continues an existing chain, `body:` fills the function named by `graph_name`.
 - **Async nodes** (`AsyncLoadPrimaryAsset`, `ListenForGameplayMessages` and others) are created by name, with their dedicated node class where the engine has one.
 - Replacing an expression or cutting a link removes the pure nodes nothing reads any more.
-- An error names the script line and lists the valid pins or functions.
+- An error has a stable code and names the script line: `[unknown-pin] script line 12: ...`. The valid pins are listed.
+- `default Health = 50` and `default Mesh.CastShadow = false` set values of the class and its components.
+- `asset /Game/BP_A /Game/BP_B [graph=Name]` lines edit several Blueprints in one call. Every asset is checked first, so a mistake in one leaves all as they were.
+- `save=True` compiles and saves. A read-only file is checked out from source control first; if another user holds it, the reply says who.
+- `revision` (from `bp_get_graph` or the last edit) makes the edit fail with `[stale-graph]` if the graph changed in between.
 - New nodes are laid out in place, no separate `bp_format` needed.
 - `dry_run=True` checks the script and changes nothing.
 - `compile=True` compiles right away, errors come with node ids.
@@ -222,10 +232,18 @@ del D16401A3
   EventGraph BB7E45D9 Get AttackCooldown
 ```
 
+- Director Blueprints of level sequences are searched too.
 - `assets_only=true` - only the list of Blueprints and match counts.
 - `asset_path` - search one Blueprint.
 - `path_filter` - search one folder.
 - `Nodes("Name")` / AND / OR / NOT syntax, the `functions`/`macros`/`properties` filters and `engine=true` use the standard Find in Blueprints.
+
+## Other tools
+
+- `level_sequence_inspect` shows the arguments of event keys.
+- `uobject_inspect` with a `filter` returns `Name = value` lines.
+- `save_game=true` in a script `var` line or in `bp_set_variable_properties` sets the SaveGame flag.
+- `bp_get_properties(include_inherited=true)` lists components with the inherited ones marked.
 
 ## Console commands
 

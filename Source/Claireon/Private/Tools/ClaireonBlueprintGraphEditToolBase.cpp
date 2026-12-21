@@ -149,7 +149,8 @@ bool ClaireonBlueprintGraphEditToolBase::CompileAndSaveSession(
 
 	UE_LOG(LogClaireon, Log, TEXT("%s Compiling Blueprint before save"),
 		*BPEditBase_SaveLogPrefix(Blueprint, TEXT("compile")));
-	FKismetEditorUtilities::CompileBlueprint(Blueprint, EBlueprintCompileOptions::SkipGarbageCollection);
+	// The save on compile setting would save before the file is checked out
+	FKismetEditorUtilities::CompileBlueprint(Blueprint, EBlueprintCompileOptions::SkipGarbageCollection | EBlueprintCompileOptions::SkipSave);
 
 	Package->SetIsExternallyReferenceable(true);
 	Package->MarkPackageDirty();
@@ -160,6 +161,10 @@ bool ClaireonBlueprintGraphEditToolBase::CompileAndSaveSession(
 	UE_LOG(LogClaireon, Log, TEXT("%s Attempting to save to %s"),
 		*BPEditBase_SaveLogPrefix(Blueprint, TEXT("save")), *PackageFileName);
 
+	if (!ClaireonAssetUtils::MakeWritable(PackageFileName, OutSavedPathOrError))
+	{
+		return false;
+	}
 	if (ClaireonSafeExec::DidLastExecutionCrash())
 	{
 		OutSavedPathOrError = TEXT("Save blocked: editor state may be corrupted after a previous crash. Restart the editor.");
@@ -285,6 +290,11 @@ FToolResult ClaireonBlueprintGraphEditToolBase::BuildStateResponse(const FString
 				*Pair.Key.ToString(), *Pair.Value.ToString());
 		}
 		Data->GuidCorrections.Empty();
+	}
+	if (!Data->CheckedOutBy.IsEmpty())
+	{
+		GuidCorrectionNote += FString::Printf(TEXT("\n\nChecked out by %s, edits cannot be saved here."), *Data->CheckedOutBy);
+		Data->CheckedOutBy.Reset();
 	}
 
 	// =========================================================================
@@ -787,6 +797,7 @@ void ClaireonBlueprintGraphEditToolBase::InitToolDataForSession(const FString& S
 	// What changes from here on is what bp_format lays out
 	if (IsValid(Blueprint))
 	{
+		NewData.CheckedOutBy = ClaireonAssetUtils::CheckedOutBy(Blueprint->GetPackage());
 		TArray<UEdGraph*> Graphs;
 		Blueprint->GetAllGraphs(Graphs);
 		for (UEdGraph* Each : Graphs)
@@ -841,7 +852,7 @@ bool ClaireonBlueprintGraphEditToolBase::BeginSessionOp(
 	bool bSuppressOutput = false;
 	Arguments->TryGetBoolField(TEXT("suppress_output"), bSuppressOutput);
 
-	FString ResponseMode = TEXT("changed");
+	FString ResponseMode = TEXT("status");
 	Arguments->TryGetStringField(TEXT("response_mode"), ResponseMode);
 	if (bSuppressOutput && !Arguments->HasField(TEXT("response_mode")))
 	{
@@ -1033,7 +1044,7 @@ bool ClaireonBlueprintGraphEditToolBase::BeginReadOnlySessionOp(
 
 	bool bSuppressOutput = false;
 	Arguments->TryGetBoolField(TEXT("suppress_output"), bSuppressOutput);
-	FString ResponseMode = TEXT("changed");
+	FString ResponseMode = TEXT("status");
 	Arguments->TryGetStringField(TEXT("response_mode"), ResponseMode);
 	if (bSuppressOutput && !Arguments->HasField(TEXT("response_mode")))
 	{

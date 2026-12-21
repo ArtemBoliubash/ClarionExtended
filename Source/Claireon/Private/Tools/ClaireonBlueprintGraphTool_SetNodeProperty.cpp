@@ -47,7 +47,7 @@ TSharedPtr<FJsonObject> ClaireonBlueprintGraphTool_SetNodeProperty::GetInputSche
 	Builder.AddString(TEXT("property_value"), TEXT("New value as a string (ImportText_Direct format)."), true);
 	Builder.AddString(TEXT("property_path"), TEXT("Optional dot-separated path for nested struct/array access; the final segment is taken from property_name (e.g. property_path='StructType' with property_name='Struct')."), false);
 	Builder.AddBoolean(TEXT("reconstruct"), TEXT("Call ReconstructNode() after the write so dynamic pins refresh. Default true."));
-	Builder.AddString(TEXT("response_mode"), TEXT("Response verbosity: 'full' | 'changed' | 'status' (default 'changed')."));
+	Builder.AddString(TEXT("response_mode"), TEXT("Response verbosity: 'full' | 'changed' | 'status' (default 'status')."));
 	return Builder.Build();
 }
 

@@ -37,6 +37,12 @@ public:
 	FToolResult Execute(const TSharedPtr<FJsonObject>& Arguments) override;
 
 private:
+	/** Edits one graph of one Blueprint */
+	FToolResult ApplyOne(const TSharedPtr<FJsonObject>& Arguments);
+	/** Runs a script with 'asset' lines. Every asset is checked first, so a mistake in one leaves all as they were */
+	FToolResult ApplyMany(const TSharedPtr<FJsonObject>& Arguments, const FString& Script);
+	/** Puts a stable code in front of an error, as in [unknown-pin] */
+	static FString WithCode(const FString& Message);
 	/** Appends the edits of a text script to the op arrays of Ops. The variables and functions are read first and on their own, without a graph */
 	static bool ParseScript(const FString& Script, const UBlueprint* Blueprint, const UEdGraph* Graph, FJsonObject& Ops, FString& OutError);
 	/** Splits "node.pin" into its parts, Pin gets DefaultPin when the text names no pin */
