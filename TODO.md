@@ -4,6 +4,13 @@ Problems we know about and plan to fix. If you hit one of them, the workaround c
 
 Status: **In progress** - being worked on now, **Planned** - accepted, not started yet.
 
+## Engine versions
+
+| Issue | Workaround | Status |
+|---|---|---|
+| Only Unreal Engine 5.7 is built and tested; other UE 5 versions are not supported yet | Use UE 5.7 | Planned |
+| Plan: build on every UE 5 version from 5.0, guard engine API differences with `ENGINE_MINOR_VERSION` checks, list the tested versions in the README | | Planned |
+
 ## Blueprint formatting
 
 | Issue | Workaround | Status |
