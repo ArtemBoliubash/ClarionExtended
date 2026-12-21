@@ -40,6 +40,10 @@ Status: **In progress** - being worked on now, **Planned** - accepted, not start
 | Plan: a revision token from `bp_get_graph`; an edit made from an older read is refused if the graph changed in between | | Planned |
 | Plan: nested expressions in scripts, for example `br.Condition <- AND(LessEqual(Health, 0), NOT(bIsDead))` | | Planned |
 | Plan: control flow statements (`if` / `else`, `for each`) that expand into Branch and loop nodes | | Planned |
+| Plan: short status replies by default on every Blueprint edit tool (`bp_add_pin` and `bp_create` return the whole graph state), the full state only when asked | | Planned |
+| Plan: `save=true` on edits that checks the asset out in Perforce and saves it, and names the user who holds a lock | | Planned |
+| Plan: warn about a file locked by another user when the session opens, not only on save | | Planned |
+| Plan: edit several Blueprints in one call, for example the same property on a few assets | | Planned |
 
 ## Reading graphs
 
@@ -50,6 +54,8 @@ Status: **In progress** - being worked on now, **Planned** - accepted, not start
 | Reroute knots are not shown in compact text | Read with `format="json"` | Planned |
 | Compact text is about twice as long as it could be: every pure node takes its own line | | Planned |
 | Plan: write a pure node with a single reader inline in that reader's line, in the same nested form the script accepts | | Planned |
+| Plan: read one event or function instead of the whole graph, for example `bp_get_graph(event="TakeHit")` | | Planned |
+| Plan: allow reading graphs and logs while Play In Editor runs, edits stay blocked | | Planned |
 
 ## Behavior Trees
 
@@ -80,6 +86,10 @@ Status: **In progress** - being worked on now, **Planned** - accepted, not start
 | No tool lists a Blueprint's components with inherited ones marked | Use `SubobjectDataSubsystem` from Python | Planned |
 | Result layout differs between tools (for example `bp_search` with `assets_only=true` has no `text`) | Check the result keys before reading | Planned |
 | No shortcut to mark a variable as SaveGame | `bp_set_variable_properties(flags=["SaveGame"])` | Planned |
+| Plan: keep Python variables between `python_execute` calls of one session | | Planned |
+| Plan: shorter tool schemas in `tool_search` (`bp_get_graph` is about 10 KB) | | Planned |
+| Plan: show a `<hint>` only when it applies to the call that was made | | Planned |
+| Plan: the same text script for Behavior Trees, State Trees and Data Assets | | Planned |
 
 ## Fab release
 
