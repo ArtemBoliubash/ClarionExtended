@@ -58,6 +58,7 @@
 #include "K2Node_FormatText.h"
 #include "K2Node_Composite.h"
 #include "K2Node_FunctionEntry.h"
+#include "K2Node_FunctionResult.h"
 #include "K2Node_Tunnel.h"
 #include "GameplayTagsK2Node_SwitchGameplayTag.h"
 #include "GameplayTagContainer.h"
@@ -67,12 +68,6 @@
 
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "Kismet/BlueprintAsyncActionBase.h"
-#include "Kismet/GameplayStatics.h"
-#include "Kismet/KismetArrayLibrary.h"
-#include "Kismet/KismetMathLibrary.h"
-#include "Kismet/KismetStringLibrary.h"
-#include "Kismet/KismetSystemLibrary.h"
-#include "Kismet/KismetTextLibrary.h"
 #include "Misc/PackageName.h"
 #include "UObject/PropertyPortFlags.h"
 
@@ -603,7 +598,12 @@ namespace ClaireonBlueprintNodeFactory
 				return Out;
 			}
 
-			UK2Node_AsyncAction* AsyncNode = NewObject<UK2Node_AsyncAction>(Graph);
+			UClass* AsyncNodeClass = ClaireonBlueprintHelpers::PickK2NodeClassForFunction(ResolvedFunction);
+			if (!AsyncNodeClass->IsChildOf(UK2Node_AsyncAction::StaticClass()))
+			{
+				AsyncNodeClass = UK2Node_AsyncAction::StaticClass();
+			}
+			UK2Node_AsyncAction* AsyncNode = NewObject<UK2Node_AsyncAction>(Graph, AsyncNodeClass);
 			AsyncNode->InitializeProxyFromFunction(ResolvedFunction);
 			NewNode = AsyncNode;
 			Desc = FString::Printf(TEXT("AsyncAction: %s (%s)"), *FunctionName, *OwnerClass->GetName());
@@ -1052,7 +1052,15 @@ namespace ClaireonBlueprintNodeFactory
 				Custom->SetStringField(TEXT("node_type"), TEXT("CustomEvent"));
 				Custom->SetStringField(TEXT("event_name"), FunctionName);
 				FCreateResult Created = CreateNode(Blueprint, Graph, Custom, Position);
-				Created.Warnings.Add(FString::Printf(TEXT("No parent class or interface declares event '%s', created a custom event"), *FunctionName));
+				// Worth a warning only when the name looks like a typo of a real event
+				for (TFieldIterator<UFunction> It(ParentClass); It; ++It)
+				{
+					if (It->HasAnyFunctionFlags(FUNC_BlueprintEvent) && FClaireonToolSearchIndex::DistanceBounded(FunctionName.ToLower(), It->GetName().ToLower(), 2) <= 2)
+					{
+						Created.Warnings.Add(FString::Printf(TEXT("No parent class or interface declares event '%s', created a custom event. Did you mean %s?"), *FunctionName, *It->GetName()));
+						break;
+					}
+				}
 				return Created;
 			}
 			if (!IsValid(TargetFunc))
@@ -1569,25 +1577,16 @@ namespace ClaireonBlueprintNodeFactory
 		else
 		{
 			// A bare function name, as Delay or a function of this Blueprint, is a call of that function
-			const FName BareName(*NodeType);
-			UClass* Owner = nullptr;
-			if (IsValid(Blueprint->SkeletonGeneratedClass) && IsValid(Blueprint->SkeletonGeneratedClass->FindFunctionByName(BareName)))
+			if (const UFunction* Function = ClaireonBlueprintHelpers::FindBareFunction(Blueprint, NodeType))
 			{
-				Owner = Blueprint->SkeletonGeneratedClass;
-			}
-			for (UClass* Library : { UKismetSystemLibrary::StaticClass(), UKismetMathLibrary::StaticClass(), UKismetStringLibrary::StaticClass(),
-				UKismetTextLibrary::StaticClass(), UKismetArrayLibrary::StaticClass(), UGameplayStatics::StaticClass() })
-			{
-				if (!Owner && IsValid(Library->FindFunctionByName(BareName)))
-				{
-					Owner = Library;
-				}
-			}
-			if (Owner)
-			{
+				const UClass* Owner = Function->GetOuterUClass();
 				TSharedPtr<FJsonObject> Call = MakeShared<FJsonObject>(*Params);
 				Call->SetStringField(TEXT("node_type"), TEXT("CallFunction"));
-				Call->SetStringField(TEXT("function_name"), Owner == Blueprint->SkeletonGeneratedClass ? NodeType : Owner->GetName() + TEXT(".") + NodeType);
+				Call->SetStringField(TEXT("function_name"), Function->GetName());
+				if (!Blueprint->SkeletonGeneratedClass || !Blueprint->SkeletonGeneratedClass->IsChildOf(Owner))
+				{
+					Call->SetStringField(TEXT("function_class"), Owner->GetPathName());
+				}
 				return CreateNode(Blueprint, Graph, Call, Position);
 			}
 
@@ -1686,7 +1685,15 @@ namespace ClaireonBlueprintNodeFactory
 			NewNode->CreateNewGuid();
 			NewNode->SetFlags(RF_Transactional);
 			Graph->AddNode(NewNode, false, false);
-			NewNode->AllocateDefaultPins();
+			// A return node copies its pins from the return node the function already has
+			if (NewNode->IsA<UK2Node_FunctionResult>())
+			{
+				NewNode->PostPlacedNewNode();
+			}
+			if (NewNode->Pins.IsEmpty())
+			{
+				NewNode->AllocateDefaultPins();
+			}
 		}
 
 		if (PostAllocate)

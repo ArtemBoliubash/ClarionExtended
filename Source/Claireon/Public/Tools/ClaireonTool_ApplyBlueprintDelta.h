@@ -37,8 +37,8 @@ public:
 	FToolResult Execute(const TSharedPtr<FJsonObject>& Arguments) override;
 
 private:
-	/** Appends the edits of a text script to the op arrays of Ops */
-	static bool ParseScript(const FString& Script, FJsonObject& Ops, FString& OutError);
+	/** Appends the edits of a text script to the op arrays of Ops. The variables and functions are read first and on their own, without a graph */
+	static bool ParseScript(const FString& Script, const UBlueprint* Blueprint, const UEdGraph* Graph, FJsonObject& Ops, FString& OutError);
 	/** Splits "node.pin" into its parts, Pin gets DefaultPin when the text names no pin */
 	static void ParseEndpoint(const FString& Text, const TCHAR* DefaultPin, FString& OutNode, FString& OutPin);
 	/** Whitespace separated tokens, quoted strings and bracketed JSON stay whole */

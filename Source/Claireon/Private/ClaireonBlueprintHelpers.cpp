@@ -41,6 +41,12 @@
 #include "GameplayTask.h"
 #include "Abilities/Tasks/AbilityTask.h"
 #include "Kismet/BlueprintAsyncActionBase.h"
+#include "Kismet/GameplayStatics.h"
+#include "Kismet/KismetArrayLibrary.h"
+#include "Kismet/KismetMathLibrary.h"
+#include "Kismet/KismetStringLibrary.h"
+#include "Kismet/KismetSystemLibrary.h"
+#include "Kismet/KismetTextLibrary.h"
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "Kismet2/KismetEditorUtilities.h"
 #include "Toolkits/AssetEditorToolkit.h"
@@ -3210,6 +3216,34 @@ namespace ClaireonBlueprintHelpers
 		return ClaireonNameResolver::ResolveClassName(ShortClassName, UEdGraphNode::StaticClass(), Result);
 	}
 
+	UFunction* FindBareFunction(const UBlueprint* Blueprint, const FString& Name)
+	{
+		const UClass* OwnClass = Blueprint ? Blueprint->SkeletonGeneratedClass.Get() : nullptr;
+		for (const FString& Spelling : { Name, TEXT("K2_") + Name })
+		{
+			for (const UClass* Class : { OwnClass, (const UClass*)UKismetSystemLibrary::StaticClass(), (const UClass*)UKismetMathLibrary::StaticClass(),
+				(const UClass*)UKismetStringLibrary::StaticClass(), (const UClass*)UKismetTextLibrary::StaticClass(),
+				(const UClass*)UKismetArrayLibrary::StaticClass(), (const UClass*)UGameplayStatics::StaticClass() })
+			{
+				if (UFunction* Function = Class ? Class->FindFunctionByName(FName(*Spelling)) : nullptr)
+				{
+					return Function;
+				}
+			}
+		}
+		TArray<UClass*> AsyncClasses;
+		GetDerivedClasses(UBlueprintAsyncActionBase::StaticClass(), AsyncClasses);
+		for (const UClass* Class : AsyncClasses)
+		{
+			UFunction* Function = Class->FindFunctionByName(FName(*Name), EIncludeSuperFlag::ExcludeSuper);
+			if (Function && Function->HasAllFunctionFlags(FUNC_Static | FUNC_BlueprintCallable))
+			{
+				return Function;
+			}
+		}
+		return nullptr;
+	}
+
 	UClass* PickK2NodeClassForFunction(const UFunction* Function)
 	{
 		if (!IsValid(Function))
@@ -3228,8 +3262,16 @@ namespace ClaireonBlueprintHelpers
 		// through to the plain UK2Node_CallFunction path (today's behavior).
 		if (const UClass* OwnerClass = Function->GetOwnerClass(); IsValid(OwnerClass))
 		{
-			if (OwnerClass->IsChildOf(UBlueprintAsyncActionBase::StaticClass())
-				&& !OwnerClass->HasMetaData(TEXT("HasDedicatedAsyncNode")))
+			// A dedicated node is named after its factory function
+			if (OwnerClass->HasMetaData(TEXT("HasDedicatedAsyncNode")))
+			{
+				UClass* Dedicated = FindFirstObject<UClass>(*(TEXT("K2Node_AsyncAction_") + Function->GetName()));
+				if (Dedicated && Dedicated->IsChildOf(UK2Node_AsyncAction::StaticClass()))
+				{
+					return Dedicated;
+				}
+			}
+			else if (OwnerClass->IsChildOf(UBlueprintAsyncActionBase::StaticClass()))
 			{
 				if (const FObjectProperty* ReturnProp = CastField<FObjectProperty>(Function->GetReturnProperty()))
 				{

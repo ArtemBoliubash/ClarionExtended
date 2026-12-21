@@ -215,6 +215,12 @@ TSharedPtr<FJsonObject> ClaireonTool_TestRun::GetInputSchema() const
 		TEXT("Individually named skips that are permitted, as [{'name': '<full test path>', 'reason': '<why>'}]. Governs EXECUTION OUTCOMES only -- allowlisted names are never removed from either side of the expected_tests comparison, because doing so would let an allowlisted-but-undiscovered test pass vacuously. Any observed skip not on this list fails the run, and an entry without a reason is rejected."));
 	Properties->SetObjectField(TEXT("allowed_skips"), SkipsProp);
 
+	TSharedPtr<FJsonObject> ImmediateProp = MakeShared<FJsonObject>();
+	ImmediateProp->SetStringField(TEXT("type"), TEXT("boolean"));
+	ImmediateProp->SetStringField(TEXT("description"),
+		TEXT("Run the tests inside this call and return the result, no test_poll needed (default: false). Blocks the editor while they run, so keep the filter narrow. Tests that wait for engine frames are reported as not run."));
+	Properties->SetObjectField(TEXT("immediate"), ImmediateProp);
+
 	Schema->SetObjectField(TEXT("properties"), Properties);
 
 	return Schema;
@@ -292,6 +298,56 @@ IClaireonTool::FToolResult ClaireonTool_TestRun::Execute(const TSharedPtr<FJsonO
 			DiscoveryResult.Data = Discovery.Data;
 			return DiscoveryResult;
 		}
+	}
+
+	bool bImmediate = false;
+	Arguments->TryGetBoolField(TEXT("immediate"), bImmediate);
+	if (bImmediate)
+	{
+		if (Strict.bEnabled)
+		{
+			return MakeErrorResult(TEXT("immediate=true does not take strict, expected_tests or allowed_skips. It fails on its own when a test fails or does not run."));
+		}
+		if (GIsAutomationTesting || TestRun_State().bActive)
+		{
+			return MakeErrorResult(TEXT("Another test run is active, finish it with test_poll first."));
+		}
+		FString Lines;
+		int32 Passed = 0;
+		const double Start = FPlatformTime::Seconds();
+		FAutomationTestFramework& Framework = FAutomationTestFramework::Get();
+		for (const FAutomationTestInfo& TestInfo : AllTestInfos)
+		{
+			if (!DiscoveredTestNames.Contains(TestInfo.GetFullTestPath()))
+			{
+				continue;
+			}
+			Framework.StartTestByName(TestInfo.GetTestName(), 0, TestInfo.GetFullTestPath());
+			// Commands that need another frame cannot finish in here
+			Framework.ExecuteLatentCommands();
+			const bool bUnfinished = !Framework.ExecuteLatentCommands();
+			if (bUnfinished)
+			{
+				Framework.DequeueAllCommands();
+			}
+			FAutomationTestExecutionInfo Info;
+			const bool bPassed = Framework.StopTest(Info) && !bUnfinished;
+			Passed += bPassed;
+			if (bPassed)
+			{
+				continue;
+			}
+			Lines += FString::Printf(TEXT("\n[%s] %s"), bUnfinished ? TEXT("NOT RUN, needs frames") : TEXT("FAIL"), *TestInfo.GetFullTestPath());
+			for (const FAutomationExecutionEntry& Entry : Info.GetEntries())
+			{
+				if (Entry.Event.Type == EAutomationEventType::Error)
+				{
+					Lines += TEXT("\n  ") + Entry.Event.Message;
+				}
+			}
+		}
+		const FString Summary = FString::Printf(TEXT("%d of %d passed in %.1f s%s"), Passed, MatchingTestNames.Num(), FPlatformTime::Seconds() - Start, *Lines);
+		return Passed == MatchingTestNames.Num() ? MakeSuccessResult(MakeShared<FJsonObject>(), Summary) : MakeErrorResult(Summary);
 	}
 
 	// test_poll enforces this deadline. An abandoned run keeps the bridge gate active until polled.

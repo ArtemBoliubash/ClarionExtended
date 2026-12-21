@@ -21,7 +21,7 @@ The MCP transport stays JSON-RPC. Everything an agent reads and writes moves to 
 | Assets other than Blueprints are read as JSON | | Planned |
 | Plan: one text grammar for every graph: the Blueprint line format (`id Title fn=...`, `pin <- src`, `then -> dst`) for Material, Niagara, PCG and Anim graphs, indented trees for Behavior Trees, State Trees and widgets | | Planned |
 | Plan: every tool returns short text and keeps structured data for Python only; `tool_search` shows a short signature and a script example instead of the JSON schema | | Planned |
-| Plan, in order: Blueprints (nested expressions), Behavior Trees, Data Assets and properties, widgets, State Trees, level sequences, Material, Niagara and PCG | | Planned |
+| Plan, in order: Behavior Trees, Data Assets and properties, widgets, State Trees, level sequences, Material, Niagara and PCG | | Planned |
 
 ## Blueprint formatting
 
@@ -35,12 +35,8 @@ The MCP transport stays JSON-RPC. Everything an agent reads and writes moves to 
 
 | Issue | Workaround | Status |
 |---|---|---|
-| Gameplay Message listeners (`ListenForGameplayMessages`) cannot be created from a script | Create the node with `bp_add_node` (node type `Generic` with the proxy properties), then wire it in the script by its id | In progress |
-| A wrong "class not found" warning is shown for some library functions that are in fact created correctly | Check the graph after the edit, the node is usually fine | Planned |
 | Plan: a stable code in error lines, for example `[unknown-pin] script line 12: ...` | | Planned |
 | Plan: a revision token from `bp_get_graph`; an edit made from an older read is refused if the graph changed in between | | Planned |
-| Plan: nested expressions in scripts, for example `br.Condition <- AND(LessEqual(Health, 0), NOT(bIsDead))` | | Planned |
-| Plan: control flow statements (`if` / `else`, `for each`) that expand into Branch and loop nodes | | Planned |
 | Plan: short status replies by default on every Blueprint edit tool (`bp_add_pin` and `bp_create` return the whole graph state), the full state only when asked | | Planned |
 | Plan: `save=true` on edits that checks the asset out in Perforce and saves it, and names the user who holds a lock | | Planned |
 | Plan: warn about a file locked by another user when the session opens, not only on save | | Planned |
@@ -50,12 +46,8 @@ The MCP transport stays JSON-RPC. Everything an agent reads and writes moves to 
 
 | Issue | Workaround | Status |
 |---|---|---|
-| Some text from `bp_get_graph` cannot be pasted back into a script: `get=Var@Class`, `fn=self.Func`, parent calls shown as normal calls | Use `get Var member_parent=Class`, `Class.Func`, and `CallParentFunction function_name=X` for parent calls | Planned |
-| Compact text hides values that equal the pin default, so `= true` or `= false` may be missing | Read with `format="json"` and `include_pin_defaults=true` | Planned |
-| Reroute knots are not shown in compact text | Read with `format="json"` | Planned |
-| Compact text is about twice as long as it could be: every pure node takes its own line | | Planned |
-| Plan: write a pure node with a single reader inline in that reader's line, in the same nested form the script accepts | | Planned |
-| Plan: read one event or function instead of the whole graph, for example `bp_get_graph(event="TakeHit")` | | Planned |
+| Compact text hides call arguments that equal the default of the function (values of Set and Return nodes are always shown) | Read with `node_detail_level="full"` | Planned |
+| Reroute knots are not shown in compact text | Read with `node_detail_level="full"` | Planned |
 | Plan: allow reading graphs and logs while Play In Editor runs, edits stay blocked | | Planned |
 
 ## Behavior Trees
@@ -77,8 +69,6 @@ The MCP transport stays JSON-RPC. Everything an agent reads and writes moves to 
 | Issue | Workaround | Status |
 |---|---|---|
 | The test suite inherited from Claireon needs the separate `Untested` plugin; without it almost every test, the Blueprint editor ones included, is compiled out | Add the `Untested` plugin to the project to build them | Planned |
-| Nothing added by Clarion Extended has its own tests: graph layout, compact text, the edit script, fast Blueprint search | Check changes by hand on a test Blueprint | Planned |
-| Plan: plain Unreal automation tests under `ClarionExtended.*` that call the tools the same way an agent does and can be run with one `test_run` call: script edit and dry run, text read back, layout without overlaps, search, plus a regression test for every fixed item in this list | | Planned |
 
 ## Other tools
 
@@ -101,4 +91,4 @@ The MCP transport stays JSON-RPC. Everything an agent reads and writes moves to 
 | Optional third-party dependencies (`BlueprintAssist`, `Untested`) are listed in the `.uplugin`; Fab should get a descriptor with engine plugins only | | Planned |
 | The release archive must hold only `.uplugin`, `Source`, `Content`, `Config`, `Resources`, `LICENSE` and `README.md`, without `Binaries`, `Intermediate`, `Scripts` and other development files | | Planned |
 | Fab asks to tag content made with generative AI; how this applies to AI-assisted code is to be confirmed with Fab support | | Planned |
-| Before release close the most visible items above: own automated tests, a build on the next engine version | | Planned |
+| Before release close the most visible items above: a build on the next engine version | | Planned |

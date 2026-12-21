@@ -32,6 +32,8 @@ public:
 	virtual TArray<FString> GetSearchKeywords() const override;
 
 	/** Compact text view: one line per node keyed by an 8-hex GUID prefix, then its input sources, changed defaults and exec targets */
+	/** The nodes an event or function entry with this name runs, with the data nodes they read */
+	static void CollectEventNodes(const class UEdGraph* Graph, const FString& Event, TSet<const class UEdGraphNode*>& OutNodes);
 	static FString BuildGraphText(const class UEdGraph* Graph, const TArray<class UEdGraphNode*>& Nodes, bool bFull, bool bIncludeDefaults);
 
 private:

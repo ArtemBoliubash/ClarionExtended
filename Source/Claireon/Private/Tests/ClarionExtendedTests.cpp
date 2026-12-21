@@ -26,6 +26,7 @@
 #include "K2Node_CallFunction.h"
 #include "K2Node_CustomEvent.h"
 #include "K2Node_Event.h"
+#include "K2Node_FunctionResult.h"
 #include "K2Node_VariableGet.h"
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "Misc/PackageName.h"
@@ -180,6 +181,11 @@ protected:
 				}
 				for (const UEdGraphPin* Linked : Pin->LinkedTo)
 				{
+					// The wire that ends a loop runs back to it
+					if (Linked->PinName == TEXT("Break"))
+					{
+						continue;
+					}
 					TestTrue(FString::Printf(TEXT("%s is right of %s"), *Linked->GetOwningNode()->GetName(), *Nodes[Index]->GetName()),
 						Linked->GetOwningNode()->NodePosX > Nodes[Index]->NodePosX);
 				}
@@ -365,6 +371,159 @@ bool FClarionScriptGettersTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_CUSTOM_SIMPLE_AUTOMATION_TEST(FClarionScriptExpressionsTest, FClarionExtendedTestBase, "ClarionExtended.Script.Expressions",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FClarionScriptExpressionsTest::RunTest(const FString& Parameters)
+{
+	ON_SCOPE_EXIT { Cleanup(); };
+	if (!MakeBlueprint() || !ApplyOk(TEXT(
+		"var Health real default_value=100\n"
+		"var Dead bool\n"
+		"var Count int\n"
+		"var Mode ENetRole\n"
+		"e = event Go\n"
+		"b = Branch\n"
+		"  Condition <- Health * 0.5 <= 10 and not Dead and Count % 2 == 0 and Mode == ROLE_Authority\n"
+		"p = PrintString\n"
+		"p.InString <- \"Left \" + Conv_IntToString(Count - 1)\n"
+		"p.Duration <- GetActorLocation().Z\n"
+		"e -> b -> p")))
+	{
+		return false;
+	}
+	const UEdGraphNode* Branch = FindNode<UEdGraphNode>(TEXT("Branch"));
+	const UEdGraphPin* Condition = Branch ? Branch->FindPin(TEXT("Condition")) : nullptr;
+	if (TestTrue(TEXT("The condition is wired"), Condition && Condition->LinkedTo.Num() == 1))
+	{
+		int32 Inputs = 0;
+		for (const UEdGraphPin* Pin : Condition->LinkedTo[0]->GetOwningNode()->Pins)
+		{
+			Inputs += Pin->Direction == EGPD_Input && !Pin->bHidden && Pin->LinkedTo.Num() == 1;
+		}
+		TestEqual(TEXT("One AND node takes all four values"), Inputs, 4);
+	}
+	const UEdGraphNode* Print = FindNode<UK2Node_CallFunction>(TEXT("Print String"));
+	TestTrue(TEXT("Text and duration are wired"), Print && Print->FindPin(TEXT("InString"))->LinkedTo.Num() == 1 && Print->FindPin(TEXT("Duration"))->LinkedTo.Num() == 1);
+
+	const IClaireonTool::FToolResult Bad = Apply(TEXT("p = PrintString\np.InString <- Health +"));
+	TestTrue(TEXT("A cut expression is refused: ") + Bad.ErrorMessage, Bad.bIsError && Bad.ErrorMessage.Contains(TEXT("script line 2")));
+	return true;
+}
+
+IMPLEMENT_CUSTOM_SIMPLE_AUTOMATION_TEST(FClarionScriptBlocksTest, FClarionExtendedTestBase, "ClarionExtended.Script.Blocks",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FClarionScriptBlocksTest::RunTest(const FString& Parameters)
+{
+	ON_SCOPE_EXIT { Cleanup(); };
+	if (!MakeBlueprint() || !ApplyOk(TEXT(
+		"var Health real default_value=100\n"
+		"var Dead bool\n"
+		"var Targets Actor container_type=array\n"
+		"event TakeHit(Amount: float, Who: Actor):\n"
+		"    if Dead:\n"
+		"        return\n"
+		"    Health -= Amount\n"
+		"    if Health <= 0:\n"
+		"        Dead = true\n"
+		"        PrintString(\"dead\", Duration=5)\n"
+		"    elif Health < 20:   # low\n"
+		"        PrintString(\"low\")\n"
+		"    else:\n"
+		"        Delay(0.2)\n"
+		"    let where = Who.GetActorLocation()\n"
+		"    SetActorLocation(where)\n"
+		"\n"
+		"event Clean():\n"
+		"    for item, i in Targets:\n"
+		"        if IsValid(item):\n"
+		"            item.SetActorHiddenInGame(true)\n"
+		"        elif i > 5:\n"
+		"            break\n"
+		"    for n in 0 to 3:\n"
+		"        PrintString(Conv_IntToString(n))\n"
+		"    let me = Cast(Pawn, Array_Get(Targets, 0))\n"
+		"    TakeHit(5, me)\n"
+		"    PrintString(\"done\")\n")))
+	{
+		return false;
+	}
+	const UEdGraphNode* Location = FindNode<UK2Node_CallFunction>(TEXT("Set Actor Location"));
+	const UEdGraphPin* Run = Location ? Location->FindPin(UEdGraphSchema_K2::PN_Execute) : nullptr;
+	TestTrue(TEXT("All three branches go on to the same call"), Run && Run->LinkedTo.Num() == 3);
+	const UEdGraphNode* Loop = FindNode<UEdGraphNode>(TEXT("For Each Loop with Break"));
+	const UEdGraphPin* Break = Loop ? Loop->FindPin(TEXT("Break")) : nullptr;
+	TestTrue(TEXT("break is wired"), Break && Break->LinkedTo.Num() == 1);
+	TestLayout();
+
+	const IClaireonTool::FToolResult Again = Apply(TEXT("event Other():\n    Delay(1)\n   PrintString(\"x\")"));
+	TestTrue(TEXT("A wrong indent is refused: ") + Again.ErrorMessage, Again.bIsError && Again.ErrorMessage.Contains(TEXT("script line 3")));
+	const IClaireonTool::FToolResult Lost = Apply(TEXT("event Other():\n    return\n    Delay(1)"));
+	TestTrue(TEXT("A line after return is refused: ") + Lost.ErrorMessage, Lost.bIsError && Lost.ErrorMessage.Contains(TEXT("script line 3")));
+	return true;
+}
+
+IMPLEMENT_CUSTOM_SIMPLE_AUTOMATION_TEST(FClarionScriptFunctionBodyTest, FClarionExtendedTestBase, "ClarionExtended.Script.FunctionBody",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FClarionScriptFunctionBodyTest::RunTest(const FString& Parameters)
+{
+	ON_SCOPE_EXIT { Cleanup(); };
+	if (!MakeBlueprint())
+	{
+		return false;
+	}
+	const TSharedRef<FJsonObject> Args = MakeShared<FJsonObject>();
+	Args->SetStringField(TEXT("asset_path"), AssetPath);
+	Args->SetStringField(TEXT("graph_name"), TEXT("Heal"));
+	Args->SetBoolField(TEXT("compile"), true);
+	Args->SetStringField(TEXT("script"), TEXT(
+		"var Health real\n"
+		"func Heal in=Amount:real out=Ok:bool,Left:real\n"
+		"body:\n"
+		"    if Amount <= 0:\n"
+		"        return false, 0\n"
+		"    Health += Amount\n"
+		"    return Ok=true, Left=100 - Health"));
+	const IClaireonTool::FToolResult Result = Call(TEXT("bp_apply_delta"), Args);
+	TestTrue(TEXT("The function is filled: ") + Result.ErrorMessage + Result.Summary, !Result.bIsError && Result.Summary.Contains(TEXT("compiled: 0 error(s), 0 warning(s)")));
+	int32 Returns = 0;
+	for (const UEdGraph* Function : Blueprint->FunctionGraphs)
+	{
+		for (const UEdGraphNode* Node : Function->Nodes)
+		{
+			Returns += Function->GetName() == TEXT("Heal") && Node->IsA<UK2Node_FunctionResult>() && Node->FindPin(UEdGraphSchema_K2::PN_Execute)->LinkedTo.Num() == 1;
+		}
+	}
+	TestEqual(TEXT("Return nodes that run"), Returns, 2);
+	return true;
+}
+
+IMPLEMENT_CUSTOM_SIMPLE_AUTOMATION_TEST(FClarionScriptAsyncTest, FClarionExtendedTestBase, "ClarionExtended.Script.AsyncActions",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FClarionScriptAsyncTest::RunTest(const FString& Parameters)
+{
+	ON_SCOPE_EXIT { Cleanup(); };
+	if (!MakeBlueprint() || !ApplyOk(TEXT("e = event Go\na = AsyncLoadPrimaryAsset\np = PrintString\ne -> a\na.Completed -> p")))
+	{
+		return false;
+	}
+	// The listener comes with an optional plugin
+	if (!FindFirstObject<UClass>(TEXT("K2Node_AsyncAction_ListenForGameplayMessages")))
+	{
+		return true;
+	}
+	if (ApplyOk(TEXT("l = ListenForGameplayMessages\nl.PayloadType = Vector\nh = event Listen\nh -> l")))
+	{
+		const UEdGraphNode* Listener = nullptr;
+		for (const UEdGraphNode* Node : EventGraph()->Nodes)
+		{
+			Listener = Node->GetClass()->GetName() == TEXT("K2Node_AsyncAction_ListenForGameplayMessages") ? Node : Listener;
+		}
+		const UEdGraphPin* Payload = Listener ? Listener->FindPin(TEXT("Payload")) : nullptr;
+		TestTrue(TEXT("The payload has the type of PayloadType"), Payload && Payload->PinType.PinSubCategoryObject == TBaseStructure<FVector>::Get());
+	}
+	return true;
+}
+
 IMPLEMENT_CUSTOM_SIMPLE_AUTOMATION_TEST(FClarionLayoutPiecesTest, FClarionExtendedTestBase, "ClarionExtended.Layout.NewPieces",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 bool FClarionLayoutPiecesTest::RunTest(const FString& Parameters)
@@ -465,6 +624,67 @@ bool FClarionReadPasteTest::RunTest(const FString& Parameters)
 	const IClaireonTool::FToolResult Result = Apply(*Before);
 	TestFalse(TEXT("The text is a valid script: ") + Result.ErrorMessage, Result.bIsError);
 	TestEqual(TEXT("Pasting it back changes nothing"), ReadText(), Before);
+	return true;
+}
+
+IMPLEMENT_CUSTOM_SIMPLE_AUTOMATION_TEST(FClarionReadExpressionsTest, FClarionExtendedTestBase, "ClarionExtended.Read.Expressions",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FClarionReadExpressionsTest::RunTest(const FString& Parameters)
+{
+	ON_SCOPE_EXIT { Cleanup(); };
+	const FString Condition = TEXT("Condition <- (Health - Armor) * 0.5 <= 10 and not (Dead or Count == 3) and Target.GetActorLocation().Z > -5");
+	if (!MakeBlueprint() || !ApplyOk(*(FString(TEXT(
+		"var Health real\n"
+		"var Armor real\n"
+		"var Dead bool\n"
+		"var Count int\n"
+		"var Target Actor\n"
+		"e = event Go in=Amount:float,Who:Actor\n"
+		"b = Branch\n  ")) + Condition + TEXT(
+		"\np = PrintString\n"
+		"p.InString <- Conv_IntToString(Count - 1)\n"
+		"e -> b -> p\n"
+		"o = event Other\n"
+		"d = Delay\n"
+		"o -> d"))))
+	{
+		return false;
+	}
+	const FString Before = ReadText();
+	TestTrue(TEXT("The condition reads as it was written: ") + Before, Before.Contains(Condition));
+	TestTrue(TEXT("Event parameters are shown"), Before.Contains(TEXT("custom_event=Go in=Amount:float,Who:Actor")));
+	const int32 NodesBefore = EventGraph()->Nodes.Num();
+	const IClaireonTool::FToolResult Same = Apply(*Before);
+	TestFalse(TEXT("The text is a valid script: ") + Same.ErrorMessage, Same.bIsError);
+	TestEqual(TEXT("Pasting it back adds no nodes"), EventGraph()->Nodes.Num(), NodesBefore);
+	TestEqual(TEXT("Pasting it back changes nothing"), ReadText(), Before);
+
+	const TSharedRef<FJsonObject> Args = MakeShared<FJsonObject>();
+	Args->SetStringField(TEXT("asset_path"), AssetPath);
+	Args->SetStringField(TEXT("event"), TEXT("Other"));
+	const IClaireonTool::FToolResult One = Call(TEXT("bp_get_graph"), Args);
+	const FString OneText = One.bIsError ? One.ErrorMessage : One.Data->GetArrayField(TEXT("graphs"))[0]->AsObject()->GetStringField(TEXT("text"));
+	TestTrue(TEXT("Only the asked event is read: ") + OneText, OneText.Contains(TEXT("Delay")) && !OneText.Contains(TEXT("Branch")));
+
+	// The whole graph again from its text alone
+	FString Clear = TEXT("del");
+	for (const UEdGraphNode* Node : EventGraph()->Nodes)
+	{
+		Clear += TEXT(" ") + Node->NodeGuid.ToString(EGuidFormats::Digits);
+	}
+	if (ApplyOk(*Clear) && TestEqual(TEXT("Nodes left"), EventGraph()->Nodes.Num(), 0) && ApplyOk(*Before))
+	{
+		TestEqual(TEXT("Node count of the copy"), EventGraph()->Nodes.Num(), NodesBefore);
+		TestTrue(TEXT("The copy has the condition"), ReadText().Contains(Condition));
+		const UEdGraphNode* Branch = FindNode<UEdGraphNode>(TEXT("Branch"));
+		const FString Replace = Branch->NodeGuid.ToString(EGuidFormats::Digits) + TEXT(".Condition <- Dead");
+		if (ApplyOk(*Replace))
+		{
+			// Go, Branch, Dead, Print String with its text, Other, Delay
+			TestTrue(TEXT("The old expression is gone: ") + ReadText(), !ReadText().Contains(TEXT("Armor")));
+			TestTrue(TEXT("The new one is there"), ReadText().Contains(TEXT("Condition <- Dead")));
+		}
+	}
 	return true;
 }
 

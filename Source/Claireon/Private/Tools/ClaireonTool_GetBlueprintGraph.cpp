@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "Tools/ClaireonTool_GetBlueprintGraph.h"
+#include "Tools/ClaireonGraphExpression.h"
 #include "Tools/ClaireonBlueprintGraphEditToolBase.h" // kBPCategory
 #include "ClaireonPathResolver.h"
 #include "ClaireonBlueprintHelpers.h"
@@ -22,8 +23,11 @@
 #include "WidgetBlueprint.h"
 #include "EdGraphNode_Comment.h"
 #include "K2Node_CallFunction.h"
+#include "K2Node_CallParentFunction.h"
 #include "K2Node_CustomEvent.h"
 #include "K2Node_DynamicCast.h"
+#include "K2Node_FunctionEntry.h"
+#include "K2Node_FunctionResult.h"
 #include "K2Node_MacroInstance.h"
 #include "K2Node_VariableSet.h"
 
@@ -95,7 +99,7 @@ TSharedPtr<FJsonObject> ClaireonTool_GetBlueprintGraph::GetInputSchema() const
 	FormatEnum.Add(MakeShared<FJsonValueString>(TEXT("json")));
 	FormatEnum.Add(MakeShared<FJsonValueString>(TEXT("t3d")));
 	FormatProp->SetArrayField(TEXT("enum"), FormatEnum);
-	FormatProp->SetStringField(TEXT("description"), TEXT("Output format: 'text' (default) compact per-graph text, 'json' structured summary, 't3d' Unreal text export, 'both' json plus t3d. Text lines: '<id> <title> fn=Class.Func|get=Var|set=Var|cast=Class|event=Name|{Alias} [pure]', then '  Pin <- id.Pin' (data source), '  Pin = value' (changed default), '  then -> id[.Pin]' (exec target). <id> is an 8-hex GUID prefix accepted by every node reference. Reroute nodes are left out, links run through them to the real pins. The same lines work as bp_apply_delta script. node_detail_level='full' adds positions, pin types, unchanged defaults, data outputs and reroute nodes."));
+	FormatProp->SetStringField(TEXT("description"), TEXT("Output format: 'text' (default) compact per-graph text, 'json' structured summary, 't3d' Unreal text export, 'both' json plus t3d. Text lines: '<id> <title> fn=Class.Func|get=Var|set=Var|cast=Class|event=Name|{Alias} [pure]', then '  Pin <- id.Pin' (data source), '  Pin = value' (changed default), '  then -> id[.Pin]' (exec target). <id> is an 8-hex GUID prefix accepted by every node reference. A pure node with one reader has no line of its own, it is written into that reader as an expression: '  Condition <- Health <= 0 and not Dead'. Reroute nodes are left out, links run through them to the real pins. The same lines work as bp_apply_delta script. node_detail_level='full' gives every node its own line and adds positions, pin types, unchanged defaults, data outputs and reroute nodes."));
 	Properties->SetObjectField(TEXT("format"), FormatProp);
 
 	TSharedPtr<FJsonObject> DefaultsProp = MakeShared<FJsonObject>();
@@ -205,6 +209,12 @@ TSharedPtr<FJsonObject> ClaireonTool_GetBlueprintGraph::GetInputSchema() const
 	CommentProp->SetStringField(TEXT("description"),
 		TEXT("Read one block of a big graph: only the comments whose text contains this (ignoring case) and the nodes inside them."));
 	Properties->SetObjectField(TEXT("comment"), CommentProp);
+
+	TSharedPtr<FJsonObject> EventProp = MakeShared<FJsonObject>();
+	EventProp->SetStringField(TEXT("type"), TEXT("string"));
+	EventProp->SetStringField(TEXT("description"),
+		TEXT("Read one event only: its node, all it runs and the data nodes those read. Name as in event=, custom_event= or the title (TakeHit, ReceiveBeginPlay, 'Event BeginPlay')."));
+	Properties->SetObjectField(TEXT("event"), EventProp);
 
 	TSharedPtr<FJsonObject> ChangedOnlyProp = MakeShared<FJsonObject>();
 	ChangedOnlyProp->SetStringField(TEXT("type"), TEXT("boolean"));
@@ -376,6 +386,12 @@ IClaireonTool::FToolResult ClaireonTool_GetBlueprintGraph::Execute(const TShared
 	// Boxes of the matching comments, filled per graph
 	TArray<FIntRect> CommentBoxes;
 
+	FString EventFilter;
+	Arguments->TryGetStringField(TEXT("event"), EventFilter);
+	// Nodes of the asked event, filled per graph
+	TSet<const UEdGraphNode*> EventNodes;
+	bool bEventFound = false;
+
 	bool bChangedOnly = false;
 	Arguments->TryGetBoolField(TEXT("changed_only"), bChangedOnly);
 	// Nodes edited since the remembered state, filled per graph
@@ -432,8 +448,8 @@ IClaireonTool::FToolResult ClaireonTool_GetBlueprintGraph::Execute(const TShared
 	// filter_class / filter_title_contains predicate, composed with PassesNodeFilter via &&.
 	// Kept separate so the BFS path can tell "no extra filters requested" from "everything
 	// failed them" when deciding whether the post-BFS filter pass is needed at all.
-	const bool bHasExtraFilters = (FilterClass != nullptr) || !FilterTitleContains.IsEmpty() || !CommentFilter.IsEmpty() || bChangedOnly;
-	auto PassesExtraFilters = [FilterClass, &FilterTitleContains, &CommentFilter, &CommentBoxes, bChangedOnly, &EditedNodes](UEdGraphNode* Node) -> bool
+	const bool bHasExtraFilters = (FilterClass != nullptr) || !FilterTitleContains.IsEmpty() || !CommentFilter.IsEmpty() || !EventFilter.IsEmpty() || bChangedOnly;
+	auto PassesExtraFilters = [FilterClass, &FilterTitleContains, &CommentFilter, &CommentBoxes, &EventFilter, &EventNodes, bChangedOnly, &EditedNodes](UEdGraphNode* Node) -> bool
 	{
 		if (!IsValid(Node)) { return false; }
 		if (IsValid(FilterClass) && !Node->GetClass()->IsChildOf(FilterClass)) { return false; }
@@ -443,6 +459,10 @@ IClaireonTool::FToolResult ClaireonTool_GetBlueprintGraph::Execute(const TShared
 			return false;
 		}
 		if (bChangedOnly && !EditedNodes.Contains(Node))
+		{
+			return false;
+		}
+		if (!EventFilter.IsEmpty() && !EventNodes.Contains(Node))
 		{
 			return false;
 		}
@@ -582,6 +602,18 @@ IClaireonTool::FToolResult ClaireonTool_GetBlueprintGraph::Execute(const TShared
 			if (!CommentFilter.IsEmpty() && Comment && Comment->NodeComment.Contains(CommentFilter, ESearchCase::IgnoreCase))
 			{
 				CommentBoxes.Add(FIntRect(Comment->NodePosX, Comment->NodePosY, Comment->NodePosX + Comment->NodeWidth, Comment->NodePosY + Comment->NodeHeight));
+			}
+		}
+
+		EventNodes.Reset();
+		if (!EventFilter.IsEmpty())
+		{
+			CollectEventNodes(Graph, EventFilter, EventNodes);
+			bEventFound = bEventFound || !EventNodes.IsEmpty();
+			// Without a graph name only the graphs that have the event are worth showing
+			if (EventNodes.IsEmpty() && GraphName.IsEmpty())
+			{
+				continue;
 			}
 		}
 
@@ -1073,6 +1105,10 @@ IClaireonTool::FToolResult ClaireonTool_GetBlueprintGraph::Execute(const TShared
 	// Build result data
 	TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
 	Data->SetStringField(TEXT("blueprint_path"), AssetPath);
+	if (!EventFilter.IsEmpty() && !bEventFound)
+	{
+		return MakeErrorResult(FString::Printf(TEXT("No event or function entry named '%s'. node_filter='entry_points' lists them."), *EventFilter));
+	}
 	Data->SetArrayField(TEXT("graphs"), GraphsArray);
 	Data->SetNumberField(TEXT("graph_count"), GraphsArray.Num());
 
@@ -1783,6 +1819,50 @@ bool ClaireonTool_GetBlueprintGraph::IsValidDetailLevel(const FString& DetailLev
 	return DetailLevel == TEXT("full") || DetailLevel == TEXT("summary") || DetailLevel == TEXT("outline") || DetailLevel == TEXT("exec");
 }
 
+void ClaireonTool_GetBlueprintGraph::CollectEventNodes(const UEdGraph* Graph, const FString& Event, TSet<const UEdGraphNode*>& OutNodes)
+{
+	TArray<const UEdGraphNode*> Pending;
+	for (const UEdGraphNode* Node : Graph->Nodes)
+	{
+		const UK2Node_CustomEvent* Custom = Cast<UK2Node_CustomEvent>(Node);
+		const UK2Node_Event* Override = Cast<UK2Node_Event>(Node);
+		const bool bEntry = Node && (Override || Node->IsA<UK2Node_FunctionEntry>() || Node->GetClass()->GetName().Contains(TEXT("Input")));
+		if (bEntry && ((Custom && Custom->CustomFunctionName.ToString().Equals(Event, ESearchCase::IgnoreCase))
+			|| (Override && Override->EventReference.GetMemberName().ToString().Equals(Event, ESearchCase::IgnoreCase))
+			|| Node->GetNodeTitle(ENodeTitleType::ListView).ToString().Equals(Event, ESearchCase::IgnoreCase)))
+		{
+			Pending.Add(Node);
+		}
+	}
+	// Exec wires are followed forward and data wires back to pure nodes, reroute nodes either way
+	while (!Pending.IsEmpty())
+	{
+		const UEdGraphNode* Node = Pending.Pop();
+		bool bSeen = false;
+		OutNodes.Add(Node, &bSeen);
+		if (bSeen)
+		{
+			continue;
+		}
+		for (const UEdGraphPin* Pin : Node->Pins)
+		{
+			const bool bExec = Pin->PinType.PinCategory == UEdGraphSchema_K2::PC_Exec;
+			if (bExec != (Pin->Direction == EGPD_Output))
+			{
+				continue;
+			}
+			for (const UEdGraphPin* Linked : Pin->LinkedTo)
+			{
+				const UK2Node* Other = Linked ? Cast<UK2Node>(Linked->GetOwningNodeUnchecked()) : nullptr;
+				if (Other && (bExec || Other->IsNodePure() || Other->IsA<UK2Node_Knot>()))
+				{
+					Pending.Add(Other);
+				}
+			}
+		}
+	}
+}
+
 FString ClaireonTool_GetBlueprintGraph::BuildGraphText(const UEdGraph* Graph, const TArray<UEdGraphNode*>& Nodes, bool bFull, bool bIncludeDefaults)
 {
 	// Short ids: 8 hex digits of the GUID, the full GUID only where two nodes share a prefix
@@ -1810,6 +1890,26 @@ FString ClaireonTool_GetBlueprintGraph::BuildGraphText(const UEdGraph* Graph, co
 		const UEdGraphNode* Owner = Pin->GetOwningNodeUnchecked();
 		return Owner ? IdOf(Owner) + TEXT(".") + Pin->PinName.ToString() : TEXT("?");
 	};
+	// The compact view writes pure nodes with one reader into the line of that reader
+	TSet<const UEdGraphNode*> Inlined;
+	TMap<const UEdGraphPin*, FString> Expressions;
+	for (const UEdGraphNode* Node : Nodes)
+	{
+		if (bFull || !IsValid(Node) || Node->IsA<UK2Node_Knot>())
+		{
+			continue;
+		}
+		for (const UEdGraphPin* Pin : Node->Pins)
+		{
+			TArray<UEdGraphNode*> Used;
+			const FString Text = Pin && !Pin->LinkedTo.IsEmpty() ? FClaireonGraphExpression::OfPin(Pin, Used) : FString();
+			if (!Text.IsEmpty())
+			{
+				Expressions.Add(Pin, Text);
+				Inlined.Append(Used);
+			}
+		}
+	}
 	// The compact view leaves reroute nodes out, a link through them ends at the pins past them
 	const auto LinkEnds = [bFull](const UEdGraphPin* Linked)
 	{
@@ -1846,7 +1946,7 @@ FString ClaireonTool_GetBlueprintGraph::BuildGraphText(const UEdGraph* Graph, co
 	FString Out;
 	for (const UEdGraphNode* Node : Nodes)
 	{
-		if (!IsValid(Node) || (!bFull && Node->IsA<UK2Node_Knot>()))
+		if (!IsValid(Node) || Inlined.Contains(Node) || (!bFull && Node->IsA<UK2Node_Knot>()))
 		{
 			continue;
 		}
@@ -1865,8 +1965,9 @@ FString ClaireonTool_GetBlueprintGraph::BuildGraphText(const UEdGraph* Graph, co
 		FString Member;
 		if (const UK2Node_CallFunction* Call = Cast<UK2Node_CallFunction>(Node))
 		{
-			const FString Owner = Call->FunctionReference.IsSelfContext() ? TEXT("self") : GetNameSafe(Call->FunctionReference.GetMemberParentClass());
-			Member = FString::Printf(TEXT(" fn=%s.%s"), *Owner, *Call->FunctionReference.GetMemberName().ToString());
+			const bool bParent = Call->IsA<UK2Node_CallParentFunction>();
+			const FString Owner = bParent ? FString() : Call->FunctionReference.IsSelfContext() ? TEXT("self") : GetNameSafe(Call->FunctionReference.GetMemberParentClass());
+			Member = FString::Printf(TEXT(" %s%s%s"), bParent ? TEXT("parent=") : TEXT("fn="), bParent ? TEXT("") : *(Owner + TEXT(".")), *Call->FunctionReference.GetMemberName().ToString());
 		}
 		else if (const UK2Node_Variable* Var = Cast<UK2Node_Variable>(Node))
 		{
@@ -1883,6 +1984,15 @@ FString ClaireonTool_GetBlueprintGraph::BuildGraphText(const UEdGraph* Graph, co
 		else if (const UK2Node_CustomEvent* CustomEvent = Cast<UK2Node_CustomEvent>(Node))
 		{
 			Member = TEXT(" custom_event=") + CustomEvent->CustomFunctionName.ToString();
+			TArray<FString> Params;
+			for (const TSharedPtr<FUserPinInfo>& Param : CustomEvent->UserDefinedPins)
+			{
+				Params.Add(Param->PinName.ToString() + TEXT(":") + FClaireonGraphExpression::TypeName(Param->PinType));
+			}
+			if (!Params.IsEmpty())
+			{
+				Member += TEXT(" in=") + FString::Join(Params, TEXT(","));
+			}
 		}
 		else if (const UK2Node_Event* Event = Cast<UK2Node_Event>(Node))
 		{
@@ -1945,12 +2055,19 @@ FString ClaireonTool_GetBlueprintGraph::BuildGraphText(const UEdGraph* Graph, co
 				{
 					continue;
 				}
+				if (const FString* Expression = Expressions.Find(Pin))
+				{
+					Out += FString::Printf(TEXT("  %s <- %s\n"), *Pin->PinName.ToString(), **Expression);
+					continue;
+				}
 				if (!Links.IsEmpty())
 				{
 					Out += FString::Printf(TEXT("  %s <- %s%s\n"), *Pin->PinName.ToString(), *FString::Join(Links, TEXT(", ")), *Type);
 					continue;
 				}
-				const bool bShowDefault = bIncludeDefaults && (bFull || !Pin->DoesDefaultValueMatchAutogenerated());
+				// The value of a set or a return says what the node does, also when it is the default one
+				const bool bResult = Node->IsA<UK2Node_VariableSet>() || Node->IsA<UK2Node_FunctionResult>();
+				const bool bShowDefault = bIncludeDefaults && (bFull || bResult || !Pin->DoesDefaultValueMatchAutogenerated());
 				FString Value = bShowDefault ? Pin->GetDefaultAsString() : FString();
 				if (Value.Len() > 80)
 				{

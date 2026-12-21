@@ -30,6 +30,7 @@ The plugin is based on [Claireon 2.2.0](https://github.com/believer-oss/claireon
 - [Editing a graph in one call](#editing-a-graph-in-one-call)
 - [Blueprint search](#blueprint-search)
 - [Console commands](#console-commands)
+- [Tests](#tests)
 - [Known issues and roadmap](TODO.md)
 
 ## Formatting: before and after
@@ -58,7 +59,7 @@ Measured in the same UE 5.7 project: 2249 Blueprints, the largest EventGraph has
 |---|---|---|
 | Empty call (`ping`) | ~280 ms | 5-15 ms |
 | `python_execute` with no tools | ~290 ms | 30-70 ms |
-| 10-node graph, reply size | 18,627 chars of JSON | 714 chars of text |
+| 10-node graph, reply size | 18,627 chars of JSON | 435 chars of text |
 | 40-node graph, reply size | 43,150 chars of JSON | 4,417 chars of text |
 | 5 nodes + a variable + links | 5-10 calls, 2-3 s | 1 call, ~20 ms |
 | Same with compile | compile could hang | 140 ms |
@@ -92,10 +93,11 @@ Internal names are kept from Claireon: module `Claireon`, Python module `claireo
 - **Comment boxes** wrap their nodes after layout.
 
 ### Tokens
-- **`bp_get_graph` returns compact text** instead of JSON: one line per node, then its input sources, changed defaults and exec targets. Graphs are 10-26 times shorter.
+- **`bp_get_graph` returns compact text** instead of JSON: one line per node, then its input sources, changed defaults and exec targets. Pure nodes are written inline as expressions. Graphs are 10-40 times shorter.
 - **`bp_inspect_node`** returns text by default too. The old output is available with `format=json`.
 - **Edit replies** from `bp_apply_delta` are a one-line status and the ids of the new nodes. `response_mode=changed` adds the changed nodes as text, at most 40.
 - **Reading part of a graph:**
+  - `event=` - one event or function with everything it runs;
   - `comment=` - one comment block only;
   - `anchor_node_guid` + `traversal_depth` - the neighbourhood of one node;
   - `changed_only=true` - only what changed since the last read.
@@ -142,34 +144,29 @@ The same graph as in example 1. `bp_get_graph` used to return 18,627 characters 
 }
 ```
 
-Now the whole graph takes 714 characters:
+Now the whole graph takes 435 characters:
 
 ```
-887F9090 Event BeginPlay event=ReceiveBeginPlay
-  then -> 96C4D81E
-E72A714C Get Health get=Health pure
-554D7922 Get MaxHealth get=MaxHealth pure
-1381777E float / float fn=KismetMathLibrary.Divide_DoubleDouble pure
-  A <- E72A714C.Health
-  B <- 554D7922.MaxHealth
-B420E9B3 float < float fn=KismetMathLibrary.Less_DoubleDouble pure
-  A <- 1381777E.ReturnValue
-  B = 0.25
-2330A598 Branch {Branch}
-  Condition <- B420E9B3.ReturnValue
-  then -> 527EA6EA
-  else -> A9478C1E
-527EA6EA Print String fn=KismetSystemLibrary.PrintString
+82A724B8 Event BeginPlay event=ReceiveBeginPlay
+  then -> 49D1622A
+49D1622A Sequence {Sequence}
+  then_0 -> FE0B35F5
+  then_1 -> 2B1FF4DC
+FE0B35F5 Branch {Branch}
+  Condition <- Health / MaxHealth < 0.25
+  then -> B72AC038
+  else -> D16401A3
+B72AC038 Print String fn=KismetSystemLibrary.PrintString
   InString = Low health
-72AAA265 Delay fn=KismetSystemLibrary.Delay
+D16401A3 Set bIsDead set=bIsDead
+  bIsDead = false
+2B1FF4DC Delay fn=KismetSystemLibrary.Delay
   Duration = 0.5
-A9478C1E Set bIsDead set=bIsDead
-96C4D81E Sequence {Sequence}
-  then_0 -> 2330A598
-  then_1 -> 72AAA265
 ```
 
-This text can be pasted back into `bp_apply_delta` as a script.
+A pure node with one reader has no line of its own, it is written into that reader as an expression.
+
+This text can be pasted back into `bp_apply_delta` as a script. Pasted into the same graph it changes nothing, pasted into another Blueprint it creates the same nodes there.
 
 ## Editing a graph in one call
 
@@ -177,17 +174,36 @@ Previously every node, link and pin value took its own call (`bp_add_node`, `bp_
 
 ```python
 claireon.bp_apply_delta(asset_path="/Game/BP_Enemy", graph_name="EventGraph", compile=True, script='''
-var Health float default_value=100
-e = event ReceiveBeginPlay
-g = get Health
-b = Branch
-p = KismetSystemLibrary.PrintString
-  InString = Low health
-e -> b -> p
-g.Health -> b.Condition
+var Health real default_value=100
+var MaxHealth real default_value=100
+var bIsDead bool
+
+event ReceiveBeginPlay():
+    if Health / MaxHealth < 0.25 and not bIsDead:
+        PrintString("Low health")
+        bIsDead = true
+    else:
+        Delay(0.5)
 ''')
 ```
 
+The same script can name nodes, wire pins and edit what is already in the graph:
+
+```
+b = Branch
+b.Condition <- (Health - 10) * 2 <= MaxHealth     # an expression makes the pure nodes behind the pin
+96C4D81E.then_1 -> b                              # ids come from bp_get_graph
+2B1FF4DC.Duration = 1.5
+cut 82A724B8.then
+del D16401A3
+```
+
+- **Expressions:** `+ - * / %`, comparisons, `and` / `or` / `not`, calls (`Func(a, Pin=b)`, `Class.Func()`), members (`Target.Health`, `Target.GetActorLocation().Z`), `Cast(Class, obj)`, `self`.
+- **Statements:** `if` / `elif` / `else`, `for item in Array:`, `for i in 0 to 5:`, `while`, `break`, `return`, `let x = ...`, `Var = value`, `obj.Var = value`, `+=`, `-=`.
+- **Where statements go:** `event Name(Param: type):` starts an event, `after node.pin:` continues an existing chain, `body:` fills the function named by `graph_name`.
+- **Async nodes** (`AsyncLoadPrimaryAsset`, `ListenForGameplayMessages` and others) are created by name, with their dedicated node class where the engine has one.
+- Replacing an expression or cutting a link removes the pure nodes nothing reads any more.
+- An error names the script line and lists the valid pins or functions.
 - New nodes are laid out in place, no separate `bp_format` needed.
 - `dry_run=True` checks the script and changes nothing.
 - `compile=True` compiles right away, errors come with node ids.
@@ -219,6 +235,16 @@ Layout can be run by hand from the editor console, without an agent or tokens:
 |---|---|
 | `Claireon.FormatGraph [/Game/Path/BP] [keep_reroutes] [keep_getters]` | Lays out the open graph, or the graph of the given Blueprint |
 | `Claireon.ViewGraph X Y Zoom` | Moves the view of the open graph to X, Y with the given zoom |
+
+## Tests
+
+The parts added by Clarion Extended have their own automation tests. They run in one call, in about half a minute:
+
+```python
+claireon.test_run(testFilter="ClarionExtended", immediate=True)
+```
+
+They also show up in the Session Frontend under `ClarionExtended`.
 
 ## Known issues and roadmap
 

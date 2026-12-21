@@ -876,6 +876,9 @@ namespace ClaireonBlueprintHelpers
 	 */
 	UClass* PickK2NodeClassForFunction(const UFunction* Function);
 
+	/** Finds a function by its name alone: on the Blueprint, in the Kismet libraries, then among the async action factories */
+	UFunction* FindBareFunction(const UBlueprint* Blueprint, const FString& Name);
+
 	/**
 	 * Returns true if the given asset class short-name is in the Blueprint family
 	 * allowlist used by D1 Branch 1 class validation.

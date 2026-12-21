@@ -6,16 +6,25 @@
 #include "Tools/ClaireonAnimEditToolBase.h" // FToolSchemaBuilder
 #include "ClaireonBlueprintNodeFactory.h"
 #include "Tools/ClaireonBlueprintGraphTool_AddFunction.h"
+#include "Tools/ClaireonGraphExpression.h"
+#include "Tools/ClaireonScriptBlocks.h"
 #include "Tools/ClaireonTool_GetBlueprintGraph.h"
 #include "Tools/ClaireonBlueprintGraphEditToolBase_Internal.h"
 #include "ClaireonBlueprintHelpers.h"
 #include "ClaireonLog.h"
+#include "ClaireonNameResolver.h"
 
+#include "Algo/StableSort.h"
 #include "Engine/Blueprint.h"
 #include "EdGraph/EdGraph.h"
 #include "EdGraph/EdGraphNode.h"
 #include "EdGraph/EdGraphPin.h"
 #include "EdGraphSchema_K2.h"
+#include "GameplayTagContainer.h"
+#include "K2Node_CustomEvent.h"
+#include "K2Node_EnumEquality.h"
+#include "K2Node_FunctionEntry.h"
+#include "K2Node_FunctionResult.h"
 #include "K2Node_Knot.h"
 #include "EdGraphNode_Comment.h"
 
@@ -83,6 +92,20 @@ namespace ClaireonTool_ApplyBlueprintDelta_Private
 		{
 			return *Found;
 		}
+		// The ends of a function, statement blocks start and return there
+		if (Ref == TEXT("@entry") || Ref == TEXT("@result"))
+		{
+			const UClass* Wanted = Ref == TEXT("@entry") ? UK2Node_FunctionEntry::StaticClass() : UK2Node_FunctionResult::StaticClass();
+			for (UEdGraphNode* Node : Graph->Nodes)
+			{
+				if (IsValid(Node) && Node->IsA(Wanted))
+				{
+					return Node;
+				}
+			}
+			OutError = FString::Printf(TEXT("graph '%s' has no function %s"), *Graph->GetName(), Ref == TEXT("@entry") ? TEXT("entry, use 'event Name:' here") : TEXT("result to return a value"));
+			return nullptr;
+		}
 
 		FGuid ParsedGuid;
 		if (FGuid::Parse(Ref, ParsedGuid) && ParsedGuid.IsValid())
@@ -146,6 +169,30 @@ namespace ClaireonTool_ApplyBlueprintDelta_Private
 
 	UEdGraphPin* BPApplyDelta_FindPinOnNode(UEdGraphNode* Node, const FString& PinName, FString& OutError)
 	{
+		// #out is the value a node gives, #0 its first data input
+		if (PinName.StartsWith(TEXT("#")))
+		{
+			const bool bOut = PinName == TEXT("#out");
+			UEdGraphPin* Return = bOut ? Node->FindPin(UEdGraphSchema_K2::PN_ReturnValue, EGPD_Output) : nullptr;
+			if (Return)
+			{
+				return Return;
+			}
+			int32 Left = bOut ? 0 : FCString::Atoi(*PinName + 1);
+			for (UEdGraphPin* Pin : Node->Pins)
+			{
+				const bool bData = Pin && !Pin->bHidden && Pin->Direction == (bOut ? EGPD_Output : EGPD_Input)
+					&& Pin->PinType.PinCategory != UEdGraphSchema_K2::PC_Exec && Pin->PinType.PinCategory != UEdGraphSchema_K2::PC_Delegate
+					&& (bOut || Pin->PinName != UEdGraphSchema_K2::PN_Self);
+				if (bData && Left-- == 0)
+				{
+					return Pin;
+				}
+			}
+			OutError = bOut ? FString::Printf(TEXT("'%s' gives no value"), *Node->GetNodeTitle(ENodeTitleType::ListView).ToString())
+				: FString::Printf(TEXT("'%s' has no input number %d"), *Node->GetNodeTitle(ENodeTitleType::ListView).ToString(), FCString::Atoi(*PinName + 1) + 1);
+			return nullptr;
+		}
 		for (UEdGraphPin* Pin : Node->Pins)
 		{
 			if (Pin && Pin->PinName.ToString().Equals(PinName, ESearchCase::IgnoreCase))
@@ -239,15 +286,20 @@ TSharedPtr<FJsonObject> ClaireonTool_ApplyBlueprintDelta::GetInputSchema() const
 	S.AddBoolean(TEXT("compile"), TEXT("Compile the Blueprint after a successful edit and list up to 10 errors and warnings under 'compile'."));
 	S.AddBoolean(TEXT("dry_run"), TEXT("Run and check every step, report it with the changed text, then take it all back. The Blueprint stays as it was."));
 	S.AddString(TEXT("script"), TEXT("Edits as text, one per line, '#' starts a comment. Node refs: local id, GUID (prefix) or \"Quoted Title\"; pins by name or shown name, quote ones with spaces.\n"
-		"p = KismetSystemLibrary.PrintString   (also: g = get Var, s = set Var, f = SelfFunc, d = Delay, e = event ReceiveBeginPlay, h = event TakeHit in=Amount:float, b = Branch, c = Cast target_class=X, extra key=value or @x,y)\n"
+		"p = KismetSystemLibrary.PrintString   (also: g = get Var or get Var@Class, s = set Var, u = parent Func, f = SelfFunc, d = Delay, e = event ReceiveBeginPlay, h = event TakeHit in=Amount:float, b = Branch, c = Cast target_class=X, extra key=value or @x,y)\n"
 		"p.InString = Hello   (pin default, rest of line)\n"
 		"\"Event BeginPlay\" -> b -> p   (exec chain, bare nodes use then/execute, a middle pin is the output it leaves by: b.else)\n"
 		"g -> p.\"In String\"   (data, a bare source with one output uses it)\n"
+		"br.Condition <- Health <= 0 and not Dead   (expression: + - * / % compare and or not, Func(a, Pin=b), Class.Func(), obj.Var, obj.Func(), Cast(Class, obj))\n"
+		"event TakeHit(Amount: float):   (statement block, indented lines below; 'after node.pin:' adds to an old chain, 'body:' fills the function graph_name)\n"
+		"    Health = Health - Amount   (also: Func(x), let x = Func(), obj.Var = v, X += 1, node_id)\n"
+		"    if Health <= 0:   (elif, else, while cond:, for item in Items:, for i in 0 to 5:, break, return value)\n"
+		"        PrintString(\"dead\")\n"
 		"cut node.pin [other_node]   del node1 node2\n"
 		"var Health float default_value=100   delvar Old1 Old2   (before the nodes, removals last)\n"
 		"func Heal in=Amount:float out=Ok:bool is_pure=true   (made first, graph_name may name it to fill it in the same call)\n"
 		"comment \"Text\" node1 node2   (box around the nodes after layout)\n"
-		"bp_get_graph text pastes back as is: a node line (id first, or id = Type) picks the node, its indented lines edit it: pin = value, pin <- src.pin, pin -> dst. A new link replaces the one an input or exec output had."), false);
+		"bp_get_graph text pastes back as is: a node line (id first, or id = Type) picks the node, its indented lines edit it: pin = value, pin <- src.pin, pin -> dst. A new link, value or expression replaces what the pin had, pure nodes only it read go away. Node lines of another graph are made here, so graph text can be copied."), false);
 	S.AddArray(TEXT("disconnect"), TEXT("Array of connections to break first. Each: {node (GUID/unique GUID prefix of >= 8 hex chars/title/local_id), pin, target_node? (for selective disconnect)}"));
 	S.AddArray(TEXT("remove_nodes"), TEXT("Array of node GUIDs (full, or a unique prefix of >= 8 hex chars) or titles to remove"));
 	S.AddArray(TEXT("nodes"), TEXT("Array of nodes to create. Each: {id (local ref), node_type, position?: {x,y}, ...typed params (function_name, struct_type, ...), node_properties?: {}, num_extra_pins?: int}"));
@@ -292,7 +344,7 @@ FToolResult ClaireonTool_ApplyBlueprintDelta::Execute(const TSharedPtr<FJsonObje
 	if (Ops->TryGetStringField(TEXT("script"), Script))
 	{
 		FString ScriptError;
-		if (!ParseScript(Script, *Ops, ScriptError))
+		if (!ParseScript(Script, Data->Blueprint.Get(), nullptr, *Ops, ScriptError))
 		{
 			return MakeErrorResult(ScriptError);
 		}
@@ -427,6 +479,21 @@ FToolResult ClaireonTool_ApplyBlueprintDelta::Execute(const TSharedPtr<FJsonObje
 		Data->Graph = SavedGraph;
 	}
 
+	FString GraphName;
+	if (MemberError.IsEmpty() && Ops->TryGetStringField(TEXT("graph_name"), GraphName) && !GraphName.IsEmpty())
+	{
+		Graph = ClaireonBlueprintHelpers::FindGraphByName(Blueprint, GraphName);
+		if (!IsValid(Graph))
+		{
+			MemberError = FString::Printf(TEXT("No graph named '%s' on this Blueprint."), *GraphName);
+		}
+	}
+	// The rest of the script reads the types of the members made above
+	if (MemberError.IsEmpty() && !Script.IsEmpty())
+	{
+		ParseScript(Script, Blueprint, Graph, *Ops, MemberError);
+	}
+
 	const TArray<TSharedPtr<FJsonValue>>* RemovedVariables = nullptr;
 	if (MemberError.IsEmpty() && Ops->TryGetArrayField(TEXT("remove_variables"), RemovedVariables))
 	{
@@ -439,15 +506,6 @@ FToolResult ClaireonTool_ApplyBlueprintDelta::Execute(const TSharedPtr<FJsonObje
 		}
 	}
 
-	FString GraphName;
-	if (MemberError.IsEmpty() && Ops->TryGetStringField(TEXT("graph_name"), GraphName) && !GraphName.IsEmpty())
-	{
-		Graph = ClaireonBlueprintHelpers::FindGraphByName(Blueprint, GraphName);
-		if (!IsValid(Graph))
-		{
-			MemberError = FString::Printf(TEXT("No graph named '%s' on this Blueprint."), *GraphName);
-		}
-	}
 	const UEdGraphSchema* Schema = MemberError.IsEmpty() ? Graph->GetSchema() : nullptr;
 	if (MemberError.IsEmpty() && !IsValid(Schema))
 	{
@@ -523,6 +581,16 @@ FToolResult ClaireonTool_ApplyBlueprintDelta::Execute(const TSharedPtr<FJsonObje
 		return ErrResult;
 	};
 
+	// Pure nodes behind a pin that loses its wire go with it, the graph text never showed them as nodes
+	TSet<UEdGraphNode*> Unread;
+	const auto CollectUnread = [&Unread](const UEdGraphPin* Pin)
+	{
+		TArray<UEdGraphNode*> Used;
+		FClaireonGraphExpression::OfPin(Pin, Used);
+		Unread.Append(Used);
+		return !Used.IsEmpty();
+	};
+
 	// ========================================================================
 	// Phase 1: Disconnect
 	// ========================================================================
@@ -555,6 +623,7 @@ FToolResult ClaireonTool_ApplyBlueprintDelta::Execute(const TSharedPtr<FJsonObje
 				continue;
 			}
 
+			CollectUnread(Pin);
 			if (!TargetRef.IsEmpty())
 			{
 				UEdGraphNode* Target = BPApplyDelta_ResolveNodeRef(TargetRef, EmptyMap, Graph, FindErr);
@@ -606,6 +675,7 @@ FToolResult ClaireonTool_ApplyBlueprintDelta::Execute(const TSharedPtr<FJsonObje
 			for (UEdGraphPin* Pin : Node->Pins)
 			{
 				if (!Pin) continue;
+				CollectUnread(Pin);
 				for (UEdGraphPin* Linked : Pin->LinkedTo)
 				{
 					if (Linked && IsValid(Linked->GetOwningNode()))
@@ -702,6 +772,23 @@ FToolResult ClaireonTool_ApplyBlueprintDelta::Execute(const TSharedPtr<FJsonObje
 				}
 			}
 
+			// The skeleton class gets a custom event of this call only when something calls it
+			FString Called;
+			if (!NodeParams->TryGetStringField(TEXT("function_name"), Called))
+			{
+				NodeParams->TryGetStringField(TEXT("node_type"), Called);
+			}
+			Called.RemoveFromStart(TEXT("self."));
+			const bool bNewEvent = CreatedNodesThisCall.ContainsByPredicate([&Called](const UEdGraphNode* Node)
+			{
+				const UK2Node_CustomEvent* Event = Cast<UK2Node_CustomEvent>(Node);
+				return Event && Event->CustomFunctionName == FName(*Called);
+			});
+			if (bNewEvent && !Blueprint->SkeletonGeneratedClass->FindFunctionByName(FName(*Called)))
+			{
+				FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(Blueprint);
+			}
+
 			ClaireonNodeTypeAlias::ResolveNodeTypeAlias(NodeParams);
 			ClaireonMacroShorthand::ResolveIfShorthand(NodeParams);
 			ClaireonBlueprintNodeFactory::FCreateResult R = ClaireonBlueprintNodeFactory::CreateNode(
@@ -734,7 +821,11 @@ FToolResult ClaireonTool_ApplyBlueprintDelta::Execute(const TSharedPtr<FJsonObje
 			}
 
 			LocalIdMap.Add(LocalId, R.Node);
-			IdMapJson->SetStringField(LocalId, R.Node->NodeGuid.ToString(EGuidFormats::DigitsWithHyphens));
+			// Nodes the statement blocks made on their own have no name worth reporting
+			if (!LocalId.StartsWith(TEXT("_")))
+			{
+				IdMapJson->SetStringField(LocalId, R.Node->NodeGuid.ToString(EGuidFormats::DigitsWithHyphens));
+			}
 			Data->LastOperationAffectedNodes.Add(R.Node->NodeGuid);
 			CreatedNodesThisCall.Add(R.Node);
 
@@ -771,8 +862,31 @@ FToolResult ClaireonTool_ApplyBlueprintDelta::Execute(const TSharedPtr<FJsonObje
 		int32 Index;
 	};
 	TArray<FDeferredDefault> DeferredDefaults;
-	const auto ApplyDefault = [&](UEdGraphNode* Node, UEdGraphPin* Pin, const FString& Value) -> FString
+	const auto ApplyDefault = [&](UEdGraphNode* Node, UEdGraphPin* Pin, const FString& Given) -> FString
 	{
+		// Short names of classes and structs and bare gameplay tags get the form the pin takes
+		FString Value = Given;
+		const FName Category = Pin->PinType.PinCategory;
+		const bool bShortName = !Value.IsEmpty() && Value != TEXT("None") && !Value.Contains(TEXT("/"));
+		if (bShortName && (Category == UEdGraphSchema_K2::PC_Class || Category == UEdGraphSchema_K2::PC_SoftClass))
+		{
+			ClaireonNameResolver::FNameResolveResult Resolved;
+			if (const UClass* Class = ClaireonNameResolver::ResolveClassName(Value, nullptr, Resolved))
+			{
+				Value = Class->GetPathName();
+			}
+		}
+		else if (bShortName && Category == UEdGraphSchema_K2::PC_Object && Pin->PinType.PinSubCategoryObject == UScriptStruct::StaticClass())
+		{
+			if (const UScriptStruct* Struct = FindFirstObject<UScriptStruct>(*Value))
+			{
+				Value = Struct->GetPathName();
+			}
+		}
+		else if (bShortName && Pin->PinType.PinSubCategoryObject == FGameplayTag::StaticStruct() && !Value.StartsWith(TEXT("(")))
+		{
+			Value = FString::Printf(TEXT("(TagName=\"%s\")"), *Value);
+		}
 		Node->Modify();
 		EditedNodes.AddUnique(Node);
 		if (const UEdGraphSchema_K2* K2Schema = Cast<const UEdGraphSchema_K2>(Schema))
@@ -842,6 +956,11 @@ FToolResult ClaireonTool_ApplyBlueprintDelta::Execute(const TSharedPtr<FJsonObje
 					return CancelAndError(FString::Printf(
 						TEXT("pin_defaults[%d]: cannot set a default on output pin '%s'"), PinDefaultIdx, *PinName));
 				}
+				// A value takes the place of an expression, a wire from a node of its own has to be cut first
+				if (Pin->LinkedTo.Num() > 0 && CollectUnread(Pin))
+				{
+					Pin->BreakAllPinLinks();
+				}
 				if (Pin->LinkedTo.Num() > 0)
 				{
 					return CancelAndError(FString::Printf(
@@ -849,7 +968,7 @@ FToolResult ClaireonTool_ApplyBlueprintDelta::Execute(const TSharedPtr<FJsonObje
 				}
 
 				// A wildcard pin gets its type from a wire, its default waits for the connections
-				if (Pin->PinType.PinCategory == UEdGraphSchema_K2::PC_Wildcard)
+				if (Pin->PinType.PinCategory == UEdGraphSchema_K2::PC_Wildcard || Node->IsA<UK2Node_EnumEquality>())
 				{
 					DeferredDefaults.Add({ Node, PinName, Value, PinDefaultIdx });
 					++PinDefaultIdx;
@@ -1031,6 +1150,10 @@ FToolResult ClaireonTool_ApplyBlueprintDelta::Execute(const TSharedPtr<FJsonObje
 					ConnIdx, *FromRef, *FromPinName, *ToRef, *ToPinName, *Resp.Message.ToString()));
 			}
 
+			if (Resp.Response == CONNECT_RESPONSE_BREAK_OTHERS_B)
+			{
+				CollectUnread(ToPin);
+			}
 			if (Resp.Response == CONNECT_RESPONSE_BREAK_OTHERS_A) FromPin->BreakAllPinLinks();
 			if (Resp.Response == CONNECT_RESPONSE_BREAK_OTHERS_B) ToPin->BreakAllPinLinks();
 
@@ -1068,6 +1191,26 @@ FToolResult ClaireonTool_ApplyBlueprintDelta::Execute(const TSharedPtr<FJsonObje
 		if (!DefaultError.IsEmpty())
 		{
 			return CancelAndError(FString::Printf(TEXT("pin_defaults[%d]: %s"), Deferred.Index, *DefaultError));
+		}
+	}
+
+	for (bool bRemoved = true; bRemoved;)
+	{
+		bRemoved = false;
+		for (auto It = Unread.CreateIterator(); It; ++It)
+		{
+			UEdGraphNode* Node = *It;
+			const bool bRead = Node->Pins.ContainsByPredicate([](const UEdGraphPin* Pin) { return Pin->Direction == EGPD_Output && !Pin->LinkedTo.IsEmpty(); });
+			if (!bRead && Graph->Nodes.Contains(Node))
+			{
+				Data->LastOperationAffectedNodes.Remove(Node->NodeGuid);
+				EditedNodes.Remove(Node);
+				Node->Modify();
+				Node->BreakAllNodeLinks();
+				Graph->RemoveNode(Node);
+				It.RemoveCurrent();
+				bRemoved = true;
+			}
 		}
 	}
 
@@ -1343,7 +1486,7 @@ void ClaireonTool_ApplyBlueprintDelta::ParseEndpoint(const FString& Text, const 
 	OutPin = Unquote(Trimmed.Mid(Dot + 1));
 }
 
-bool ClaireonTool_ApplyBlueprintDelta::ParseScript(const FString& Script, FJsonObject& Ops, FString& OutError)
+bool ClaireonTool_ApplyBlueprintDelta::ParseScript(const FString& Script, const UBlueprint* Blueprint, const UEdGraph* Graph, FJsonObject& Ops, FString& OutError)
 {
 	TArray<TSharedPtr<FJsonValue>> Nodes;
 	TArray<TSharedPtr<FJsonValue>> PinDefaults;
@@ -1433,6 +1576,26 @@ bool ClaireonTool_ApplyBlueprintDelta::ParseScript(const FString& Script, FJsonO
 			BaseIndent = FMath::Min(BaseIndent, IndentOf(Text));
 		}
 	}
+	const auto CleanLine = [](const FString& Text)
+	{
+		const int32 Hash = FindOutsideQuotes(Text, TEXT("#"));
+		return (Hash == INDEX_NONE ? Text : Text.Left(Hash)).TrimStartAndEnd();
+	};
+	// Expressions may name nodes and variables of the script, also those written further down
+	FClaireonScriptBlocks Blocks(Blueprint, Graph, Nodes, PinDefaults, Connections);
+	for (const FString& Text : Lines)
+	{
+		const TArray<FString> Words = IndentOf(Text) == BaseIndent ? Tokenize(CleanLine(Text)) : TArray<FString>();
+		if (Words.Num() > 2 && Words[1] == TEXT("="))
+		{
+			Blocks.NodeIds.Add(Words[0]);
+		}
+	}
+	const auto BlockError = [&Blocks, &Lines]()
+	{
+		const FString Text = Lines.IsValidIndex(Blocks.ErrorLine - 1) ? Lines[Blocks.ErrorLine - 1].TrimStartAndEnd() : FString();
+		return FString::Printf(TEXT("script line %d '%s': %s"), Blocks.ErrorLine, *Text, *Blocks.Error);
+	};
 	// Entries remember the script line they came from, errors name it
 	int32 LastLine = 0;
 	const auto StampLine = [&LastLine](TArray<TSharedPtr<FJsonValue>>& Entries)
@@ -1456,13 +1619,7 @@ bool ClaireonTool_ApplyBlueprintDelta::ParseScript(const FString& Script, FJsonO
 			break;
 		}
 		LastLine = LineIdx + 1;
-		FString Line = Lines[LineIdx];
-		const int32 Hash = FindOutsideQuotes(Line, TEXT("#"));
-		if (Hash != INDEX_NONE)
-		{
-			Line.LeftInline(Hash);
-		}
-		Line.TrimStartAndEndInline();
+		FString Line = CleanLine(Lines[LineIdx]);
 		if (Line.IsEmpty())
 		{
 			continue;
@@ -1471,6 +1628,37 @@ bool ClaireonTool_ApplyBlueprintDelta::ParseScript(const FString& Script, FJsonO
 
 		// Text as bp_get_graph writes it: a node line picks the node, its indented pin lines edit it
 		const bool bIndented = IndentOf(Lines[LineIdx]) > BaseIndent;
+		// Blueprint level commands, a word followed by '=' is a node id instead
+		const TArray<FString> Words = Tokenize(Line);
+		const FString Command = !bIndented && Words.Num() > 1 && Words[1] != TEXT("=") ? Words[0] : FString();
+		const bool bMember = Command == TEXT("var") || Command == TEXT("delvar") || Command == TEXT("func");
+		if (bMember == (Graph != nullptr))
+		{
+			if (!bIndented)
+			{
+				CurrentNode.Reset();
+			}
+			continue;
+		}
+		if (!bIndented && FClaireonScriptBlocks::IsBlockHeader(Line))
+		{
+			TArray<FClaireonScriptBlocks::FLine> Block;
+			for (int32 Next = LineIdx; Next < Lines.Num() && (Next == LineIdx || CleanLine(Lines[Next]).IsEmpty() || IndentOf(Lines[Next]) > BaseIndent); ++Next)
+			{
+				if (!CleanLine(Lines[Next]).IsEmpty())
+				{
+					Block.Add({ Next + 1, IndentOf(Lines[Next]), CleanLine(Lines[Next]) });
+				}
+			}
+			if (!Blocks.Build(Block))
+			{
+				OutError = BlockError();
+				return false;
+			}
+			CurrentNode.Reset();
+			LineIdx = Block.Last().Number - 1;
+			continue;
+		}
 		if (bIndented && !CurrentNode.IsEmpty())
 		{
 			FString Body = Line;
@@ -1487,6 +1675,19 @@ bool ClaireonTool_ApplyBlueprintDelta::ParseScript(const FString& Script, FJsonO
 			{
 				const bool bIncoming = Back != INDEX_NONE;
 				const FString Pin = Unquote(StripType(Body.Left(bIncoming ? Back : Arrow)));
+				if (bIncoming && Blocks.IsUnchanged(Body.Mid(Back + 2), CurrentNode, Pin))
+				{
+					continue;
+				}
+				if (bIncoming && Blocks.IsExpression(StripType(Body.Mid(Back + 2))))
+				{
+					if (!Blocks.Assign(StripType(Body.Mid(Back + 2)), CurrentNode, Pin, LineIdx + 1))
+					{
+						OutError = BlockError();
+						return false;
+					}
+					continue;
+				}
 				TArray<FString> Others;
 				StripType(Body.Mid((bIncoming ? Back : Arrow) + 2)).ParseIntoArray(Others, TEXT(","));
 				for (const FString& Other : Others)
@@ -1513,17 +1714,29 @@ bool ClaireonTool_ApplyBlueprintDelta::ParseScript(const FString& Script, FJsonO
 		}
 		CurrentNode.Reset();
 
-		// Blueprint level commands, a word followed by '=' is a node id instead
-		const TArray<FString> Words = Tokenize(Line);
-		const FString Command = Words.Num() > 1 && Words[1] != TEXT("=") ? Words[0] : FString();
-
 		// A bp_get_graph node line starts with the GUID id, the rest of it describes the node
 		const bool bHexId = Words.Num() > 0 && Words[0].Len() >= 8
 			&& !Words[0].Contains(TEXT(".")) && Words[0].Len() == FCString::Strspn(*Words[0], TEXT("0123456789ABCDEFabcdef"));
 		if (bHexId && (Words.Num() == 1 || Words[1] != TEXT("=")) && FindOutsideQuotes(Line, TEXT("->")) == INDEX_NONE)
 		{
 			CurrentNode = Words[0];
-			continue;
+			const int32 Kind = Words.IndexOfByPredicate([](const FString& Word)
+			{
+				return Word.StartsWith(TEXT("{")) || Word.StartsWith(TEXT("fn=")) || Word.StartsWith(TEXT("get=")) || Word.StartsWith(TEXT("set=")) || Word.StartsWith(TEXT("cast="))
+					|| Word.StartsWith(TEXT("event=")) || Word.StartsWith(TEXT("custom_event=")) || Word.StartsWith(TEXT("macro=")) || Word.StartsWith(TEXT("parent="));
+			});
+			TMap<FString, UEdGraphNode*> NoIds;
+			FString NotFound;
+			if (Kind == INDEX_NONE || BPApplyDelta_ResolveNodeRef(CurrentNode, NoIds, const_cast<UEdGraph*>(Graph), NotFound))
+			{
+				continue;
+			}
+			// Text of another graph, the node is made here from what the line says about it
+			Line = CurrentNode + TEXT(" =");
+			for (int32 I = Kind; I < Words.Num() && Words[I] != TEXT("//"); ++I)
+			{
+				Line += TEXT(" ") + Words[I];
+			}
 		}
 
 		if (Command == TEXT("var"))
@@ -1645,6 +1858,29 @@ bool ClaireonTool_ApplyBlueprintDelta::ParseScript(const FString& Script, FJsonO
 			continue;
 		}
 
+		// node.pin <- expression
+		const int32 Feed = FindOutsideQuotes(Line, TEXT("<-"));
+		if (Feed != INDEX_NONE)
+		{
+			FString NodeRef, PinName;
+			ParseEndpoint(Line.Left(Feed), TEXT(""), NodeRef, PinName);
+			if (PinName.IsEmpty())
+			{
+				OutError = Where + TEXT(": '<-' needs a pin on its left, as in node.pin <- value");
+				return false;
+			}
+			if (Blocks.IsUnchanged(Line.Mid(Feed + 2), NodeRef, PinName))
+			{
+				continue;
+			}
+			if (!Blocks.Assign(Line.Mid(Feed + 2), NodeRef, PinName, LineIdx + 1))
+			{
+				OutError = BlockError();
+				return false;
+			}
+			continue;
+		}
+
 		// A chain: the first pin is an output, the last an input, a middle pin is the output it leaves by
 		if (FindOutsideQuotes(Line, TEXT("->")) != INDEX_NONE)
 		{
@@ -1705,7 +1941,34 @@ bool ClaireonTool_ApplyBlueprintDelta::ParseScript(const FString& Script, FJsonO
 			continue;
 		}
 
-		const TArray<FString> Tokens = Tokenize(Right);
+		TArray<FString> Tokens = Tokenize(Right);
+		// Node kinds as bp_get_graph writes them: fn=Class.Func, get=Var@Class, {Branch}
+		if (!Tokens.IsEmpty())
+		{
+			Tokens.Remove(TEXT("pure"));
+			FString Kind, Member;
+			if (Tokens[0].StartsWith(TEXT("{")) && Tokens[0].EndsWith(TEXT("}")))
+			{
+				Tokens[0].MidInline(1, Tokens[0].Len() - 2);
+			}
+			else if (Tokens[0].Split(TEXT("="), &Kind, &Member))
+			{
+				Tokens[0] = Member;
+				if (Kind == TEXT("custom_event"))
+				{
+					Kind = TEXT("event");
+				}
+				if (Kind == TEXT("cast"))
+				{
+					Tokens.Insert(TEXT("Cast"), 0);
+					Tokens[1] = TEXT("target_class=") + Member;
+				}
+				else if (Kind != TEXT("fn") && Kind != TEXT("macro"))
+				{
+					Tokens.Insert(Kind, 0);
+				}
+			}
+		}
 		if (Left.IsEmpty() || Left.Contains(TEXT(" ")) || Left.Contains(TEXT("\"")) || Tokens.IsEmpty())
 		{
 			OutError = Where + TEXT(": a new node is 'id = Type [key=value ...] [@x,y]' with a one word id");
@@ -1715,16 +1978,23 @@ bool ClaireonTool_ApplyBlueprintDelta::ParseScript(const FString& Script, FJsonO
 		Spec->SetStringField(TEXT("id"), Left);
 		int32 First = 1;
 		const FString& Type = Tokens[0];
-		if (Type == TEXT("get") && Tokens.Num() > 1)
+		if ((Type == TEXT("get") || Type == TEXT("set")) && Tokens.Num() > 1)
 		{
-			Spec->SetStringField(TEXT("node_type"), TEXT("VariableGet"));
-			Spec->SetStringField(TEXT("variable_name"), Unquote(Tokens[1]));
+			FString Variable = Unquote(Tokens[1]);
+			FString Owner;
+			// Var@Class is a variable of another class
+			if (Variable.Split(TEXT("@"), &Variable, &Owner))
+			{
+				Spec->SetStringField(TEXT("member_parent"), Owner);
+			}
+			Spec->SetStringField(TEXT("node_type"), Type == TEXT("get") ? TEXT("VariableGet") : TEXT("VariableSet"));
+			Spec->SetStringField(TEXT("variable_name"), Variable);
 			First = 2;
 		}
-		else if (Type == TEXT("set") && Tokens.Num() > 1)
+		else if (Type == TEXT("parent") && Tokens.Num() > 1)
 		{
-			Spec->SetStringField(TEXT("node_type"), TEXT("VariableSet"));
-			Spec->SetStringField(TEXT("variable_name"), Unquote(Tokens[1]));
+			Spec->SetStringField(TEXT("node_type"), TEXT("CallParentFunction"));
+			Spec->SetStringField(TEXT("function_name"), Unquote(Tokens[1]));
 			First = 2;
 		}
 		else if (Type == TEXT("event") && Tokens.Num() > 1)
@@ -1780,6 +2050,14 @@ bool ClaireonTool_ApplyBlueprintDelta::ParseScript(const FString& Script, FJsonO
 		Nodes.Add(MakeShared<FJsonValueObject>(Spec));
 		CurrentNode = Left;
 	}
+
+	// Events go first, so that calls of a new custom event have it to bind to
+	const auto IsEvent = [](const TSharedPtr<FJsonValue>& Value)
+	{
+		FString Type;
+		return Value->AsObject().IsValid() && Value->AsObject()->TryGetStringField(TEXT("node_type"), Type) && (Type == TEXT("EventOverride") || Type == TEXT("CustomEvent"));
+	};
+	Algo::StableSort(Nodes, [&IsEvent](const TSharedPtr<FJsonValue>& A, const TSharedPtr<FJsonValue>& B) { return IsEvent(A) && !IsEvent(B); });
 
 	Ops.SetArrayField(TEXT("nodes"), Nodes);
 	Ops.SetArrayField(TEXT("pin_defaults"), PinDefaults);
