@@ -11,6 +11,18 @@ Status: **In progress** - being worked on now, **Planned** - accepted, not start
 | Only Unreal Engine 5.7 is built and tested; other UE 5 versions are not supported yet | Use UE 5.7 | Planned |
 | Plan: build on every UE 5 version from 5.0, guard engine API differences with `ENGINE_MINOR_VERSION` checks, list the tested versions in the README | | Planned |
 
+## Text instead of JSON
+
+The MCP transport stays JSON-RPC. Everything an agent reads and writes moves to compact text: what a tool returns can be pasted back as an edit. JSON parameters stay for the inherited tests and internal calls, but are no longer shown to agents.
+
+| Issue | Workaround | Status |
+|---|---|---|
+| About 80 tools take JSON arrays or objects (`nodes`, `connections`, `user_defined_pins`, Behavior Tree, State Tree, Niagara, PCG, Material, Widget and sequence specs) | Use the Blueprint `script` where it exists | Planned |
+| Assets other than Blueprints are read as JSON | | Planned |
+| Plan: one text grammar for every graph: the Blueprint line format (`id Title fn=...`, `pin <- src`, `then -> dst`) for Material, Niagara, PCG and Anim graphs, indented trees for Behavior Trees, State Trees and widgets | | Planned |
+| Plan: every tool returns short text and keeps structured data for Python only; `tool_search` shows a short signature and a script example instead of the JSON schema | | Planned |
+| Plan, in order: Blueprints (events with parameters, nested expressions), Behavior Trees, Data Assets and properties, widgets, State Trees, level sequences, Material, Niagara and PCG | | Planned |
+
 ## Blueprint formatting
 
 | Issue | Workaround | Status |
