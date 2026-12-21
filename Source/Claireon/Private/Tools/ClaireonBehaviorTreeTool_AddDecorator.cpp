@@ -4,6 +4,7 @@
 #include "Tools/ClaireonBehaviorTreeTool_AddDecorator.h"
 #include "Tools/FToolSchemaBuilder.h"
 #include "Tools/ClaireonBehaviorTreeHelpers.h"
+#include "Layout/ClaireonBehaviorTreeLayout.h"
 #include "ClaireonNameResolver.h"
 #include "BehaviorTree/BehaviorTree.h"
 #include "BehaviorTree/BTDecorator.h"
@@ -87,6 +88,7 @@ FToolResult ClaireonBehaviorTreeTool_AddDecorator::Execute(const TSharedPtr<FJso
 	// AddSubNode manages its own FScopedTransaction
 	ClaireonBehaviorTreeHelpers::AttachSubNode(ParentGraphNode, DecoratorGraphNode, Graph);
 
+	FClaireonBehaviorTreeLayout::Place({}, {}, { ParentGraphNode });
 	Data->FocusedNodeGuid = DecoratorGraphNode->NodeGuid;
 	Data->LastOperationStatus = FString::Printf(TEXT("add_decorator - Added %s to {%s}"),
 		*DecoratorClassName, *NodeGuid.ToString(EGuidFormats::DigitsWithHyphensLower));

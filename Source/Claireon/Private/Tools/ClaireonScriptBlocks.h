@@ -125,6 +125,8 @@ private:
 	bool bInBlock = false;
 	bool bResultUsed = false;
 	TArray<FExecEnd> Flow;
+	/** Exec inputs an 'after' block was put in front of */
+	TArray<FExecEnd> OldNext;
 	TArray<FString> LoopStack;
 	TMap<FString, FValue> Scope;
 };

@@ -295,7 +295,7 @@ TSharedPtr<FJsonObject> ClaireonTool_ApplyBlueprintDelta::GetInputSchema() const
 		"\"Event BeginPlay\" -> b -> p   (exec chain, bare nodes use then/execute, a middle pin is the output it leaves by: b.else)\n"
 		"g -> p.\"In String\"   (data, a bare source with one output uses it)\n"
 		"br.Condition <- Health <= 0 and not Dead   (expression: + - * / % compare and or not, Func(a, Pin=b), Class.Func(), obj.Var, obj.Func(), Cast(Class, obj))\n"
-		"event TakeHit(Amount: float):   (statement block, indented lines below; 'after node.pin:' adds to an old chain, 'body:' fills the function graph_name)\n"
+		"event TakeHit(Amount: float):   (statement block, indented lines below; 'after node:' or 'after node.pin:' puts lines into an old chain, what ran next runs after them, 'body:' fills the function graph_name)\n"
 		"    Health = Health - Amount   (also: Func(x), let x = Func(), obj.Var = v, X += 1, node_id)\n"
 		"    if Health <= 0:   (elif, else, while cond:, for item in Items:, for i in 0 to 5:, break, return value)\n"
 		"        PrintString(\"dead\")\n"
@@ -1272,6 +1272,11 @@ FToolResult ClaireonTool_ApplyBlueprintDelta::ApplyOne(const TSharedPtr<FJsonObj
 				return CancelAndError(FString::Printf(TEXT("connections[%d] from '%s': %s"), ConnIdx, *FromRef, *FindErr));
 			}
 			UEdGraphNode* ToNode = BPApplyDelta_ResolveNodeRef(ToRef, LocalIdMap, Graph, FindErr);
+			bool bOptional = false;
+			if (!IsValid(ToNode) && (*ConnObj)->TryGetBoolField(TEXT("optional"), bOptional) && bOptional)
+			{
+				continue;
+			}
 			if (!IsValid(ToNode))
 			{
 				FailingConnectionIndex = ConnIdx;

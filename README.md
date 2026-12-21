@@ -28,6 +28,7 @@ The plugin is based on [Claireon 2.2.0](https://github.com/believer-oss/claireon
 - [What changed compared to Claireon](#what-changed-compared-to-claireon)
 - [Reading a graph: JSON vs text](#reading-a-graph-json-vs-text)
 - [Editing a graph in one call](#editing-a-graph-in-one-call)
+- [Behavior Trees and Data Assets as text](#behavior-trees-and-data-assets-as-text)
 - [Blueprint search](#blueprint-search)
 - [Console commands](#console-commands)
 - [Tests](#tests)
@@ -89,8 +90,9 @@ Internal names are kept from Claireon: module `Claireon`, Python module `claireo
 - **No crossings:** pins and wires do not overlap, nodes do not cover other wires.
 - **Shared variable getters and pure nodes** are copied to each reader, so no long wires run across the whole graph.
 - **Event binding** (the red wire into `Bind Event`) goes through `Create Event` instead of a wire across half the graph.
-- **Only what the agent changed is laid out.** `bp_apply_delta` places new and rewired nodes and shifts their neighbours. Manual layout elsewhere in the graph is left alone.
+- **Only what the agent changed is laid out.** `bp_apply_delta` places new and rewired nodes and shifts their neighbours. What runs after an inserted piece moves right or down with its data nodes, an event stays under the event above it. Manual layout elsewhere in the graph is left alone.
 - **Comment boxes** wrap their nodes after layout.
+- **Reroute nodes** made by the layout keep their ids when the graph is laid out again, the ones placed by hand stay after an edit.
 
 ### Tokens
 - **`bp_get_graph` returns compact text** instead of JSON: one line per node, then its input sources, changed defaults and exec targets. Pure nodes are written inline as expressions. Graphs are 10-40 times shorter.
@@ -206,7 +208,7 @@ del D16401A3
 
 - **Expressions:** `+ - * / %`, comparisons, `and` / `or` / `not`, calls (`Func(a, Pin=b)`, `Class.Func()`), members (`Target.Health`, `Target.GetActorLocation().Z`), `Cast(Class, obj)`, `self`.
 - **Statements:** `if` / `elif` / `else`, `for item in Array:`, `for i in 0 to 5:`, `while`, `break`, `return`, `let x = ...`, `Var = value`, `obj.Var = value`, `+=`, `-=`.
-- **Where statements go:** `event Name(Param: type):` starts an event, `after node.pin:` continues an existing chain, `body:` fills the function named by `graph_name`.
+- **Where statements go:** `event Name(Param: type):` starts an event, `after node:` or `after node.pin:` puts lines into an existing chain and keeps what ran next, `body:` fills the function named by `graph_name`.
 - **Async nodes** (`AsyncLoadPrimaryAsset`, `ListenForGameplayMessages` and others) are created by name, with their dedicated node class where the engine has one.
 - Replacing an expression or cutting a link removes the pure nodes nothing reads any more.
 - An error has a stable code and names the script line: `[unknown-pin] script line 12: ...`. The valid pins are listed.
@@ -218,6 +220,40 @@ del D16401A3
 - `dry_run=True` checks the script and changes nothing.
 - `compile=True` compiles right away, errors come with node ids.
 - The reply lists only the changed nodes, in the same text format.
+
+## Behavior Trees and Data Assets as text
+
+`behaviortree_get_text` returns a tree as indented text, and the same text is the script of `behaviortree_apply_delta`. Filling an empty tree:
+
+```python
+claireon.behaviortree_apply_delta(asset_path="/Game/AI/BT_Enemy", save=True, script='''
+Root
+  Selector
+    Sequence as attack
+      @BTDecorator_Blackboard
+        BlackboardKey = TargetActor
+      BTTask_MoveTo
+        AcceptableRadius = 120
+      BTTask_Wait
+        WaitTime = 0.5
+''')
+```
+
+- `#id` names a node that is in the tree already. Written under another node it moves there, `del #id` removes it, `at 0` sets its place in the row.
+- `@Class` adds a decorator or a service.
+- Nodes are placed without overlaps, loose service and decorator copies are cleaned up.
+- The script runs on a copy first, a mistake leaves the tree as it was. `dry_run=True` stops there.
+
+`uobject_get_text` and `uobject_apply_script` do the same for the properties of Data Assets and other assets, several in one call:
+
+```
+asset /Game/Data/DA_Goblin /Game/Data/DA_Orc
+MaxHealth = 150
+Attack.Damage = 25
+Loot += (Item="Gold",Count=5)
+Loot[0].Count = 3
+del Tags[2]
+```
 
 ## Blueprint search
 

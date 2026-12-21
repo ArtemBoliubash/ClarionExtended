@@ -395,7 +395,9 @@ TSharedPtr<FJsonObject> ClaireonPyExec_ComputeSessionHint(
 		return Hint;
 	}
 
-	return Cl622PyHintInternal::Cl622Py_BuildHintFromScript(Code);
+	// The other tool helps only when the property could not be read
+	const bool bReadFailed = Logs.Contains(TEXT("Failed to find property")) || Logs.Contains(TEXT("is protected and cannot be read"));
+	return bReadFailed ? Cl622PyHintInternal::Cl622Py_BuildHintFromScript(Code) : nullptr;
 }
 
 

@@ -60,6 +60,8 @@
 
 // Per-family apply_delta tools
 #include "Tools/ClaireonBehaviorTreeTool_ApplyDelta.h"
+#include "Tools/ClaireonBehaviorTreeTool_GetText.h"
+#include "Tools/ClaireonTool_UObjectText.h"
 #include "Tools/ClaireonEQSTool_ApplyDelta.h"
 #include "Tools/ClaireonLevelSequenceTool_ApplyDelta.h"
 #include "Tools/ClaireonMaterialTool_ApplyDelta.h"
@@ -1334,6 +1336,7 @@ TArray<TSharedPtr<IClaireonTool>> FClaireonBuiltinToolProvider::GetTools() const
 
 	// Per-family apply_delta tools (alphabetical by family)
 	Tools.Add(MakeShared<FClaireonBehaviorTreeTool_ApplyDelta>());
+	Tools.Add(MakeShared<ClaireonBehaviorTreeTool_GetText>());
 	Tools.Add(MakeShared<FClaireonEQSTool_ApplyDelta>());
 	Tools.Add(MakeShared<FClaireonLevelSequenceTool_ApplyDelta>());
 	Tools.Add(MakeShared<FClaireonMaterialTool_ApplyDelta>());
@@ -1355,6 +1358,8 @@ TArray<TSharedPtr<IClaireonTool>> FClaireonBuiltinToolProvider::GetTools() const
 	Tools.Add(MakeShared<ClaireonTool_StructInspect>());
 	Tools.Add(MakeShared<ClaireonTool_UObjectInspect>());
 	Tools.Add(MakeShared<ClaireonTool_UObjectSetProperty>());
+	Tools.Add(MakeShared<ClaireonTool_UObjectGetText>());
+	Tools.Add(MakeShared<ClaireonTool_UObjectApplyScript>());
 	Tools.Add(MakeShared<ClaireonTool_ComponentReregister>());
 	Tools.Add(MakeShared<ClaireonTool_UObjectReferencers>());
 	Tools.Add(MakeShared<ClaireonTool_WPActorDescInspect>());

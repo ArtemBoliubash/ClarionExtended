@@ -52,6 +52,9 @@ namespace ClaireonBehaviorTreeHelpers
 	/** Attach a decorator or service graph node to its parent, it leaves the graph node list so no floating copy stays */
 	void AttachSubNode(UBehaviorTreeGraphNode* Parent, UBehaviorTreeGraphNode* SubNode, UBehaviorTreeGraph* Graph);
 
+	/** Services and decorators left in the graph node list by earlier versions, returns how many were taken out */
+	int32 RemoveLooseSubNodes(UBehaviorTreeGraph* Graph);
+
 	/** Connect a child graph node to a parent graph node at the specified child index. */
 	bool ConnectNodes(UBehaviorTreeGraphNode* Parent, UBehaviorTreeGraphNode* Child, int32 ChildIndex, FString& OutError);
 

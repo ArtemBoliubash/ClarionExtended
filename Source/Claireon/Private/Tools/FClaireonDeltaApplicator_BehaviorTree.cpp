@@ -3,6 +3,7 @@
 
 #include "Tools/FClaireonDeltaApplicator_BehaviorTree.h"
 #include "Tools/ClaireonBehaviorTreeHelpers.h"
+#include "Layout/ClaireonBehaviorTreeLayout.h"
 #include "Tools/ClaireonBehaviorTreeEditToolBase.h"
 #include "ClaireonNameResolver.h"
 #include "ClaireonPathResolver.h"
@@ -470,6 +471,13 @@ void FClaireonDeltaApplicator_BehaviorTree::FinalizeSession(const FString& Sessi
 	UBehaviorTreeGraph* Graph = CachedGraph.Get();
 	if (IsValid(Graph))
 	{
+		TSet<UBehaviorTreeGraphNode*> Created;
+		for (const TWeakObjectPtr<UBehaviorTreeGraphNode>& Node : CreatedNodesThisCall)
+		{
+			Created.Add(Node.Get());
+		}
+		FClaireonBehaviorTreeLayout::Place(Created, {}, {});
+		ClaireonBehaviorTreeHelpers::RemoveLooseSubNodes(Graph);
 		Graph->UpdateAsset();
 	}
 }

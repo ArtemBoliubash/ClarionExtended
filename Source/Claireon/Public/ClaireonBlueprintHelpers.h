@@ -754,6 +754,9 @@ namespace ClaireonBlueprintHelpers
 	 */
 	void AutoLayoutNodes(class UEdGraph* Graph, const TArray<class UEdGraphNode*>& LayoutNodes);
 
+	/** Overlapping nodes, exec wires that run back or behind a node, one line each */
+	TArray<FString> FindLayoutProblems(class UEdGraph* Graph);
+
 	/** Add a comment box titled Text around Nodes as they are drawn */
 	UEdGraphNode_Comment* AddCommentAround(class UEdGraph* Graph, const TArray<class UEdGraphNode*>& Nodes, const FString& Text);
 

@@ -17,7 +17,10 @@
 #include "BehaviorTree/BehaviorTree.h"
 #include "BehaviorTreeGraph.h"
 #include "BehaviorTreeGraphNode.h"
+#include "BehaviorTreeGraphNode_Decorator.h"
 #include "Dom/JsonObject.h"
+#include "Engine/DataAsset.h"
+#include "Layout/ClaireonBehaviorTreeLayout.h"
 #include "EdGraph/EdGraph.h"
 #include "EdGraph/EdGraphNode.h"
 #include "EdGraph/EdGraphPin.h"
@@ -607,6 +610,82 @@ bool FClarionLayoutGraphTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_CUSTOM_SIMPLE_AUTOMATION_TEST(FClarionLayoutEditsTest, FClarionExtendedTestBase, "ClarionExtended.Layout.ManyEdits",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FClarionLayoutEditsTest::RunTest(const FString& Parameters)
+{
+	ON_SCOPE_EXIT { Cleanup(); };
+	FString Script = TEXT("var Health real\nvar Armor real\nvar Dead bool\n");
+	for (const TCHAR* Event : { TEXT("A"), TEXT("B"), TEXT("C"), TEXT("D") })
+	{
+		Script += FString::Printf(TEXT(
+			"event Go%s(Amount: float):\n"
+			"  PrintString(\"%s1\")\n"
+			"  if Health > Amount:\n"
+			"    PrintString(\"%s2\")\n"
+			"    Health = Health - Amount\n"
+			"    PrintString(\"%s3\")\n"
+			"  else:\n"
+			"    PrintString(\"%s4\")\n"
+			"    Dead = true\n"
+			"    PrintString(\"%s5\")\n"), Event, Event, Event, Event, Event, Event);
+	}
+	if (!MakeBlueprint() || !ApplyOk(*Script))
+	{
+		return false;
+	}
+	const auto Id = [&](const TCHAR* Text)
+	{
+		for (const UEdGraphNode* Node : EventGraph()->Nodes)
+		{
+			const UEdGraphPin* Pin = Node->FindPin(TEXT("InString"));
+			if (Pin && Pin->DefaultValue == Text)
+			{
+				return Node->NodeGuid.ToString(EGuidFormats::DigitsLower);
+			}
+		}
+		AddError(FString(TEXT("No print of ")) + Text);
+		return FString();
+	};
+	// Every node of a chain still runs, what was cut off would have no wire in
+	const auto Unreached = [&]
+	{
+		int32 Count = 0;
+		for (const UEdGraphNode* Node : EventGraph()->Nodes)
+		{
+			const UEdGraphPin* Pin = Node->FindPin(UEdGraphSchema_K2::PN_Execute, EGPD_Input);
+			Count += Pin && Pin->LinkedTo.IsEmpty() ? 1 : 0;
+		}
+		return Count;
+	};
+	int32 Total = 0;
+	const auto Edit = [&](const TCHAR* What, const FString& Text)
+	{
+		const IClaireonTool::FToolResult Result = Apply(*Text);
+		TestFalse(FString::Printf(TEXT("%s: %s"), What, *Result.ErrorMessage), Result.bIsError);
+		TestEqual(FString::Printf(TEXT("%s: nodes cut off"), What), Unreached(), 0);
+		const TArray<FString> Problems = ClaireonBlueprintHelpers::FindLayoutProblems(EventGraph());
+		if (Problems.Num() > Total)
+		{
+			AddError(FString::Printf(TEXT("%s: %d -> %d\n    %s"), What, Total, Problems.Num(), *FString::Join(Problems, TEXT("\n    "))));
+		}
+		Total = Problems.Num();
+	};
+	Edit(TEXT("Start"), TEXT("event Last():\n  PrintString(\"L1\")\n  PrintString(\"L2\")\n"));
+	Edit(TEXT("Three calls after A1"), FString::Printf(TEXT("after %s:\n  PrintString(\"A1a\")\n  Delay(2)\n  PrintString(\"A1b\")\n"), *Id(TEXT("A1"))));
+	Edit(TEXT("Branch after B2"), FString::Printf(TEXT("after %s:\n  if Health > Armor * 2 + 1:\n    PrintString(\"B2a\")\n  else:\n    PrintString(\"B2b\")\n    Delay(1)\n    PrintString(\"B2c\")\n"), *Id(TEXT("B2"))));
+	Edit(TEXT("Long value in A5"), FString::Printf(TEXT("%s.InString <- KismetStringLibrary.Concat_StrStr(KismetStringLibrary.Concat_StrStr(\"x\", KismetStringLibrary.Conv_DoubleToString(Health * Armor)), \"y\")\n"), *Id(TEXT("A5"))));
+	Edit(TEXT("Loop after C1"), FString::Printf(TEXT("after %s:\n  while Health > 0:\n    Health = Health - Armor\n    PrintString(\"C1a\")\n  PrintString(\"C1b\")\n"), *Id(TEXT("C1"))));
+	Edit(TEXT("Calls after A4"), FString::Printf(TEXT("after %s:\n  PrintString(\"A4a\")\n  PrintString(\"A4b\")\n"), *Id(TEXT("A4"))));
+	Edit(TEXT("Branch after A1a"), FString::Printf(TEXT("after %s:\n  if Dead:\n    PrintString(\"A1c\")\n    return\n  PrintString(\"A1d\")\n"), *Id(TEXT("A1a"))));
+	Edit(TEXT("Calls after L1"), FString::Printf(TEXT("after %s:\n  Armor = Armor + Health\n  PrintString(\"L1a\")\n"), *Id(TEXT("L1"))));
+	Edit(TEXT("Branch after D3"), FString::Printf(TEXT("after %s:\n  if Dead:\n    PrintString(\"D3a\")\n  else:\n    PrintString(\"D3b\")\n"), *Id(TEXT("D3"))));
+	Edit(TEXT("Long value in B1"), FString::Printf(TEXT("%s.InString <- KismetStringLibrary.Concat_StrStr(KismetStringLibrary.Conv_DoubleToString(Health), KismetStringLibrary.Conv_DoubleToString(Armor))\n"), *Id(TEXT("B1"))));
+	Edit(TEXT("Calls after C4"), FString::Printf(TEXT("after %s:\n  PrintString(\"C4a\")\n  Delay(3)\n  PrintString(\"C4b\")\n"), *Id(TEXT("C4"))));
+	Edit(TEXT("Calls after B2b"), FString::Printf(TEXT("after %s:\n  Armor = Armor * 2 - Health\n  PrintString(\"B2d\")\n"), *Id(TEXT("B2b"))));
+	return true;
+}
+
 IMPLEMENT_CUSTOM_SIMPLE_AUTOMATION_TEST(FClarionReadPasteTest, FClarionExtendedTestBase, "ClarionExtended.Read.PasteBack",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 bool FClarionReadPasteTest::RunTest(const FString& Parameters)
@@ -1006,6 +1085,169 @@ bool FClarionBehaviorTreeTest::RunTest(const FString& Parameters)
 	CloseArgs->SetStringField(TEXT("session_id"), Session);
 	Call(TEXT("behaviortree_close"), CloseArgs);
 	return true;
+}
+
+IMPLEMENT_CUSTOM_SIMPLE_AUTOMATION_TEST(FClarionBehaviorTreeScriptTest, FClarionExtendedTestBase, "ClarionExtended.BehaviorTree.Script",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FClarionBehaviorTreeScriptTest::RunTest(const FString& Parameters)
+{
+	AssetPath = TEXT("/Game/__MCPTests/Auto/BT_Script");
+	Cleanup();
+	ON_SCOPE_EXIT { Cleanup(); };
+	// Never opened in the editor, so it has no graph yet
+	UBehaviorTree* Tree = Cast<UBehaviorTree>(FAssetToolsModule::GetModule().Get().CreateAsset(TEXT("BT_Script"), TEXT("/Game/__MCPTests/Auto"), UBehaviorTree::StaticClass(), nullptr));
+	if (!TestNotNull(TEXT("Behavior Tree"), Tree))
+	{
+		return false;
+	}
+	const auto Run = [&](const FString& Script)
+	{
+		const TSharedRef<FJsonObject> Args = MakeShared<FJsonObject>();
+		Args->SetStringField(TEXT("asset_path"), AssetPath);
+		Args->SetStringField(TEXT("script"), Script);
+		return Call(TEXT("behaviortree_apply_delta"), Args);
+	};
+	const auto Read = [&]
+	{
+		const TSharedRef<FJsonObject> Args = MakeShared<FJsonObject>();
+		Args->SetStringField(TEXT("asset_path"), AssetPath);
+		const IClaireonTool::FToolResult Result = Call(TEXT("behaviortree_get_text"), Args);
+		return Result.bIsError ? Result.ErrorMessage : Result.Data->GetStringField(TEXT("text"));
+	};
+	const auto Overlaps = [&]
+	{
+		TArray<FBox2D> Boxes;
+		for (const UEdGraphNode* Node : Tree->BTGraph->Nodes)
+		{
+			Boxes.Add(FClaireonBehaviorTreeLayout::Box(CastChecked<UBehaviorTreeGraphNode>(Node)));
+		}
+		int32 Count = 0;
+		for (int32 A = 0; A < Boxes.Num(); ++A)
+		{
+			for (int32 B = A + 1; B < Boxes.Num(); ++B)
+			{
+				Count += Boxes[A].Intersect(Boxes[B]) ? 1 : 0;
+			}
+		}
+		return Count;
+	};
+
+	const IClaireonTool::FToolResult Made = Run(TEXT(
+		"Root\n"
+		"  BlackboardAsset = None\n"
+		"  BTComposite_Selector as main\n"
+		"    @BTService_DefaultFocus\n"
+		"    BTComposite_Sequence as left\n"
+		"      BTTask_Wait\n"
+		"        WaitTime = 7\n"
+		"        NodeName = \"Rest # a bit\"\n"
+		"      BTTask_Wait   # default time\n"
+		"    BTComposite_SimpleParallel\n"
+		"      BTTask_Wait\n"
+		"      BTComposite_Sequence\n"
+		"        BTTask_Wait\n"));
+	if (!TestFalse(TEXT("Make a tree: ") + Made.ErrorMessage, Made.bIsError))
+	{
+		return false;
+	}
+	const FString Text = Read();
+	TestTrue(TEXT("Value in the text: ") + Text, Text.Contains(TEXT("WaitTime = 7\n")));
+	TestTrue(TEXT("Name in the text"), Text.Contains(TEXT("NodeName = \"Rest # a bit\"")));
+	TestTrue(TEXT("Service in the text"), Text.Contains(TEXT("    @BTService_DefaultFocus #")));
+	TestEqual(TEXT("Nodes in the graph, services are not there"), Tree->BTGraph->Nodes.Num(), 9);
+	TestEqual(TEXT("Overlaps of a new tree"), Overlaps(), 0);
+	TestTrue(TEXT("Runtime tree"), Tree->RootNode && Tree->RootNode->Children.Num() == 2 && Tree->RootNode->Services.Num() == 1);
+
+	// The text that was read is a script that changes nothing
+	const IClaireonTool::FToolResult Again = Run(Text);
+	TestFalse(TEXT("Run the same text: ") + Again.ErrorMessage, Again.bIsError);
+	TestEqual(TEXT("Text after its own script"), Read(), Text);
+
+	const UBehaviorTreeGraphNode* Selector = FClaireonBehaviorTreeLayout::Children(CastChecked<UBehaviorTreeGraphNode>(Tree->BTGraph->Nodes[0]))[0];
+	const auto Id = [](const UEdGraphNode* Node) { return TEXT("#") + Node->NodeGuid.ToString(EGuidFormats::DigitsLower); };
+	const UBehaviorTreeGraphNode* Sequence = FClaireonBehaviorTreeLayout::Children(Selector)[0];
+	const UBehaviorTreeGraphNode* Parallel = FClaireonBehaviorTreeLayout::Children(Selector)[1];
+
+	// A mistake at the end leaves the tree as it was
+	const IClaireonTool::FToolResult Wrong = Run(Id(Sequence) + TEXT("\n  BTTask_Wait\n    WaitTim = 3\n"));
+	TestTrue(TEXT("Code and line of an error: ") + Wrong.ErrorMessage, Wrong.bIsError && Wrong.ErrorMessage.StartsWith(TEXT("[bad-default] script line 3")));
+	const IClaireonTool::FToolResult Second = Run(TEXT("Root\n  BTComposite_Selector\n"));
+	TestTrue(TEXT("Second child of the root: ") + Second.ErrorMessage, Second.bIsError && Second.ErrorMessage.Contains(TEXT("[bad-link]")));
+	TestEqual(TEXT("Text after mistakes"), Read(), Text);
+
+	const IClaireonTool::FToolResult Edited = Run(
+		Id(Selector) + TEXT("\n  BTTask_MakeNoise as first at 0\n    @BTDecorator_Cooldown\n      CoolDownTime = 2.5\n") +
+		Id(Sequence) + TEXT("\n  ") + Id(Parallel) + TEXT(" at 0\n"));
+	TestFalse(TEXT("Insert and move: ") + Edited.ErrorMessage, Edited.bIsError);
+	const TArray<UBehaviorTreeGraphNode*> Row = FClaireonBehaviorTreeLayout::Children(Selector);
+	if (!TestTrue(TEXT("Order after the insert: ") + Read(), Row.Num() == 2 && Row[1] == Sequence && Row[0]->NodePosX < Row[1]->NodePosX && Row[0]->Decorators.Num() == 1))
+	{
+		return false;
+	}
+	TestTrue(TEXT("Moved node is first"), FClaireonBehaviorTreeLayout::Children(Sequence)[0] == Parallel);
+	TestEqual(TEXT("Overlaps after edits: ") + Read(), Overlaps(), 0);
+
+	// A loose copy, as earlier versions left them
+	Tree->BTGraph->Nodes.Add(Row[0]->Decorators[0]);
+	const IClaireonTool::FToolResult Removed = Run(TEXT("del ") + Id(Sequence));
+	TestFalse(TEXT("Remove: ") + Removed.ErrorMessage, Removed.bIsError);
+	TestEqual(TEXT("Nodes after the removal"), Tree->BTGraph->Nodes.Num(), 3);
+	TestEqual(TEXT("Decorator stays in its node"), Row[0]->Decorators.Num(), 1);
+	return true;
+}
+
+IMPLEMENT_CUSTOM_SIMPLE_AUTOMATION_TEST(FClarionAssetScriptTest, FClarionExtendedTestBase, "ClarionExtended.Tools.AssetScript",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FClarionAssetScriptTest::RunTest(const FString& Parameters)
+{
+	UClass* Class = LoadObject<UClass>(nullptr, TEXT("/Script/EnhancedInput.InputAction"));
+	if (!Class)
+	{
+		AddInfo(TEXT("Enhanced Input is off, nothing to test"));
+		return true;
+	}
+	AssetPath = TEXT("/Game/__MCPTests/Auto/IA_Script");
+	Cleanup();
+	ON_SCOPE_EXIT { Cleanup(); };
+	UObject* Asset = NewObject<UDataAsset>(CreatePackage(*AssetPath), Class, TEXT("IA_Script"), RF_Public | RF_Standalone | RF_Transactional);
+	const auto Run = [&](const TCHAR* Script)
+	{
+		const TSharedRef<FJsonObject> Args = MakeShared<FJsonObject>();
+		Args->SetStringField(TEXT("script"), Script);
+		return Call(TEXT("uobject_apply_script"), Args);
+	};
+	const auto Read = [&]
+	{
+		const TSharedRef<FJsonObject> Args = MakeShared<FJsonObject>();
+		Args->SetStringField(TEXT("asset_path"), AssetPath);
+		const IClaireonTool::FToolResult Result = Call(TEXT("uobject_get_text"), Args);
+		return Result.bIsError ? Result.ErrorMessage : Result.Data->GetStringField(TEXT("text"));
+	};
+
+	const IClaireonTool::FToolResult Set = Run(TEXT(
+		"asset /Game/__MCPTests/Auto/IA_Script\n"
+		"ValueType = Axis2D   # a comment\n"
+		"bConsumeInput = false\n"
+		"Triggers += InputTriggerHold\n"
+		"Triggers[0].HoldTimeThreshold = 2.5\n"
+		"Triggers[1] = InputTriggerPressed\n"));
+	TestFalse(TEXT("Script: ") + Set.ErrorMessage, Set.bIsError);
+	const FString Text = Read();
+	TestTrue(TEXT("Values in the text: ") + Text, Text.Contains(TEXT("ValueType = Axis2D\n")) && Text.Contains(TEXT("bConsumeInput = False\n")));
+	TestTrue(TEXT("Object inside the asset"), Text.Contains(TEXT("Triggers[0].HoldTimeThreshold = 2.5")) && Text.Contains(TEXT("Triggers[1] = /Script/EnhancedInput.InputTriggerPressed")));
+
+	const IClaireonTool::FToolResult Wrong = Run(TEXT("asset /Game/__MCPTests/Auto/IA_Script\nbConsumeInput = true\nNoSuchThing = 1\n"));
+	TestTrue(TEXT("Error: ") + Wrong.ErrorMessage, Wrong.bIsError && Wrong.ErrorMessage.StartsWith(TEXT("[bad-default] script line 3")));
+	TestEqual(TEXT("Text after a mistake"), Read(), Text);
+
+	// The text rebuilds the asset from nothing
+	const IClaireonTool::FToolResult Emptied = Run(TEXT("asset /Game/__MCPTests/Auto/IA_Script\ndel Triggers[1]\ndel Triggers[0]\nValueType = Boolean\nbConsumeInput = true\n"));
+	TestFalse(TEXT("Back to defaults: ") + Emptied.ErrorMessage, Emptied.bIsError);
+	TestEqual(TEXT("Text of a default asset"), Read(), FString());
+	const IClaireonTool::FToolResult Rebuilt = Run(*(TEXT("asset /Game/__MCPTests/Auto/IA_Script\n") + Text));
+	TestFalse(TEXT("Rebuild: ") + Rebuilt.ErrorMessage, Rebuilt.bIsError);
+	TestEqual(TEXT("Rebuilt text"), Read(), Text);
+	return TestNotNull(TEXT("Asset"), Asset);
 }
 
 #endif // WITH_DEV_AUTOMATION_TESTS && WITH_EDITOR

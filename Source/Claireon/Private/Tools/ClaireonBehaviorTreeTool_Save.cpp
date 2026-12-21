@@ -4,7 +4,9 @@
 #include "Tools/ClaireonBehaviorTreeTool_Save.h"
 #include "Tools/FToolSchemaBuilder.h"
 #include "ClaireonSafeExec.h"
+#include "Tools/ClaireonBehaviorTreeHelpers.h"
 #include "BehaviorTree/BehaviorTree.h"
+#include "BehaviorTreeGraph.h"
 #include "UObject/Package.h"
 #include "FileHelpers.h"
 
@@ -43,6 +45,11 @@ FToolResult ClaireonBehaviorTreeTool_Save::Execute(const TSharedPtr<FJsonObject>
 	}
 
 	UBehaviorTree* BT = Data->BehaviorTree.Get();
+	if (UBehaviorTreeGraph* Graph = Cast<UBehaviorTreeGraph>(BT->BTGraph))
+	{
+		ClaireonBehaviorTreeHelpers::RemoveLooseSubNodes(Graph);
+		Graph->UpdateAsset();
+	}
 	UPackage* Package = BT->GetPackage();
 	Package->SetDirtyFlag(true);
 

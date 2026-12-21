@@ -3645,6 +3645,46 @@ namespace ClaireonBlueprintHelpers
 		return Comment;
 	}
 
+	// Reroute nodes made by the layout carry this in their guid, the ones placed by hand do not
+	static constexpr uint32 AutoLayout_KnotMark = 0x4B4E4F54;
+
+	// Wires what a reroute node joins straight and removes the node
+	static void AutoLayout_DissolveKnot(UEdGraph* Graph, UK2Node_Knot* Knot)
+	{
+		// Pins are looked up again after the break, a node it fed may remake them
+		TArray<FEdGraphPinReference> Sources;
+		TArray<FEdGraphPinReference> Targets;
+		for (UEdGraphPin* Linked : Knot->GetInputPin()->LinkedTo)
+		{
+			Sources.Add(Linked);
+		}
+		for (UEdGraphPin* Linked : Knot->GetOutputPin()->LinkedTo)
+		{
+			Targets.Add(Linked);
+		}
+		Knot->Modify();
+		Knot->BreakAllNodeLinks();
+		for (const FEdGraphPinReference& SourceRef : Sources)
+		{
+			for (const FEdGraphPinReference& TargetRef : Targets)
+			{
+				UEdGraphPin* Source = SourceRef.Get();
+				UEdGraphPin* Target = TargetRef.Get();
+				if (Source && Target)
+				{
+					Source->GetOwningNode()->Modify();
+					Target->GetOwningNode()->Modify();
+					Source->MakeLinkTo(Target);
+				}
+			}
+		}
+		Graph->RemoveNode(Knot);
+	}
+
+	static FVector2D AutoLayout_PinPoint(UEdGraphPin* Pin, const FIntPoint& NodeSize, SGraphPanel* Panel);
+	static void AutoLayout_RouteAroundNodes(UEdGraph* Graph, const TArray<UEdGraphNode*>& Scope,
+		const TMap<const UEdGraphNode*, FIntPoint>& Sizes, SGraphPanel* Panel, TFunctionRef<bool(const UEdGraphNode*, const UEdGraphNode*)> WantsLink);
+
 	void AutoLayoutNodes(UEdGraph* Graph, const TArray<UEdGraphNode*>& LayoutNodes)
 	{
 		if (!IsValid(Graph))
@@ -3652,11 +3692,37 @@ namespace ClaireonBlueprintHelpers
 			return;
 		}
 
+		// Bends made for the old places of these nodes go, the wires are routed again at the end
+		for (UEdGraphNode* Node : LayoutNodes)
+		{
+			TArray<UK2Node_Knot*> Knots;
+			do
+			{
+				Knots.Reset();
+				for (const UEdGraphPin* Pin : IsValid(Node) ? Node->Pins : TArray<UEdGraphPin*>())
+				{
+					for (const UEdGraphPin* Linked : Pin ? Pin->LinkedTo : TArray<UEdGraphPin*>())
+					{
+						UK2Node_Knot* Knot = Cast<UK2Node_Knot>(Linked->GetOwningNode());
+						if (IsValid(Knot) && Knot->NodeGuid.D == AutoLayout_KnotMark)
+						{
+							Knots.AddUnique(Knot);
+						}
+					}
+				}
+				for (UK2Node_Knot* Knot : Knots)
+				{
+					AutoLayout_DissolveKnot(Graph, Knot);
+				}
+			}
+			while (!Knots.IsEmpty());
+		}
+
 		// The given nodes and the pure nodes that feed only them, a node wired to nothing stays where it was put
 		TArray<UEdGraphNode*> Region;
 		for (UEdGraphNode* Node : LayoutNodes)
 		{
-			if (IsValid(Node) && !Node->IsA<UEdGraphNode_Comment>() && Node->Pins.ContainsByPredicate([](const UEdGraphPin* Pin) { return Pin && !Pin->LinkedTo.IsEmpty(); }))
+			if (IsValid(Node) && Graph->Nodes.Contains(Node) && !Node->IsA<UEdGraphNode_Comment>() && Node->Pins.ContainsByPredicate([](const UEdGraphPin* Pin) { return Pin && !Pin->LinkedTo.IsEmpty(); }))
 			{
 				Region.AddUnique(Node);
 			}
@@ -3736,6 +3802,14 @@ namespace ClaireonBlueprintHelpers
 			}
 		}
 
+		TMap<const UEdGraphNode*, FIntPoint> Places;
+		for (const UEdGraphNode* Node : Graph->Nodes)
+		{
+			if (IsValid(Node))
+			{
+				Places.Add(Node, FIntPoint(Node->NodePosX, Node->NodePosY));
+			}
+		}
 		TMap<const UEdGraphNode*, FIntPoint> Kept;
 		for (const UEdGraphNode* Node : Region)
 		{
@@ -3762,10 +3836,15 @@ namespace ClaireonBlueprintHelpers
 		// The piece keeps the place of its leftmost old exec node, a new piece follows the exec node wired into it
 		const TMap<FGuid, FAutoLayout_NodeState>* State = AutoLayout_GraphStates.Find(Graph);
 		const UEdGraphNode* Anchor = nullptr;
+		TSet<const UEdGraphNode*> NewNodes;
 		for (const UEdGraphNode* Node : Region)
 		{
 			const bool bOld = State ? State->Contains(Node->NodeGuid) : !LayoutNodes.Contains(Node);
 			const bool bExec = HasExecPin(Node);
+			if (!bOld)
+			{
+				NewNodes.Add(Node);
+			}
 			if (bOld && bExec && (!Anchor || Kept.FindChecked(Node).X < Kept.FindChecked(Anchor).X))
 			{
 				Anchor = Node;
@@ -3827,51 +3906,20 @@ namespace ClaireonBlueprintHelpers
 			Offset.X += PredecessorsRight - PieceLeft;
 		}
 
-		FIntRect Bounds;
-		for (int32 Index = 0; Index < Region.Num(); ++Index)
+		for (UEdGraphNode* Node : Region)
 		{
-			UEdGraphNode* Node = Region[Index];
 			Node->NodePosX += Offset.X;
 			Node->NodePosY += Offset.Y;
-			const FIntRect Rect(FIntPoint(Node->NodePosX, Node->NodePosY), FIntPoint(Node->NodePosX, Node->NodePosY) + SizeOf(Node));
-			Bounds = Index == 0 ? Rect : FIntRect(Bounds.Min.ComponentMin(Rect.Min), Bounds.Max.ComponentMax(Rect.Max));
 		}
+		FClaireonBlueprintLayout::MakeRoom(Graph, Region, NewNodes, Kept, Metrics);
 
-		// Nodes the piece now covers move right, with everything right of them on the same rows
-		int32 Left = MAX_int32;
-		for (const UEdGraphNode* Node : Graph->Nodes)
+		// Wires of the piece, and those whose ends moved apart, go around the nodes in their way
+		const auto WantsLink = [&Region, &Places](const UEdGraphNode* From, const UEdGraphNode* To)
 		{
-			if (!IsValid(Node) || Region.Contains(Node) || Node->IsA<UEdGraphNode_Comment>())
-			{
-				continue;
-			}
-			const FIntPoint Size = SizeOf(Node);
-			if (Node->NodePosX + Size.X <= Bounds.Min.X)
-			{
-				continue;
-			}
-			if (Node->NodePosX < Bounds.Max.X + 30 && Node->NodePosY < Bounds.Max.Y + 30 && Bounds.Min.Y - 30 < Node->NodePosY + Size.Y)
-			{
-				Left = FMath::Min(Left, Node->NodePosX);
-			}
-		}
-		if (Left != MAX_int32)
-		{
-			const int32 Shift = Bounds.Max.X + 80 - Left;
-			for (UEdGraphNode* Node : Graph->Nodes)
-			{
-				if (!IsValid(Node) || Region.Contains(Node) || Node->NodePosX < Left)
-				{
-					continue;
-				}
-				const FIntPoint Size = Node->IsA<UEdGraphNode_Comment>() ? FIntPoint(Node->NodeWidth, Node->NodeHeight) : SizeOf(Node);
-				if (Node->NodePosY < Bounds.Max.Y + 30 && Bounds.Min.Y - 30 < Node->NodePosY + Size.Y)
-				{
-					Node->Modify();
-					Node->NodePosX += Shift;
-				}
-			}
-		}
+			return Region.Contains(From) || Region.Contains(To)
+				|| FIntPoint(To->NodePosX - From->NodePosX, To->NodePosY - From->NodePosY) != Places.FindRef(To) - Places.FindRef(From);
+		};
+		AutoLayout_RouteAroundNodes(Graph, TArray<UEdGraphNode*>(Graph->Nodes), Metrics.Sizes, GraphEditor.IsValid() ? GraphEditor->GetGraphPanel() : nullptr, WantsLink);
 
 		// The view goes back to the zoom it had
 		if (GraphEditor.IsValid())
@@ -3881,6 +3929,91 @@ namespace ClaireonBlueprintHelpers
 			GraphEditor->GetViewLocation(ViewLocation, FullZoom);
 			GraphEditor->SetViewLocation(ViewLocation, ViewZoom);
 		}
+	}
+
+	// Point on the editor wire curve: a Hermite spline whose horizontal tangent grows with both deltas, as in UGraphEditorSettings
+	static FVector2D AutoLayout_WirePoint(const FVector2D& From, const FVector2D& To, double T)
+	{
+		const double Tangent = (FMath::Min(FMath::Abs(To.X - From.X), 1000.0) + FMath::Min(FMath::Abs(To.Y - From.Y), 1000.0)) / 3.0;
+		const FVector2D C1 = From + FVector2D(Tangent, 0.0);
+		const FVector2D C2 = To - FVector2D(Tangent, 0.0);
+		const double U = 1.0 - T;
+		return From * (U * U * U) + C1 * (3.0 * U * U * T) + C2 * (3.0 * U * T * T) + To * (T * T * T);
+	}
+
+	TArray<FString> FindLayoutProblems(UEdGraph* Graph)
+	{
+		FClaireonLayoutMetrics Metrics;
+		const TSharedPtr<SGraphEditor> GraphEditor = AutoLayout_MeasureNodes(Graph, Metrics);
+		SGraphPanel* Panel = GraphEditor.IsValid() ? GraphEditor->GetGraphPanel() : nullptr;
+		TArray<TPair<const UEdGraphNode*, FBox2D>> Boxes;
+		for (const TPair<const UEdGraphNode*, FIntPoint>& Entry : Metrics.Sizes)
+		{
+			if (!Entry.Key->IsA<UEdGraphNode_Comment>())
+			{
+				const FVector2D Min(Entry.Key->NodePosX, Entry.Key->NodePosY);
+				Boxes.Emplace(Entry.Key, FBox2D(Min, Min + FVector2D(Entry.Value)));
+			}
+		}
+		const auto Name = [](const UEdGraphNode* Node)
+		{
+			return FString::Printf(TEXT("%s (%d, %d)"), *Node->GetNodeTitle(ENodeTitleType::ListView).ToString(), Node->NodePosX, Node->NodePosY);
+		};
+		TArray<FString> Problems;
+		for (int32 Index = 0; Index < Boxes.Num(); ++Index)
+		{
+			const UEdGraphNode* Node = Boxes[Index].Key;
+			for (int32 Other = Index + 1; Other < Boxes.Num(); ++Other)
+			{
+				if (Boxes[Index].Value.Intersect(Boxes[Other].Value))
+				{
+					Problems.Add(Name(Node) + TEXT(" overlaps ") + Name(Boxes[Other].Key));
+				}
+			}
+			for (UEdGraphPin* Pin : Node->Pins)
+			{
+				if (!Pin || Pin->Direction != EGPD_Output || Pin->PinType.PinCategory != UEdGraphSchema_K2::PC_Exec)
+				{
+					continue;
+				}
+				const FVector2D From = AutoLayout_PinPoint(Pin, Metrics.Sizes.FindChecked(Node), Panel);
+				for (UEdGraphPin* Linked : Pin->LinkedTo)
+				{
+					const UEdGraphNode* Target = Linked->GetOwningNode();
+					const FIntPoint* TargetSize = Metrics.Sizes.Find(Target);
+					// The wire that ends a loop runs back to it
+					if (!TargetSize || Linked->PinName == TEXT("Break"))
+					{
+						continue;
+					}
+					const FVector2D To = AutoLayout_PinPoint(Linked, *TargetSize, Panel);
+					if (To.X < From.X)
+					{
+						Problems.Add(FString::Printf(TEXT("the wire from %s runs back to %s"), *Name(Node), *Name(Target)));
+						continue;
+					}
+					for (const TPair<const UEdGraphNode*, FBox2D>& Box : Boxes)
+					{
+						// A reroute node that leads into the same pin sits on the wire on purpose
+						const UK2Node_Knot* Knot = Cast<UK2Node_Knot>(Box.Key);
+						if (Knot && Knot->GetOutputPin()->LinkedTo.Contains(Linked))
+						{
+							continue;
+						}
+						bool bBehind = false;
+						for (int32 Step = 1; Step < 32 && Box.Key != Node && Box.Key != Target; ++Step)
+						{
+							bBehind = bBehind || Box.Value.IsInside(AutoLayout_WirePoint(From, To, Step / 32.0));
+						}
+						if (bBehind)
+						{
+							Problems.Add(FString::Printf(TEXT("the wire from %s to %s runs behind %s"), *Name(Node), *Name(Target), *Name(Box.Key)));
+						}
+					}
+				}
+			}
+		}
+		return Problems;
 	}
 
 	static bool AutoLayout_IsFreeGetter(const UEdGraphNode* Node)
@@ -4073,7 +4206,7 @@ namespace ClaireonBlueprintHelpers
 	// Gives a wire that crosses another node, or slants far across the graph, a horizontal run on a free height
 	// with a reroute node at each end that is not level with its pin
 	static void AutoLayout_RouteAroundNodes(UEdGraph* Graph, const TArray<UEdGraphNode*>& Scope,
-		const TMap<const UEdGraphNode*, FIntPoint>& Sizes, SGraphPanel* Panel)
+		const TMap<const UEdGraphNode*, FIntPoint>& Sizes, SGraphPanel* Panel, TFunctionRef<bool(const UEdGraphNode*, const UEdGraphNode*)> WantsLink)
 	{
 		TArray<TPair<const UEdGraphNode*, FBox2D>> Obstacles;
 		for (UEdGraphNode* Node : Scope)
@@ -4091,17 +4224,11 @@ namespace ClaireonBlueprintHelpers
 			return;
 		}
 
-		// Samples the editor wire curve: a Hermite spline whose horizontal tangent grows with both deltas, as in UGraphEditorSettings
 		const auto WireHitsNode = [&Obstacles](const FVector2D& From, const FVector2D& To, const UEdGraphNode* A, const UEdGraphNode* B, double Margin)
 		{
-			const double Tangent = (FMath::Min(FMath::Abs(To.X - From.X), 1000.0) + FMath::Min(FMath::Abs(To.Y - From.Y), 1000.0)) / 3.0;
-			const FVector2D C1 = From + FVector2D(Tangent, 0.0);
-			const FVector2D C2 = To - FVector2D(Tangent, 0.0);
 			for (int32 Step = 1; Step < 32; ++Step)
 			{
-				const double T = Step / 32.0;
-				const double U = 1.0 - T;
-				const FVector2D Point = From * (U * U * U) + C1 * (3.0 * U * U * T) + C2 * (3.0 * U * T * T) + To * (T * T * T);
+				const FVector2D Point = AutoLayout_WirePoint(From, To, Step / 32.0);
 				for (const TPair<const UEdGraphNode*, FBox2D>& Obstacle : Obstacles)
 				{
 					if (Obstacle.Key != A && Obstacle.Key != B && Obstacle.Value.ExpandBy(Margin).IsInside(Point))
@@ -4112,11 +4239,18 @@ namespace ClaireonBlueprintHelpers
 			}
 			return false;
 		};
-		const auto MakeKnot = [Graph](const FVector2D& At)
+		const auto MakeKnot = [Graph](const FVector2D& At, const UEdGraphPin* From, const UEdGraphPin* To, uint64 Bend)
 		{
 			UK2Node_Knot* Knot = NewObject<UK2Node_Knot>(Graph);
 			Graph->AddNode(Knot, /*bFromUI=*/false, /*bSelectNewNode=*/false);
-			Knot->CreateNewGuid();
+			// The same bend of the same wire has the same id every time
+			do
+			{
+				Knot->NodeGuid = FGuid::NewDeterministicGuid(From->PinId.ToString() + To->PinId.ToString(), Bend);
+				Knot->NodeGuid.D = AutoLayout_KnotMark;
+				Bend += 1000;
+			}
+			while (Graph->Nodes.ContainsByPredicate([Knot](const UEdGraphNode* Node) { return Node && Node != Knot && Node->NodeGuid == Knot->NodeGuid; }));
 			Knot->PostPlacedNewNode();
 			Knot->AllocateDefaultPins();
 			// Same spacer the schema uses for a double-clicked wire
@@ -4141,7 +4275,7 @@ namespace ClaireonBlueprintHelpers
 				for (UEdGraphPin* Linked : Pin->LinkedTo)
 				{
 					UEdGraphNode* Target = Linked ? Linked->GetOwningNode() : nullptr;
-					if (IsValid(Target) && !Target->IsA<UK2Node_Knot>() && Sizes.Contains(Target))
+					if (IsValid(Target) && !Target->IsA<UK2Node_Knot>() && Sizes.Contains(Target) && WantsLink(Node, Target))
 					{
 						Links.Add(TPair<UEdGraphPin*, UEdGraphPin*>(Pin, Linked));
 					}
@@ -4246,9 +4380,10 @@ namespace ClaireonBlueprintHelpers
 					// Wires from the same output or into the same input merge on one run
 					for (int32 Track = 0; Track < Tracks.Num(); ++Track)
 					{
-						if (FMath::Abs(Tracks[Track].X - Y) < 20.0 && TrackPins[Track].Key != Source && TrackPins[Track].Value != Target)
+						if (FMath::Abs(Tracks[Track].X - Y) < 26.0 && TrackPins[Track].Key != Source && TrackPins[Track].Value != Target)
 						{
-							Blocked.Add(FVector2D(Tracks[Track].Y, Tracks[Track].Z));
+							// Room for a reroute node of each wire where the runs end
+							Blocked.Add(FVector2D(Tracks[Track].Y - 64.0, Tracks[Track].Z + 64.0));
 						}
 					}
 					Blocked.Sort([](const FVector2D& A, const FVector2D& B) { return A.X < B.X; });
@@ -4382,8 +4517,13 @@ namespace ClaireonBlueprintHelpers
 									}
 								}
 							}
-							for (const double StartX : Starts)
+							for (double StartX : Starts)
 							{
+								// The next turn starts on the reroute node of the last one or clear of it
+								if (Best != 0 && StartX > Entry[Best] + 1.0)
+								{
+									StartX = FMath::Max(StartX, Entry[Best] + 60.0);
+								}
 								const double EndX = StartX + Ease;
 								if (StartX < Entry[Best] || StartX < Lane.Y || StartX > Lane.Z || EndX < NextLane.Y || EndX > NextLane.Z)
 								{
@@ -4454,9 +4594,9 @@ namespace ClaireonBlueprintHelpers
 			TargetNode->Modify();
 			Source->BreakLinkTo(Target);
 			UEdGraphPin* Tail = Start;
-			for (const FVector2D& Bend : Bends)
+			for (int32 Bend = 0; Bend < Bends.Num(); ++Bend)
 			{
-				UK2Node_Knot* Knot = MakeKnot(Bend);
+				UK2Node_Knot* Knot = MakeKnot(Bends[Bend], Source, Target, Bend);
 				SourceKnots.FindOrAdd(Source).Add(Knot);
 				TargetKnots.FindOrAdd(Target).Add(Knot);
 				Schema->TryCreateConnection(Tail, Knot->GetInputPin());
@@ -4487,34 +4627,7 @@ namespace ClaireonBlueprintHelpers
 				{
 					continue;
 				}
-				// Pins are looked up again after the break, a node it fed may remake them
-				TArray<FEdGraphPinReference> Sources;
-				TArray<FEdGraphPinReference> Targets;
-				for (UEdGraphPin* Linked : Knot->GetInputPin()->LinkedTo)
-				{
-					Sources.Add(Linked);
-				}
-				for (UEdGraphPin* Linked : Knot->GetOutputPin()->LinkedTo)
-				{
-					Targets.Add(Linked);
-				}
-				Knot->Modify();
-				Knot->BreakAllNodeLinks();
-				for (const FEdGraphPinReference& SourceRef : Sources)
-				{
-					for (const FEdGraphPinReference& TargetRef : Targets)
-					{
-						UEdGraphPin* Source = SourceRef.Get();
-						UEdGraphPin* Target = TargetRef.Get();
-						if (Source && Target)
-						{
-							Source->GetOwningNode()->Modify();
-							Target->GetOwningNode()->Modify();
-							Source->MakeLinkTo(Target);
-						}
-					}
-				}
-				Graph->RemoveNode(Knot);
+				AutoLayout_DissolveKnot(Graph, Knot);
 			}
 		}
 
@@ -4600,7 +4713,7 @@ namespace ClaireonBlueprintHelpers
 		}
 		if (bRemoveReroutes)
 		{
-			AutoLayout_RouteAroundNodes(Graph, Scope, Sizes, Panel);
+			AutoLayout_RouteAroundNodes(Graph, Scope, Sizes, Panel, [](const UEdGraphNode*, const UEdGraphNode*) { return true; });
 		}
 		if (GraphEditor.IsValid())
 		{

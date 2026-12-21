@@ -1,0 +1,202 @@
+// Copyright (c) 2026 The Claireon Contributors
+// SPDX-License-Identifier: MIT
+
+#include "Tools/ClaireonTool_UObjectText.h"
+#include "Tools/ClaireonAssetUtils.h"
+#include "Tools/ClaireonPropertyText.h"
+#include "Tools/ClaireonTool_ApplyBlueprintDelta.h"
+#include "Tools/FToolSchemaBuilder.h"
+#include "EdGraph/EdGraph.h"
+#include "Engine/Blueprint.h"
+#include "ScopedTransaction.h"
+
+FString ClaireonTool_UObjectGetText::GetDescription() const
+{
+	return TEXT("Read a Data Asset (or another asset without a graph) as 'Name = value' lines, only what differs from the "
+				"class defaults. The same lines are the script of uobject_apply_script. Stateless / read-only / non-session.");
+}
+
+TSharedPtr<FJsonObject> ClaireonTool_UObjectGetText::GetInputSchema() const
+{
+	FToolSchemaBuilder S;
+	S.AddString(TEXT("asset_path"), TEXT("Asset path"), true);
+	return S.Build();
+}
+
+IClaireonTool::FToolResult ClaireonTool_UObjectGetText::Execute(const TSharedPtr<FJsonObject>& Arguments)
+{
+	const FString Path = Arguments->GetStringField(TEXT("asset_path"));
+	const UObject* Asset = LoadObject<UObject>(nullptr, *Path);
+	if (!Asset)
+	{
+		return MakeErrorResult(FString::Printf(TEXT("[unknown-asset] failed to load '%s'"), *Path));
+	}
+	const TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
+	Data->SetStringField(TEXT("class"), Asset->GetClass()->GetPathName());
+	Data->SetStringField(TEXT("text"), FClaireonPropertyText::Write(Asset, FString()));
+	return MakeSuccessResult(Data, FString::Printf(TEXT("Read %s"), *Asset->GetName()));
+}
+
+FString ClaireonTool_UObjectApplyScript::GetDescription() const
+{
+	return TEXT("Set many properties of a Data Asset (or another asset without a graph) in one call. Script lines: "
+				"'Name = value', 'Struct.Member = value', 'Items[2].Name = value', 'Items += value', 'del Items[2]', '# comment'. "
+				"An 'asset /Game/A /Game/B' line gives the lines below it to those assets. All lines are tried on copies first, "
+				"so an error changes nothing. uobject_get_text reads the same form. Immediate, non-session.");
+}
+
+TSharedPtr<FJsonObject> ClaireonTool_UObjectApplyScript::GetInputSchema() const
+{
+	FToolSchemaBuilder S;
+	S.AddString(TEXT("script"), TEXT("Lines to run"), true);
+	S.AddString(TEXT("asset_path"), TEXT("Asset of the lines above the first 'asset' line"));
+	S.AddBoolean(TEXT("save"), TEXT("Save the assets, read-only files are checked out first. Default: false"));
+	S.AddBoolean(TEXT("dry_run"), TEXT("Only check the script. Default: false"));
+	return S.Build();
+}
+
+bool ClaireonTool_UObjectApplyScript::Parse(const FString& AssetPath, const FString& Script, TArray<FPart>& OutParts, FString& OutError)
+{
+	const auto AddPart = [&OutParts, &OutError](const FString& Path)
+	{
+		FPart Part;
+		Part.Asset = LoadObject<UObject>(nullptr, *Path);
+		if (!Part.Asset)
+		{
+			OutError = FString::Printf(TEXT("failed to load '%s'"), *Path);
+			return false;
+		}
+		if (Part.Asset->IsA<UBlueprint>())
+		{
+			OutError = FString::Printf(TEXT("'%s' is a Blueprint, use 'default Name = value' lines of bp_apply_delta"), *Path);
+			return false;
+		}
+		OutParts.Add(MoveTemp(Part));
+		return true;
+	};
+	if (!AssetPath.IsEmpty() && !AddPart(AssetPath))
+	{
+		return false;
+	}
+	// The lines go to every part from this one on
+	int32 First = 0;
+	TArray<FString> Lines;
+	Script.ParseIntoArrayLines(Lines, false);
+	for (int32 Index = 0; Index < Lines.Num(); ++Index)
+	{
+		const FString Line = FClaireonPropertyText::CleanLine(Lines[Index]).TrimStart();
+		if (Line.IsEmpty())
+		{
+			continue;
+		}
+		if (Line.StartsWith(TEXT("asset /")))
+		{
+			First = OutParts.Num();
+			TArray<FString> Paths;
+			Line.Mid(6).Replace(TEXT(","), TEXT(" ")).ParseIntoArrayWS(Paths);
+			for (const FString& Path : Paths)
+			{
+				if (!AddPart(Path))
+				{
+					OutError = FString::Printf(TEXT("script line %d: %s"), Index + 1, *OutError);
+					return false;
+				}
+			}
+			continue;
+		}
+		if (!Line.StartsWith(TEXT("del ")) && !FClaireonPropertyText::IsAssignment(Line))
+		{
+			OutError = FString::Printf(TEXT("script line %d: '%s' is not 'Name = value', 'Items += value' or 'del Items[2]'"), Index + 1, *Line);
+			return false;
+		}
+		if (OutParts.IsEmpty())
+		{
+			OutError = FString::Printf(TEXT("script line %d: no asset yet, pass asset_path or start with an 'asset /Game/...' line"), Index + 1);
+			return false;
+		}
+		for (int32 Part = First; Part < OutParts.Num(); ++Part)
+		{
+			OutParts[Part].Lines.Emplace(Index + 1, Line);
+		}
+	}
+	return true;
+}
+
+bool ClaireonTool_UObjectApplyScript::RunLines(UObject* Object, const FPart& Part, FString& OutError)
+{
+	for (const TPair<int32, FString>& Line : Part.Lines)
+	{
+		if (!FClaireonPropertyText::Apply(Object, Line.Value, OutError))
+		{
+			OutError = FString::Printf(TEXT("script line %d: %s: %s"), Line.Key, *Part.Asset->GetName(), *OutError);
+			return false;
+		}
+	}
+	return true;
+}
+
+IClaireonTool::FToolResult ClaireonTool_UObjectApplyScript::Execute(const TSharedPtr<FJsonObject>& Arguments)
+{
+	FString AssetPath;
+	FString Script;
+	bool bSave = false;
+	bool bDryRun = false;
+	Arguments->TryGetStringField(TEXT("asset_path"), AssetPath);
+	Arguments->TryGetStringField(TEXT("script"), Script);
+	Arguments->TryGetBoolField(TEXT("save"), bSave);
+	Arguments->TryGetBoolField(TEXT("dry_run"), bDryRun);
+
+	FString Error;
+	TArray<FPart> Parts;
+	if (!Parse(AssetPath, Script, Parts, Error))
+	{
+		return MakeErrorResult(ClaireonTool_ApplyBlueprintDelta::WithCode(Error));
+	}
+
+	// A second part of the same asset can need what the first one makes, so copies are kept
+	TMap<UObject*, UObject*> Copies;
+	int32 Count = 0;
+	for (const FPart& Part : Parts)
+	{
+		UObject*& Copy = Copies.FindOrAdd(Part.Asset);
+		if (!Copy)
+		{
+			Copy = DuplicateObject<UObject>(Part.Asset, GetTransientPackage());
+		}
+		if (!RunLines(Copy, Part, Error))
+		{
+			return MakeErrorResult(ClaireonTool_ApplyBlueprintDelta::WithCode(Error + TEXT(" (no asset was changed)")));
+		}
+		Count += Part.Lines.Num();
+	}
+	FString Status = FString::Printf(TEXT("%d value(s) in %d asset(s)"), Count, Copies.Num());
+	if (bDryRun)
+	{
+		return MakeSuccessResult(MakeShared<FJsonObject>(), TEXT("dry run ok: ") + Status);
+	}
+
+	const FScopedTransaction Transaction(NSLOCTEXT("Claireon", "ApplyScript", "[Claireon] Apply Script"));
+	for (const FPart& Part : Parts)
+	{
+		Part.Asset->Modify();
+		if (!RunLines(Part.Asset, Part, Error))
+		{
+			return MakeErrorResult(ClaireonTool_ApplyBlueprintDelta::WithCode(Error));
+		}
+		Part.Asset->MarkPackageDirty();
+	}
+	Status = TEXT("set ") + Status;
+	bool bSaved = bSave;
+	for (const TPair<UObject*, UObject*>& Pair : Copies)
+	{
+		if (bSave && !ClaireonAssetUtils::SaveAsset(Pair.Key, Error))
+		{
+			bSaved = false;
+			Status += FString::Printf(TEXT(", %s NOT saved: %s"), *Pair.Key->GetName(), *Error);
+		}
+	}
+	Status += bSaved ? TEXT(", saved") : TEXT("");
+	const TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
+	Data->SetBoolField(TEXT("saved"), bSaved);
+	return MakeSuccessResult(Data, Status);
+}

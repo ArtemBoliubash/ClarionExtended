@@ -19,6 +19,11 @@
 #include "BehaviorTreeGraphNode_Task.h"
 #include "BehaviorTreeGraphNode_Decorator.h"
 #include "BehaviorTreeGraphNode_Service.h"
+#include "BehaviorTreeGraphNode_SubtreeTask.h"
+#include "EdGraphSchema_BehaviorTree.h"
+#include "Kismet2/BlueprintEditorUtils.h"
+#include "BehaviorTree/Composites/BTComposite_SimpleParallel.h"
+#include "BehaviorTree/Tasks/BTTask_RunBehavior.h"
 #include "AIGraphNode.h"
 #include "EdGraph/EdGraph.h"
 #include "EnvironmentQuery/EnvQuery.h"
@@ -489,6 +494,14 @@ UBehaviorTreeGraph* ClaireonBehaviorTreeHelpers::GetBTGraph(UBehaviorTree* Behav
 		return nullptr;
 	}
 
+	if (!BehaviorTree->BTGraph)
+	{
+		// A tree that was never opened has no graph, the editor makes it the same way
+		BehaviorTree->BTGraph = FBlueprintEditorUtils::CreateNewGraph(BehaviorTree, TEXT("Behavior Tree"), UBehaviorTreeGraph::StaticClass(), UEdGraphSchema_BehaviorTree::StaticClass());
+		BehaviorTree->BTGraph->GetSchema()->CreateDefaultNodesForGraph(*BehaviorTree->BTGraph);
+		CastChecked<UBehaviorTreeGraph>(BehaviorTree->BTGraph)->OnCreated();
+	}
+
 	UBehaviorTreeGraph* BTGraph = Cast<UBehaviorTreeGraph>(BehaviorTree->BTGraph);
 	if (!IsValid(BTGraph))
 	{
@@ -561,10 +574,15 @@ UBehaviorTreeGraphNode* ClaireonBehaviorTreeHelpers::CreateGraphNodeForClass(UBe
 	if (NodeClass->IsChildOf(UBTCompositeNode::StaticClass()))
 	{
 		GraphNodeClass = UBehaviorTreeGraphNode_Composite::StaticClass();
+		if (NodeClass->IsChildOf(UBTComposite_SimpleParallel::StaticClass()))
+		{
+			// Not exported by the engine, so it is found by name
+			GraphNodeClass = FindObject<UClass>(nullptr, TEXT("/Script/BehaviorTreeEditor.BehaviorTreeGraphNode_SimpleParallel"));
+		}
 	}
 	else if (NodeClass->IsChildOf(UBTTaskNode::StaticClass()))
 	{
-		GraphNodeClass = UBehaviorTreeGraphNode_Task::StaticClass();
+		GraphNodeClass = NodeClass->IsChildOf(UBTTask_RunBehavior::StaticClass()) ? UBehaviorTreeGraphNode_SubtreeTask::StaticClass() : UBehaviorTreeGraphNode_Task::StaticClass();
 	}
 	else if (NodeClass->IsChildOf(UBTDecorator::StaticClass()))
 	{
@@ -618,44 +636,72 @@ bool ClaireonBehaviorTreeHelpers::ConnectNodes(UBehaviorTreeGraphNode* Parent, U
 		return false;
 	}
 
-	// Find the output pin on the parent
-	UEdGraphPin* ParentOutputPin = nullptr;
-	for (UEdGraphPin* Pin : Parent->Pins)
-	{
-		if (Pin && Pin->Direction == EGPD_Output)
-		{
-			ParentOutputPin = Pin;
-			break;
-		}
-	}
-
-	if (!ParentOutputPin)
-	{
-		OutError = TEXT("Parent node has no output pin");
-		return false;
-	}
-
-	// Find the input pin on the child
-	UEdGraphPin* ChildInputPin = nullptr;
+	UEdGraphPin* ChildPin = nullptr;
 	for (UEdGraphPin* Pin : Child->Pins)
 	{
 		if (Pin && Pin->Direction == EGPD_Input)
 		{
-			ChildInputPin = Pin;
+			ChildPin = Pin;
 			break;
 		}
 	}
-
-	if (!ChildInputPin)
+	if (!ChildPin)
 	{
 		OutError = TEXT("Child node has no input pin");
 		return false;
 	}
 
-	// Make the connection
-	ParentOutputPin->MakeLinkTo(ChildInputPin);
+	// The schema knows what fits: one composite under the root, a task on the first pin of a parallel
+	OutError = FString::Printf(TEXT("cannot connect: '%s' takes no children"), *Parent->GetNodeTitle(ENodeTitleType::ListView).ToString());
+	for (UEdGraphPin* Pin : Parent->Pins)
+	{
+		if (!Pin || Pin->Direction != EGPD_Output)
+		{
+			continue;
+		}
+		const FPinConnectionResponse Response = Parent->GetSchema()->CanCreateConnection(Pin, ChildPin);
+		const bool bSingle = Pin->PinType.PinCategory != TEXT("MultipleNodes");
+		const bool bMoveInside = Pin->LinkedTo.Contains(ChildPin);
+		if (Response.Response == CONNECT_RESPONSE_DISALLOW)
+		{
+			OutError = TEXT("cannot connect: ") + Response.Message.ToString();
+			continue;
+		}
+		if (bSingle && Pin->LinkedTo.Num() > 0 && !bMoveInside)
+		{
+			OutError = FString::Printf(TEXT("cannot connect: '%s' already has a child there and holds only one"), *Parent->GetNodeTitle(ENodeTitleType::ListView).ToString());
+			continue;
+		}
+		ChildPin->BreakAllPinLinks();
+		Pin->MakeLinkTo(ChildPin);
+		if (ChildIndex >= 0 && ChildIndex < Pin->LinkedTo.Num() - 1)
+		{
+			Pin->LinkedTo.Pop();
+			Pin->LinkedTo.Insert(ChildPin, ChildIndex);
+		}
+		OutError.Reset();
+		return true;
+	}
+	return false;
+}
 
-	return true;
+int32 ClaireonBehaviorTreeHelpers::RemoveLooseSubNodes(UBehaviorTreeGraph* Graph)
+{
+	TArray<UEdGraphNode*> Loose;
+	for (UEdGraphNode* Node : Graph->Nodes)
+	{
+		if (Node && (Node->IsA<UBehaviorTreeGraphNode_Decorator>() || Node->IsA<UBehaviorTreeGraphNode_Service>()))
+		{
+			Loose.Add(Node);
+		}
+	}
+	if (Loose.Num() > 0)
+	{
+		Graph->Modify();
+		// The node itself stays alive in its parent when it has one
+		Graph->Nodes.RemoveAll([&Loose](const UEdGraphNode* Node) { return Loose.Contains(Node); });
+	}
+	return Loose.Num();
 }
 
 bool ClaireonBehaviorTreeHelpers::DisconnectNode(UBehaviorTreeGraphNode* Node, FString& OutError)

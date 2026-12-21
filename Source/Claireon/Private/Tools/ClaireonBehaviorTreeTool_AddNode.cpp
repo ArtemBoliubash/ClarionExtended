@@ -4,6 +4,7 @@
 #include "Tools/ClaireonBehaviorTreeTool_AddNode.h"
 #include "Tools/FToolSchemaBuilder.h"
 #include "Tools/ClaireonBehaviorTreeHelpers.h"
+#include "Layout/ClaireonBehaviorTreeLayout.h"
 #include "ClaireonNameResolver.h"
 #include "BehaviorTree/BehaviorTree.h"
 #include "BehaviorTree/BTCompositeNode.h"
@@ -107,6 +108,7 @@ FToolResult ClaireonBehaviorTreeTool_AddNode::Execute(const TSharedPtr<FJsonObje
 		return MakeErrorResult(FString::Printf(TEXT("Node created but failed to connect: %s"), *Error));
 	}
 
+	FClaireonBehaviorTreeLayout::Place({ NewNode }, {}, {});
 	Data->FocusedNodeGuid = NewNode->NodeGuid;
 	Data->LastOperationStatus = FString::Printf(TEXT("add_node - Added %s under parent {%s}"),
 		*NodeClassName, *ParentGuid.ToString(EGuidFormats::DigitsWithHyphensLower));

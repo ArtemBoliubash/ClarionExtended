@@ -17,26 +17,11 @@ The MCP transport stays JSON-RPC. Everything an agent reads and writes moves to 
 
 | Issue | Workaround | Status |
 |---|---|---|
-| About 80 tools take JSON arrays or objects (`nodes`, `connections`, `user_defined_pins`, Behavior Tree, State Tree, Niagara, PCG, Material, Widget and sequence specs) | Use the Blueprint `script` where it exists | Planned |
-| Assets other than Blueprints are read as JSON | | Planned |
-| Plan: one text grammar for every graph: the Blueprint line format (`id Title fn=...`, `pin <- src`, `then -> dst`) for Material, Niagara, PCG and Anim graphs, indented trees for Behavior Trees, State Trees and widgets | | Planned |
+| About 80 tools take JSON arrays or objects (`nodes`, `connections`, `user_defined_pins`, State Tree, Niagara, PCG, Material, Widget and sequence specs) | Use the `script` of `bp_apply_delta`, `behaviortree_apply_delta` and `uobject_apply_script` | Planned |
+| Assets other than Blueprints, Behavior Trees and Data Assets are read as JSON | | Planned |
+| Plan: one text grammar for every graph: the Blueprint line format (`id Title fn=...`, `pin <- src`, `then -> dst`) for Material, Niagara, PCG and Anim graphs, indented trees for State Trees and widgets | | Planned |
 | Plan: every tool returns short text and keeps structured data for Python only; `tool_search` shows a short signature and a script example instead of the JSON schema | | Planned |
-| Plan, in order: Behavior Trees, Data Assets and properties, widgets, State Trees, level sequences, Material, Niagara and PCG | | Planned |
-
-## Blueprint formatting
-
-| Issue | Workaround | Status |
-|---|---|---|
-| Formatting only the edited part of a graph can leave a messy layout after several edits in a big event graph | Run `bp_format` on the whole graph, or the `Claireon.FormatGraph` console command | In progress |
-| Reroute knots can be recreated with new ids by auto layout, so a knot id read earlier may no longer exist | Read the graph again after an edit before you refer to a knot | Planned |
-| Data nodes can be placed on an exec row, so the exec wire runs behind them | Move them by hand or run `bp_format` on the graph | Planned |
-
-## Behavior Trees
-
-| Issue | Workaround | Status |
-|---|---|---|
-| Loose service and decorator copies left by earlier versions stay in the trees they were made in | Delete them once in the Behavior Tree editor | Planned |
-| A node added next to an existing one can overlap it | Use Auto Arrange in the Behavior Tree editor | Planned |
+| Plan, in order: widgets, State Trees, level sequences, Material, Niagara and PCG | | Planned |
 
 ## Automated tests
 
@@ -48,9 +33,9 @@ The MCP transport stays JSON-RPC. Everything an agent reads and writes moves to 
 
 | Issue | Workaround | Status |
 |---|---|---|
-| Result layout differs between tools (for example `bp_search` with `assets_only=true` has no `text`) | Check the result keys before reading | Planned |
-| Plan: show a `<hint>` only when it applies to the call that was made | | Planned |
-| Plan: the same text script for Behavior Trees, State Trees and Data Assets | | Planned |
+| Result keys differ between tools: some return `text`, others only structured data | Check the result keys before reading | Planned |
+| Plan: show a `<hint>` only when it applies to the call that was made | | In progress |
+| Plan: the same text script for State Trees | | Planned |
 
 ## Fab release
 

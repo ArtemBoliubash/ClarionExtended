@@ -817,3 +817,442 @@ TMap<const UEdGraphNode*, FIntPoint> FClaireonBlueprintLayout::Arrange(const TAr
 	}
 	return Sizes;
 }
+
+TArray<FClaireonBlueprintLayout::FUnit> FClaireonBlueprintLayout::CollectUnits(const UEdGraph* Graph)
+{
+	TArray<FUnit> Units;
+	TMap<const UEdGraphNode*, int32> UnitOf;
+	const auto AddUnit = [&Units, &UnitOf](UEdGraphNode* Node)
+	{
+		UnitOf.Add(Node, Units.Num());
+		FUnit& Unit = Units.AddDefaulted_GetRef();
+		Unit.Main = Node;
+		Unit.Nodes.Add(Node);
+	};
+	TArray<UEdGraphNode*> Data;
+	for (UEdGraphNode* Node : Graph->Nodes)
+	{
+		if (!IsValid(Node) || Node->IsA<UEdGraphNode_Comment>())
+		{
+			continue;
+		}
+		if (Node->Pins.ContainsByPredicate([](const UEdGraphPin* Pin) { return Pin && IsExecPin(Pin); }))
+		{
+			AddUnit(Node);
+		}
+		else
+		{
+			Data.Add(Node);
+		}
+	}
+	// A data node goes with its leftmost reader, readers first
+	while (!Data.IsEmpty())
+	{
+		bool bAny = false;
+		for (int32 Index = Data.Num() - 1; Index >= 0; --Index)
+		{
+			int32 Best = INDEX_NONE;
+			bool bWaits = false;
+			for (const UEdGraphPin* Pin : Data[Index]->Pins)
+			{
+				for (int32 Link = 0; Pin && Pin->Direction == EGPD_Output && Link < Pin->LinkedTo.Num(); ++Link)
+				{
+					const UEdGraphNode* Reader = Pin->LinkedTo[Link]->GetOwningNode();
+					const int32* Unit = UnitOf.Find(Reader);
+					bWaits = bWaits || (!Unit && Data.Contains(Reader));
+					if (Unit && (Best == INDEX_NONE || Units[*Unit].Main->NodePosX < Units[Best].Main->NodePosX))
+					{
+						Best = *Unit;
+					}
+				}
+			}
+			if (bWaits)
+			{
+				continue;
+			}
+			if (Best == INDEX_NONE)
+			{
+				AddUnit(Data[Index]);
+			}
+			else
+			{
+				UnitOf.Add(Data[Index], Best);
+				Units[Best].Nodes.Add(Data[Index]);
+			}
+			Data.RemoveAt(Index);
+			bAny = true;
+		}
+		if (!bAny)
+		{
+			// Data nodes in a ring wait for each other
+			AddUnit(Data.Pop());
+		}
+	}
+	for (int32 Index = 0; Index < Units.Num(); ++Index)
+	{
+		for (const UEdGraphPin* Pin : Units[Index].Main->Pins)
+		{
+			for (int32 Link = 0; Pin && Pin->Direction == EGPD_Output && IsExecPin(Pin) && Link < Pin->LinkedTo.Num(); ++Link)
+			{
+				if (const int32* Target = UnitOf.Find(Pin->LinkedTo[Link]->GetOwningNode()))
+				{
+					Units[Index].Next.AddUnique(*Target);
+				}
+			}
+		}
+	}
+	OrderUnits(Units);
+	return Units;
+}
+
+void FClaireonBlueprintLayout::OrderUnits(TArray<FUnit>& Units)
+{
+	TArray<bool> bHasBefore;
+	bHasBefore.Init(false, Units.Num());
+	for (const FUnit& Unit : Units)
+	{
+		for (const int32 Next : Unit.Next)
+		{
+			bHasBefore[Next] = true;
+		}
+	}
+	// 1 while on the walk, a wire to such a unit closes a loop
+	TArray<uint8> Visit;
+	Visit.Init(0, Units.Num());
+	const auto Walk = [&Units, &Visit](int32 Root)
+	{
+		TArray<TPair<int32, int32>> Stack = { TPair<int32, int32>(Root, 0) };
+		Visit[Root] = 1;
+		while (!Stack.IsEmpty())
+		{
+			const int32 Current = Stack.Last().Key;
+			const int32 Link = Stack.Last().Value;
+			if (Link >= Units[Current].Next.Num())
+			{
+				Visit[Current] = 2;
+				Stack.Pop();
+				continue;
+			}
+			const int32 Next = Units[Current].Next[Link];
+			if (Visit[Next] == 1)
+			{
+				Units[Current].Next.RemoveAt(Link);
+				continue;
+			}
+			++Stack.Last().Value;
+			if (Visit[Next] == 0)
+			{
+				Visit[Next] = 1;
+				Stack.Push(TPair<int32, int32>(Next, 0));
+			}
+		}
+	};
+	for (const bool bEntries : { true, false })
+	{
+		for (int32 Index = 0; Index < Units.Num(); ++Index)
+		{
+			if (Visit[Index] == 0 && (!bEntries || !bHasBefore[Index]))
+			{
+				Walk(Index);
+			}
+		}
+	}
+}
+
+TSet<int32> FClaireonBlueprintLayout::UnitsAfter(const TArray<FUnit>& Units, int32 Start)
+{
+	TSet<int32> Seen = { Start };
+	TArray<int32> Pending = { Start };
+	while (!Pending.IsEmpty())
+	{
+		for (const int32 Next : Units[Pending.Pop()].Next)
+		{
+			bool bSeen = false;
+			Seen.Add(Next, &bSeen);
+			if (!bSeen)
+			{
+				Pending.Add(Next);
+			}
+		}
+	}
+	return Seen;
+}
+
+void FClaireonBlueprintLayout::ShiftUnit(FUnit& Unit, int32 X, int32 Y)
+{
+	for (UEdGraphNode* Node : Unit.Nodes)
+	{
+		Node->Modify();
+		Node->NodePosX += X;
+		Node->NodePosY += Y;
+	}
+}
+
+void FClaireonBlueprintLayout::MakeRoom(UEdGraph* Graph, const TArray<UEdGraphNode*>& Piece, const TSet<const UEdGraphNode*>& NewNodes, const TMap<const UEdGraphNode*, FIntPoint>& OldPlaces, const FClaireonLayoutMetrics& Metrics)
+{
+	TMap<const UEdGraphNode*, FIntPoint> Sizes;
+	TMap<const UEdGraphNode*, int32> Rails;
+	for (UEdGraphNode* Node : Graph->Nodes)
+	{
+		if (IsValid(Node) && !Node->IsA<UEdGraphNode_Comment>())
+		{
+			FNode Measured;
+			Measured.Graph = Node;
+			Measure(Measured, Metrics);
+			Sizes.Add(Node, Measured.Size);
+			Rails.Add(Node, ExecInY(Measured));
+		}
+	}
+	const auto RectAt = [&Sizes](const UEdGraphNode* Node, const FIntPoint& At) { return FIntRect(At, At + Sizes.FindChecked(Node)); };
+	const auto Rect = [&RectAt](const UEdGraphNode* Node) { return RectAt(Node, FIntPoint(Node->NodePosX, Node->NodePosY)); };
+
+	// Nodes of each comment box and the space the box leaves around them
+	struct FBoxed
+	{
+		UEdGraphNode_Comment* Comment = nullptr;
+		TArray<const UEdGraphNode*> Members;
+		FIntRect Around;
+	};
+	TArray<FBoxed> Comments;
+	for (UEdGraphNode* Node : Graph->Nodes)
+	{
+		UEdGraphNode_Comment* Comment = Cast<UEdGraphNode_Comment>(Node);
+		if (!IsValid(Comment))
+		{
+			continue;
+		}
+		FBoxed Boxed;
+		Boxed.Comment = Comment;
+		const FIntRect Box(Comment->NodePosX, Comment->NodePosY, Comment->NodePosX + Comment->NodeWidth, Comment->NodePosY + Comment->NodeHeight);
+		for (const UEdGraphNode* Member : Graph->Nodes)
+		{
+			if (!IsValid(Member) || Member->IsA<UEdGraphNode_Comment>())
+			{
+				continue;
+			}
+			const FIntPoint* Old = OldPlaces.Find(Member);
+			const FIntRect Place = Old ? RectAt(Member, *Old) : Rect(Member);
+			if (Box.Contains(Place.Min) && Box.Contains(Place.Max - FIntPoint(1, 1)))
+			{
+				Boxed.Around = Boxed.Members.IsEmpty() ? Place : FIntRect(Boxed.Around.Min.ComponentMin(Place.Min), Boxed.Around.Max.ComponentMax(Place.Max));
+				Boxed.Members.Add(Member);
+			}
+		}
+		if (!Boxed.Members.IsEmpty())
+		{
+			Boxed.Around = FIntRect(Boxed.Around.Min - Box.Min, Box.Max - Boxed.Around.Max);
+			Comments.Add(MoveTemp(Boxed));
+		}
+	}
+
+	TArray<FUnit> Units = CollectUnits(Graph);
+	for (FUnit& Unit : Units)
+	{
+		Unit.bMoved = Unit.Nodes.ContainsByPredicate([&Piece](UEdGraphNode* Node) { return Piece.Contains(Node); });
+	}
+	// Units wired together are one island, with the place it had before the edit
+	TArray<int32> IslandOf;
+	TMap<const UEdGraphNode*, int32> UnitOf;
+	for (int32 Index = 0; Index < Units.Num(); ++Index)
+	{
+		IslandOf.Add(Index);
+		for (const UEdGraphNode* Node : Units[Index].Nodes)
+		{
+			UnitOf.Add(Node, Index);
+		}
+	}
+	for (const TPair<const UEdGraphNode*, int32>& Entry : UnitOf)
+	{
+		for (const UEdGraphPin* Pin : Entry.Key->Pins)
+		{
+			for (const UEdGraphPin* Linked : Pin ? Pin->LinkedTo : TArray<UEdGraphPin*>())
+			{
+				const int32* Other = UnitOf.Find(Linked->GetOwningNode());
+				const int32 From = Other ? IslandOf[*Other] : INDEX_NONE;
+				const int32 To = IslandOf[Entry.Value];
+				for (int32& Island : IslandOf)
+				{
+					Island = Island == From ? To : Island;
+				}
+			}
+		}
+	}
+	const auto IslandRects = [&Units, &IslandOf](TFunctionRef<FIntRect(const UEdGraphNode*)> RectOf, const TSet<const UEdGraphNode*>& Skipped)
+	{
+		TMap<int32, FIntRect> Rects;
+		for (int32 Index = 0; Index < Units.Num(); ++Index)
+		{
+			for (const UEdGraphNode* Node : Units[Index].Nodes)
+			{
+				if (!Skipped.Contains(Node))
+				{
+					const FIntRect Place = RectOf(Node);
+					FIntRect& Bounds = Rects.FindOrAdd(IslandOf[Index], Place);
+					Bounds = FIntRect(Bounds.Min.ComponentMin(Place.Min), Bounds.Max.ComponentMax(Place.Max));
+				}
+			}
+		}
+		return Rects;
+	};
+	TMap<int32, FIntRect> OldIslands = IslandRects([&](const UEdGraphNode* Node)
+	{
+		const FIntPoint* Old = OldPlaces.Find(Node);
+		return Old ? RectAt(Node, *Old) : Rect(Node);
+	}, NewNodes);
+	OldIslands.ValueSort([](const FIntRect& A, const FIntRect& B) { return A.Min.Y < B.Min.Y; });
+	const auto ShiftAfter = [&Units](int32 Start, int32 X)
+	{
+		for (const int32 Index : UnitsAfter(Units, Start))
+		{
+			ShiftUnit(Units[Index], X, 0);
+			Units[Index].bMoved = true;
+		}
+	};
+	// How far A reaches over the left and the top edge of B where their nodes meet, zero when they are apart
+	const auto Overlap = [&Units, &Rect](int32 A, int32 B)
+	{
+		FIntPoint Depth = FIntPoint::ZeroValue;
+		for (const UEdGraphNode* NodeA : Units[A].Nodes)
+		{
+			const FIntRect RectA = Rect(NodeA);
+			for (const UEdGraphNode* NodeB : Units[B].Nodes)
+			{
+				const FIntRect RectB = Rect(NodeB);
+				if (RectA.Min.X < RectB.Max.X + 10 && RectB.Min.X < RectA.Max.X + 10 && RectA.Min.Y < RectB.Max.Y + 10 && RectB.Min.Y < RectA.Max.Y + 10)
+				{
+					Depth = Depth.ComponentMax(RectA.Max - RectB.Min);
+				}
+			}
+		}
+		return Depth;
+	};
+	// Height of the exec wire into a unit, nodes with different titles share it on one row
+	const auto RowOf = [&Units, &Rails](int32 Index) { return Units[Index].Main->NodePosY + Rails.FindChecked(Units[Index].Main); };
+	// What runs after a new node goes down to its row
+	for (int32 Index = 0; Index < Units.Num(); ++Index)
+	{
+		if (Units[Index].bMoved)
+		{
+			continue;
+		}
+		int32 Down = MAX_int32;
+		for (int32 Before = 0; Before < Units.Num(); ++Before)
+		{
+			if (NewNodes.Contains(Units[Before].Main) && Units[Before].Next.Contains(Index))
+			{
+				Down = FMath::Min(Down, RowOf(Before) - RowOf(Index));
+			}
+		}
+		if (Down < 8 || Down == MAX_int32)
+		{
+			continue;
+		}
+		for (const int32 After : UnitsAfter(Units, Index))
+		{
+			if (!Units[After].bMoved)
+			{
+				ShiftUnit(Units[After], 0, Down);
+				Units[After].bMoved = true;
+			}
+		}
+	}
+	// One move for each round, every move goes right or down
+	const auto MoveOne = [&](bool bInIsland)
+	{
+		for (int32 A = 0; A < Units.Num(); ++A)
+		{
+			for (const int32 Next : Units[A].Next)
+			{
+				const int32 Missing = Rect(Units[A].Main).Max.X + 50 - Units[Next].Main->NodePosX;
+				if (Missing > 0 && (Units[A].bMoved || Units[Next].bMoved))
+				{
+					ShiftAfter(Next, Missing + 10);
+					return true;
+				}
+			}
+		}
+		for (int32 A = 0; A < Units.Num(); ++A)
+		{
+			for (int32 B = 0; Units[A].bMoved && B < Units.Num(); ++B)
+			{
+				if (A == B || (bInIsland && IslandOf[A] != IslandOf[B]) || Overlap(A, B) == FIntPoint::ZeroValue)
+				{
+					continue;
+				}
+				if (UnitsAfter(Units, A).Contains(B))
+				{
+					ShiftAfter(B, FMath::Max(Overlap(A, B).X, 0) + 50);
+					return true;
+				}
+				if (UnitsAfter(Units, B).Contains(A))
+				{
+					ShiftAfter(A, FMath::Max(Overlap(B, A).X, 0) + 50);
+					return true;
+				}
+				// The lower row goes down with every row under it
+				const bool bSameRow = FMath::Abs(RowOf(A) - RowOf(B)) < 8;
+				const int32 Upper = RowOf(A) <= RowOf(B) ? A : B;
+				const int32 Lower = Upper == A ? B : A;
+				const int32 Down = FMath::Max(Overlap(Upper, Lower).Y, 0) + 40;
+				const int32 Row = RowOf(Lower);
+				const TSet<int32> LowerChain = UnitsAfter(Units, Lower);
+				for (int32 Index = 0; Index < Units.Num(); ++Index)
+				{
+					if (bInIsland && IslandOf[Index] != IslandOf[Lower])
+					{
+						continue;
+					}
+					if (bSameRow ? LowerChain.Contains(Index) : Index != Upper && RowOf(Index) >= Row - 8)
+					{
+						ShiftUnit(Units[Index], 0, Down);
+						Units[Index].bMoved |= bSameRow;
+					}
+				}
+				return true;
+			}
+		}
+		return false;
+	};
+	for (int32 Round = 0; Round < 300 && MoveOne(true); ++Round)
+	{
+	}
+	// An event that was under another one stays under all of it
+	for (const TPair<int32, FIntRect>& Lower : OldIslands)
+	{
+		const TMap<int32, FIntRect> Islands = IslandRects(Rect, {});
+		const FIntRect& Place = Islands.FindChecked(Lower.Key);
+		int32 Down = 0;
+		for (const TPair<int32, FIntRect>& Upper : OldIslands)
+		{
+			const FIntRect& Above = Islands.FindChecked(Upper.Key);
+			if (Upper.Value.Max.Y <= Lower.Value.Min.Y && Above.Min.X < Place.Max.X && Place.Min.X < Above.Max.X)
+			{
+				Down = FMath::Max(Down, Above.Max.Y + FMath::Min(Lower.Value.Min.Y - Upper.Value.Max.Y, 60) - Place.Min.Y);
+			}
+		}
+		for (int32 Index = 0; Down > 0 && Index < Units.Num(); ++Index)
+		{
+			const FIntRect* Old = OldIslands.Find(IslandOf[Index]);
+			if (Old && Old->Min.Y >= Lower.Value.Min.Y)
+			{
+				ShiftUnit(Units[Index], 0, Down);
+			}
+		}
+	}
+	for (int32 Round = 0; Round < 300 && MoveOne(false); ++Round)
+	{
+	}
+
+	for (const FBoxed& Boxed : Comments)
+	{
+		FIntRect Around = Rect(Boxed.Members[0]);
+		for (const UEdGraphNode* Member : Boxed.Members)
+		{
+			const FIntRect Place = Rect(Member);
+			Around = FIntRect(Around.Min.ComponentMin(Place.Min), Around.Max.ComponentMax(Place.Max));
+		}
+		Around = FIntRect(Around.Min - Boxed.Around.Min, Around.Max + Boxed.Around.Max);
+		Boxed.Comment->Modify();
+		Boxed.Comment->SetBounds(FSlateRect(Around.Min.X, Around.Min.Y, Around.Max.X, Around.Max.Y));
+	}
+}

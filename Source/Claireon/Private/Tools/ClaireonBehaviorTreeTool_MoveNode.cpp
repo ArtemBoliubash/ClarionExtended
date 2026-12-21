@@ -4,6 +4,7 @@
 #include "Tools/ClaireonBehaviorTreeTool_MoveNode.h"
 #include "Tools/FToolSchemaBuilder.h"
 #include "Tools/ClaireonBehaviorTreeHelpers.h"
+#include "Layout/ClaireonBehaviorTreeLayout.h"
 #include "BehaviorTree/BehaviorTree.h"
 #include "BehaviorTreeGraph.h"
 #include "BehaviorTreeGraphNode.h"
@@ -92,6 +93,7 @@ FToolResult ClaireonBehaviorTreeTool_MoveNode::Execute(const TSharedPtr<FJsonObj
 		return MakeErrorResult(FString::Printf(TEXT("Failed to connect to new parent: %s"), *Error));
 	}
 
+	FClaireonBehaviorTreeLayout::Place({}, { GraphNode }, {});
 	Data->FocusedNodeGuid = NodeGuid;
 	Data->LastOperationStatus = FString::Printf(TEXT("move_node - Moved {%s} under {%s}"),
 		*NodeGuid.ToString(EGuidFormats::DigitsWithHyphensLower),

@@ -5,6 +5,7 @@
 
 #include "CoreMinimal.h"
 
+class UEdGraph;
 class UEdGraphNode;
 class UEdGraphPin;
 
@@ -22,8 +23,25 @@ class FClaireonBlueprintLayout
 public:
 	/** Moves Nodes into place and returns the size used for every node; comment boxes among them wrap their members */
 	static TMap<const UEdGraphNode*, FIntPoint> Arrange(const TArray<UEdGraphNode*>& Nodes, const FClaireonLayoutMetrics& Metrics);
+	/** Moves the nodes around a piece that was just placed: what runs after it goes right, lower rows go down,
+	 * comment boxes keep their nodes. OldPlaces are the positions of the piece before it was placed */
+	static void MakeRoom(UEdGraph* Graph, const TArray<UEdGraphNode*>& Piece, const TSet<const UEdGraphNode*>& NewNodes, const TMap<const UEdGraphNode*, FIntPoint>& OldPlaces, const FClaireonLayoutMetrics& Metrics);
 
 private:
+	/** An exec node with the data nodes that feed it first, or a lone data node with its feeders */
+	struct FUnit
+	{
+		UEdGraphNode* Main = nullptr;
+		TArray<UEdGraphNode*> Nodes;
+		/** Units its exec wires lead to, without the wires that close a loop */
+		TArray<int32> Next;
+		bool bMoved = false;
+	};
+	static TArray<FUnit> CollectUnits(const UEdGraph* Graph);
+	static void OrderUnits(TArray<FUnit>& Units);
+	static TSet<int32> UnitsAfter(const TArray<FUnit>& Units, int32 Start);
+	static void ShiftUnit(FUnit& Unit, int32 X, int32 Y);
+
 	struct FNode
 	{
 		UEdGraphNode* Graph = nullptr;

@@ -4,6 +4,7 @@
 #include "Tools/ClaireonBehaviorTreeTool_AddService.h"
 #include "Tools/FToolSchemaBuilder.h"
 #include "Tools/ClaireonBehaviorTreeHelpers.h"
+#include "Layout/ClaireonBehaviorTreeLayout.h"
 #include "ClaireonNameResolver.h"
 #include "BehaviorTree/BehaviorTree.h"
 #include "BehaviorTree/BTService.h"
@@ -87,6 +88,7 @@ FToolResult ClaireonBehaviorTreeTool_AddService::Execute(const TSharedPtr<FJsonO
 	// AddSubNode manages its own FScopedTransaction
 	ClaireonBehaviorTreeHelpers::AttachSubNode(ParentGraphNode, ServiceGraphNode, Graph);
 
+	FClaireonBehaviorTreeLayout::Place({}, {}, { ParentGraphNode });
 	Data->FocusedNodeGuid = ServiceGraphNode->NodeGuid;
 	Data->LastOperationStatus = FString::Printf(TEXT("add_service - Added %s to {%s}"),
 		*ServiceClassName, *NodeGuid.ToString(EGuidFormats::DigitsWithHyphensLower));

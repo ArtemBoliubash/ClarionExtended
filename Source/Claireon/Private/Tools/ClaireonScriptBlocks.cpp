@@ -957,6 +957,7 @@ bool FClaireonScriptBlocks::Build(const TArray<FLine>& InLines)
 	Scope.Reset();
 	LoopStack.Reset();
 	Flow.Reset();
+	OldNext.Reset();
 	bInBlock = true;
 	bResultUsed = false;
 	bool bDone = LoadLine(0) && Header(Lines[0]);
@@ -964,6 +965,15 @@ bool FClaireonScriptBlocks::Build(const TArray<FLine>& InLines)
 	{
 		LineIndex = 1;
 		bDone = Body(Lines[0].Indent);
+	}
+	for (int32 End = 0; bDone && End < Flow.Num(); ++End)
+	{
+		for (const FExecEnd& Next : OldNext)
+		{
+			AddLink(Flow[End].Node, Flow[End].Pin, Next.Node, Next.Pin);
+			// The same script can delete the old nodes
+			Connections.Last()->AsObject()->SetBoolField(TEXT("optional"), true);
+		}
 	}
 	bInBlock = false;
 	return bDone;
@@ -989,6 +999,13 @@ bool FClaireonScriptBlocks::Header(const FLine& Line)
 			End.Pin = Tokens[At++].Text;
 		}
 		Flow = { End };
+		// What ran next until now, it goes on after the new lines
+		const UEdGraphNode* Node = FindGraphNode(End.Node);
+		const UEdGraphPin* Pin = Node ? Node->FindPin(End.Pin, EGPD_Output) : nullptr;
+		for (const UEdGraphPin* Linked : Pin ? Pin->LinkedTo : TArray<UEdGraphPin*>())
+		{
+			OldNext.Add({ Linked->GetOwningNode()->NodeGuid.ToString(EGuidFormats::Digits), Linked->PinName.ToString() });
+		}
 		return Expect(TEXT(":"));
 	}
 
@@ -1008,7 +1025,7 @@ bool FClaireonScriptBlocks::Header(const FLine& Line)
 	const UEdGraphPin* Then = Existing ? Existing->FindPin(UEdGraphSchema_K2::PN_Then) : nullptr;
 	if (Then && !Then->LinkedTo.IsEmpty())
 	{
-		return Fail(FString::Printf(TEXT("event %s runs a chain already, write 'after <last node>:' to add to it or 'after %s:' to replace it"), *Name, *NodeRef.Left(8)));
+		return Fail(FString::Printf(TEXT("event %s runs a chain already, write 'after <node>:' to put lines behind a node of it, 'after %s:' for the start"), *Name, *NodeRef.Left(8)));
 	}
 	TArray<TSharedPtr<FJsonValue>> Pins;
 	if (TakeSymbol(TEXT("(")))
