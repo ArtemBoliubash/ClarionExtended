@@ -32,6 +32,12 @@ Status: **In progress** - being worked on now, **Planned** - accepted, not start
 | Compact text hides values that equal the pin default, so `= true` or `= false` may be missing | Read with `format="json"` and `include_pin_defaults=true` | Planned |
 | Reroute knots are not shown in compact text | Read with `format="json"` | Planned |
 
+## Behavior Trees
+
+| Issue | Workaround | Status |
+|---|---|---|
+| Adding a service or decorator also leaves a loose copy of it floating in the tree graph | Delete the loose node in the Behavior Tree editor after the edit | Planned |
+
 ## Level sequences
 
 | Issue | Workaround | Status |
