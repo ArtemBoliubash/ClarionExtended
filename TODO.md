@@ -17,6 +17,7 @@ Status: **In progress** - being worked on now, **Planned** - accepted, not start
 |---|---|---|
 | Formatting only the edited part of a graph can leave a messy layout after several edits in a big event graph | Run `bp_format` on the whole graph, or the `Claireon.FormatGraph` console command | In progress |
 | Reroute knots can be recreated with new ids by auto layout, so a knot id read earlier may no longer exist | Read the graph again after an edit before you refer to a knot | Planned |
+| Data nodes can be placed on an exec row, so the exec wire runs behind them | Move them by hand or run `bp_format` on the graph | Planned |
 
 ## Editing graphs with a script
 
@@ -30,6 +31,15 @@ Status: **In progress** - being worked on now, **Planned** - accepted, not start
 | New variables are created as Instance Editable | Clear the flag with `bp_set_variable_properties` | Planned |
 | `real` is not accepted as a variable type | Use `float` | Planned |
 | A wrong "class not found" warning is shown for some library functions that are in fact created correctly | Check the graph after the edit, the node is usually fine | Planned |
+| An exec chain into a macro such as `ForEachLoop` looks for an `execute` pin, macros name it `Exec` | Wire it explicitly: `ev.then -> loop.Exec` | Planned |
+| A custom event cannot get parameters from a script | Pass the event in the JSON `nodes` list with `user_defined_pins` | Planned |
+| A failed script prints every rolled back node, several KB of noise | Read only the first line of the error | Planned |
+| Plan: shorter replies to edits, only status, id map and errors unless the changed text is asked for | | Planned |
+| Plan: `event Name in=Param:type` for custom event parameters, like `func` | | Planned |
+| Plan: error lines with a stable code and the script line, for example `[unknown-pin] line 12: ...` | | Planned |
+| Plan: a revision token from `bp_get_graph`; an edit made from an older read is refused if the graph changed in between | | Planned |
+| Plan: nested expressions in scripts, for example `br.Condition <- AND(LessEqual(Health, 0), NOT(bIsDead))` | | Planned |
+| Plan: control flow statements (`if` / `else`, `for each`) that expand into Branch and loop nodes | | Planned |
 
 ## Reading graphs
 
@@ -38,6 +48,8 @@ Status: **In progress** - being worked on now, **Planned** - accepted, not start
 | Some text from `bp_get_graph` cannot be pasted back into a script: `get=Var@Class`, `fn=self.Func`, parent calls shown as normal calls | Use `get Var member_parent=Class`, `Class.Func`, and `CallParentFunction function_name=X` for parent calls | Planned |
 | Compact text hides values that equal the pin default, so `= true` or `= false` may be missing | Read with `format="json"` and `include_pin_defaults=true` | Planned |
 | Reroute knots are not shown in compact text | Read with `format="json"` | Planned |
+| Compact text is about twice as long as it could be: every pure node takes its own line | | Planned |
+| Plan: write a pure node with a single reader inline in that reader's line, in the same nested form the script accepts | | Planned |
 
 ## Behavior Trees
 
