@@ -393,7 +393,7 @@ bool FClaireonSpecApplicator_BehaviorTree::ApplyPass2_WireRelationships(const FS
 				}
 
 				// AddSubNode manages its own FScopedTransaction
-				ChildGraphNode->AddSubNode(DecGraphNode, Graph);
+				ClaireonBehaviorTreeHelpers::AttachSubNode(ChildGraphNode, DecGraphNode, Graph);
 
 				FString DecGuidStr = DecGraphNode->NodeGuid.ToString(EGuidFormats::DigitsWithHyphensLower);
 				RegisterIdMapping(DecId, DecGuidStr);
@@ -461,7 +461,7 @@ bool FClaireonSpecApplicator_BehaviorTree::ApplyPass2_WireRelationships(const FS
 				}
 
 				// AddSubNode manages its own FScopedTransaction
-				ChildGraphNode->AddSubNode(SvcGraphNode, Graph);
+				ClaireonBehaviorTreeHelpers::AttachSubNode(ChildGraphNode, SvcGraphNode, Graph);
 
 				FString SvcGuidStr = SvcGraphNode->NodeGuid.ToString(EGuidFormats::DigitsWithHyphensLower);
 				RegisterIdMapping(SvcId, SvcGuidStr);

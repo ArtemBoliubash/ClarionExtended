@@ -85,7 +85,7 @@ FToolResult ClaireonBehaviorTreeTool_AddService::Execute(const TSharedPtr<FJsonO
 	}
 
 	// AddSubNode manages its own FScopedTransaction
-	ParentGraphNode->AddSubNode(ServiceGraphNode, Graph);
+	ClaireonBehaviorTreeHelpers::AttachSubNode(ParentGraphNode, ServiceGraphNode, Graph);
 
 	Data->FocusedNodeGuid = ServiceGraphNode->NodeGuid;
 	Data->LastOperationStatus = FString::Printf(TEXT("add_service - Added %s to {%s}"),

@@ -67,6 +67,12 @@
 
 #include "Kismet2/BlueprintEditorUtils.h"
 #include "Kismet/BlueprintAsyncActionBase.h"
+#include "Kismet/GameplayStatics.h"
+#include "Kismet/KismetArrayLibrary.h"
+#include "Kismet/KismetMathLibrary.h"
+#include "Kismet/KismetStringLibrary.h"
+#include "Kismet/KismetSystemLibrary.h"
+#include "Kismet/KismetTextLibrary.h"
 #include "Misc/PackageName.h"
 #include "UObject/PropertyPortFlags.h"
 
@@ -366,6 +372,11 @@ namespace ClaireonBlueprintNodeFactory
 					FunctionName = FunctionName.Mid(DotIndex + 1);
 					bClassCameFromDottedName = true;
 				}
+			}
+			// bp_get_graph writes calls on this Blueprint as self.Function
+			if (FunctionClass.Equals(TEXT("self"), ESearchCase::IgnoreCase))
+			{
+				FunctionClass.Reset();
 			}
 
 			// Resolve owner class up-front. When function_class is supplied but
@@ -1034,6 +1045,16 @@ namespace ClaireonBlueprintNodeFactory
 				}
 			}
 
+			// A name no parent or interface declares is a custom event
+			if (!IsValid(TargetFunc) && IsValid(ParentClass))
+			{
+				TSharedPtr<FJsonObject> Custom = MakeShared<FJsonObject>(*Params);
+				Custom->SetStringField(TEXT("node_type"), TEXT("CustomEvent"));
+				Custom->SetStringField(TEXT("event_name"), FunctionName);
+				FCreateResult Created = CreateNode(Blueprint, Graph, Custom, Position);
+				Created.Warnings.Add(FString::Printf(TEXT("No parent class or interface declares event '%s', created a custom event"), *FunctionName));
+				return Created;
+			}
 			if (!IsValid(TargetFunc))
 			{
 				Out.Error = EventFuncResult.Error.IsEmpty()
@@ -1547,6 +1568,29 @@ namespace ClaireonBlueprintNodeFactory
 		}
 		else
 		{
+			// A bare function name, as Delay or a function of this Blueprint, is a call of that function
+			const FName BareName(*NodeType);
+			UClass* Owner = nullptr;
+			if (IsValid(Blueprint->SkeletonGeneratedClass) && IsValid(Blueprint->SkeletonGeneratedClass->FindFunctionByName(BareName)))
+			{
+				Owner = Blueprint->SkeletonGeneratedClass;
+			}
+			for (UClass* Library : { UKismetSystemLibrary::StaticClass(), UKismetMathLibrary::StaticClass(), UKismetStringLibrary::StaticClass(),
+				UKismetTextLibrary::StaticClass(), UKismetArrayLibrary::StaticClass(), UGameplayStatics::StaticClass() })
+			{
+				if (!Owner && IsValid(Library->FindFunctionByName(BareName)))
+				{
+					Owner = Library;
+				}
+			}
+			if (Owner)
+			{
+				TSharedPtr<FJsonObject> Call = MakeShared<FJsonObject>(*Params);
+				Call->SetStringField(TEXT("node_type"), TEXT("CallFunction"));
+				Call->SetStringField(TEXT("function_name"), Owner == Blueprint->SkeletonGeneratedClass ? NodeType : Owner->GetName() + TEXT(".") + NodeType);
+				return CreateNode(Blueprint, Graph, Call, Position);
+			}
+
 			Out.Error = FString::Printf(
 				TEXT("Unsupported node_type '%s' in factory. Use 'Generic' with 'class_name' for custom types, "
 				     "or bp_add_node for typed support not yet in the factory "

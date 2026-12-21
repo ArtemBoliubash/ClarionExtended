@@ -602,6 +602,14 @@ UBehaviorTreeGraphNode* ClaireonBehaviorTreeHelpers::CreateGraphNodeForClass(UBe
 	return NewGraphNode;
 }
 
+void ClaireonBehaviorTreeHelpers::AttachSubNode(UBehaviorTreeGraphNode* Parent, UBehaviorTreeGraphNode* SubNode, UBehaviorTreeGraph* Graph)
+{
+	// A sub node lives in the parent SubNodes only, as the editor adds it
+	Graph->Modify();
+	Graph->Nodes.Remove(SubNode);
+	Parent->AddSubNode(SubNode, Graph);
+}
+
 bool ClaireonBehaviorTreeHelpers::ConnectNodes(UBehaviorTreeGraphNode* Parent, UBehaviorTreeGraphNode* Child, int32 ChildIndex, FString& OutError)
 {
 	if (!IsValid(Parent) || !IsValid(Child))

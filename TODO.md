@@ -21,7 +21,7 @@ The MCP transport stays JSON-RPC. Everything an agent reads and writes moves to 
 | Assets other than Blueprints are read as JSON | | Planned |
 | Plan: one text grammar for every graph: the Blueprint line format (`id Title fn=...`, `pin <- src`, `then -> dst`) for Material, Niagara, PCG and Anim graphs, indented trees for Behavior Trees, State Trees and widgets | | Planned |
 | Plan: every tool returns short text and keeps structured data for Python only; `tool_search` shows a short signature and a script example instead of the JSON schema | | Planned |
-| Plan, in order: Blueprints (events with parameters, nested expressions), Behavior Trees, Data Assets and properties, widgets, State Trees, level sequences, Material, Niagara and PCG | | Planned |
+| Plan, in order: Blueprints (nested expressions), Behavior Trees, Data Assets and properties, widgets, State Trees, level sequences, Material, Niagara and PCG | | Planned |
 
 ## Blueprint formatting
 
@@ -36,19 +36,8 @@ The MCP transport stays JSON-RPC. Everything an agent reads and writes moves to 
 | Issue | Workaround | Status |
 |---|---|---|
 | Gameplay Message listeners (`ListenForGameplayMessages`) cannot be created from a script | Create the node with `bp_add_node` (node type `Generic` with the proxy properties), then wire it in the script by its id | In progress |
-| `Delay` is not recognised as a node name | Write `KismetSystemLibrary.Delay` | Planned |
-| A default value on a wildcard pin (for example the second input of an enum compare) is rejected | Wire the node first, set the value in a second call | Planned |
-| A function of the Blueprint being edited cannot be called by its bare name | Write `BP_Name_C.FunctionName` | Planned |
-| With `prefer_local_gets` the variable getter written in the script stays in the graph unconnected | Delete it after the edit, or pass `prefer_local_gets=false` | Planned |
-| New variables are created as Instance Editable | Clear the flag with `bp_set_variable_properties` | Planned |
-| `real` is not accepted as a variable type | Use `float` | Planned |
 | A wrong "class not found" warning is shown for some library functions that are in fact created correctly | Check the graph after the edit, the node is usually fine | Planned |
-| An exec chain into a macro such as `ForEachLoop` looks for an `execute` pin, macros name it `Exec` | Wire it explicitly: `ev.then -> loop.Exec` | Planned |
-| A custom event cannot get parameters from a script | Pass the event in the JSON `nodes` list with `user_defined_pins` | Planned |
-| A failed script prints every rolled back node, several KB of noise | Read only the first line of the error | Planned |
-| Plan: shorter replies to edits, only status, id map and errors unless the changed text is asked for | | Planned |
-| Plan: `event Name in=Param:type` for custom event parameters, like `func` | | Planned |
-| Plan: error lines with a stable code and the script line, for example `[unknown-pin] line 12: ...` | | Planned |
+| Plan: a stable code in error lines, for example `[unknown-pin] script line 12: ...` | | Planned |
 | Plan: a revision token from `bp_get_graph`; an edit made from an older read is refused if the graph changed in between | | Planned |
 | Plan: nested expressions in scripts, for example `br.Condition <- AND(LessEqual(Health, 0), NOT(bIsDead))` | | Planned |
 | Plan: control flow statements (`if` / `else`, `for each`) that expand into Branch and loop nodes | | Planned |
@@ -73,7 +62,8 @@ The MCP transport stays JSON-RPC. Everything an agent reads and writes moves to 
 
 | Issue | Workaround | Status |
 |---|---|---|
-| Adding a service or decorator also leaves a loose copy of it floating in the tree graph | Delete the loose node in the Behavior Tree editor after the edit | Planned |
+| Loose service and decorator copies left by earlier versions stay in the trees they were made in | Delete them once in the Behavior Tree editor | Planned |
+| A node added next to an existing one can overlap it | Use Auto Arrange in the Behavior Tree editor | Planned |
 
 ## Level sequences
 
@@ -111,4 +101,4 @@ The MCP transport stays JSON-RPC. Everything an agent reads and writes moves to 
 | Optional third-party dependencies (`BlueprintAssist`, `Untested`) are listed in the `.uplugin`; Fab should get a descriptor with engine plugins only | | Planned |
 | The release archive must hold only `.uplugin`, `Source`, `Content`, `Config`, `Resources`, `LICENSE` and `README.md`, without `Binaries`, `Intermediate`, `Scripts` and other development files | | Planned |
 | Fab asks to tag content made with generative AI; how this applies to AI-assisted code is to be confirmed with Fab support | | Planned |
-| Before release close the most visible items above: Behavior Tree floating copies, own automated tests, a build on the next engine version | | Planned |
+| Before release close the most visible items above: own automated tests, a build on the next engine version | | Planned |

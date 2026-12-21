@@ -85,7 +85,7 @@ FToolResult ClaireonBehaviorTreeTool_AddDecorator::Execute(const TSharedPtr<FJso
 	}
 
 	// AddSubNode manages its own FScopedTransaction
-	ParentGraphNode->AddSubNode(DecoratorGraphNode, Graph);
+	ClaireonBehaviorTreeHelpers::AttachSubNode(ParentGraphNode, DecoratorGraphNode, Graph);
 
 	Data->FocusedNodeGuid = DecoratorGraphNode->NodeGuid;
 	Data->LastOperationStatus = FString::Printf(TEXT("add_decorator - Added %s to {%s}"),

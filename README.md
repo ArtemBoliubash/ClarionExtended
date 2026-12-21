@@ -94,7 +94,7 @@ Internal names are kept from Claireon: module `Claireon`, Python module `claireo
 ### Tokens
 - **`bp_get_graph` returns compact text** instead of JSON: one line per node, then its input sources, changed defaults and exec targets. Graphs are 10-26 times shorter.
 - **`bp_inspect_node`** returns text by default too. The old output is available with `format=json`.
-- **Edit replies** list only the changed nodes, at most 40. With `response_mode=status` only a one-line status is left.
+- **Edit replies** from `bp_apply_delta` are a one-line status and the ids of the new nodes. `response_mode=changed` adds the changed nodes as text, at most 40.
 - **Reading part of a graph:**
   - `comment=` - one comment block only;
   - `anchor_node_guid` + `traversal_depth` - the neighbourhood of one node;

@@ -49,6 +49,9 @@ namespace ClaireonBehaviorTreeHelpers
 	/** Create a new graph node for a given BT node class and add it to the graph. */
 	UBehaviorTreeGraphNode* CreateGraphNodeForClass(UBehaviorTreeGraph* Graph, UClass* NodeClass, FVector2D Position, FString& OutError);
 
+	/** Attach a decorator or service graph node to its parent, it leaves the graph node list so no floating copy stays */
+	void AttachSubNode(UBehaviorTreeGraphNode* Parent, UBehaviorTreeGraphNode* SubNode, UBehaviorTreeGraph* Graph);
+
 	/** Connect a child graph node to a parent graph node at the specified child index. */
 	bool ConnectNodes(UBehaviorTreeGraphNode* Parent, UBehaviorTreeGraphNode* Child, int32 ChildIndex, FString& OutError);
 

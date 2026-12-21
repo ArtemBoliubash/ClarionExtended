@@ -1399,7 +1399,7 @@ namespace ClaireonBlueprintHelpers
 		}
 
 		// --- Simple scalars (preserve legacy case-sensitive behavior for these keywords).
-		if (TypeString == TEXT("float") || TypeString.Equals(TEXT("Float"), ESearchCase::IgnoreCase))
+		if (TypeString == TEXT("float") || TypeString.Equals(TEXT("Float"), ESearchCase::IgnoreCase) || TypeString.Equals(TEXT("real"), ESearchCase::IgnoreCase))
 		{
 			PinType.PinCategory = UEdGraphSchema_K2::PC_Real;
 			PinType.PinSubCategory = UEdGraphSchema_K2::PC_Float;
@@ -3002,7 +3002,13 @@ namespace ClaireonBlueprintHelpers
 		NewVar.VarType = ParseResult.PinType;
 		NewVar.FriendlyName = VarName;
 		NewVar.Category = FText::FromString(TEXT("Default"));
-		NewVar.PropertyFlags = CPF_Edit | CPF_BlueprintVisible;
+		// Not editable on instances unless asked, as the editor adds a variable
+		NewVar.PropertyFlags = CPF_Edit | CPF_BlueprintVisible | CPF_DisableEditOnInstance;
+		bool bInstanceEditable = false;
+		if (Params->TryGetBoolField(TEXT("instance_editable"), bInstanceEditable) && bInstanceEditable)
+		{
+			NewVar.PropertyFlags &= ~CPF_DisableEditOnInstance;
+		}
 
 		// Event dispatchers need the dispatcher flags (CallDelegate/AddDelegate/
 		// ClearDelegate nodes reject non-assignable delegates at compile) and a
@@ -3023,6 +3029,10 @@ namespace ClaireonBlueprintHelpers
 				FlagNames.Add(FlagVal->AsString());
 			}
 			NewVar.PropertyFlags |= ParsePropertyFlags(FlagNames);
+			if (FlagNames.Contains(TEXT("EditAnywhere")) || FlagNames.Contains(TEXT("EditInstanceOnly")))
+			{
+				NewVar.PropertyFlags &= ~CPF_DisableEditOnInstance;
+			}
 		}
 
 		FString DefaultValue;
