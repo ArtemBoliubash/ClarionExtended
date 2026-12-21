@@ -30,6 +30,7 @@ The plugin is based on [Claireon 2.2.0](https://github.com/believer-oss/claireon
 - [Editing a graph in one call](#editing-a-graph-in-one-call)
 - [Blueprint search](#blueprint-search)
 - [Console commands](#console-commands)
+- [Known issues and roadmap](TODO.md)
 
 ## Formatting: before and after
 
@@ -218,6 +219,10 @@ Layout can be run by hand from the editor console, without an agent or tokens:
 |---|---|
 | `Claireon.FormatGraph [/Game/Path/BP] [keep_reroutes] [keep_getters]` | Lays out the open graph, or the graph of the given Blueprint |
 | `Claireon.ViewGraph X Y Zoom` | Moves the view of the open graph to X, Y with the given zoom |
+
+## Known issues and roadmap
+
+Problems we know about, how to work around them today, and what is being fixed now are listed in [TODO.md](TODO.md).
 
 ## License
 

@@ -1,38 +1,49 @@
-# TODO
+# Known issues and roadmap
 
-Rough edges found while using Clarion Extended on real Blueprint work. Remove an item once it is fixed.
+Problems we know about and plan to fix. If you hit one of them, the workaround column shows how to get past it today. Found something that is not listed? Open an issue.
 
-## Script (`bp_apply_delta`)
+Status: **In progress** - being worked on now, **Planned** - accepted, not started yet.
 
-- [ ] **ListenForGameplayMessages is not supported.** A plain name gives "Unsupported node_type", `Generic class_name=K2Node_AsyncAction_ListenForGameplayMessages` fails with "proxy fields not populated", extra `key=value` pairs are not passed as node properties, and `AsyncAction function_name=...` creates a plain `K2Node_AsyncAction`. It only works through `bp_add_node(node_type="Generic", ..., node_properties={ProxyFactoryFunctionName, ProxyFactoryClass, ProxyClass})` and wiring by guid. Add a `listen Channel=... PayloadType=...` form or fill the proxy fields for this class automatically.
-- [ ] **`Delay` is not a node type.** `KismetSystemLibrary.Delay` works. Map common latent names (Delay, RetriggerableDelay) the same way as Branch and Sequence.
-- [ ] **Pin defaults are applied before connections.** A wildcard pin (for example `B` on an enum equality) has no type yet, so `eq.B = Value` is rejected and needs a second call after wiring.
-- [ ] **Calling a function of the edited Blueprint** needs `BP_X_C.Func`. A bare `Func` is read as a node type, and `f Func` / `call Func` from the hint fail.
-- [ ] **prefer_local_gets leaves an orphan.** The get declared in the script stays in the graph unconnected, and the warning names a wrong pin (for example "sourced lv.then" for a pure getter). Delete the get the tool replaced itself; cleaning up by "unconnected pure get" also removes getters that were in the graph before.
-- [ ] **Misleading class warning.** `TimeManagementLibrary.Conv_QualifiedFrameTimeToSeconds` warns "Class not found ... node will be created with empty pins" but then creates a correct `TimeManagementBlueprintLibrary` node.
-- [ ] **New variables default to EditAnywhere** (`var X float`). Script variables should be private unless asked.
-- [ ] **`real` is not a variable type keyword**; only `float` works.
+## Blueprint formatting
 
-## Text that does not paste back
+| Issue | Workaround | Status |
+|---|---|---|
+| Formatting only the edited part of a graph can leave a messy layout after several edits in a big event graph | Run `bp_format` on the whole graph, or the `Claireon.FormatGraph` console command | In progress |
+| Reroute knots can be recreated with new ids by auto layout, so a knot id read earlier may no longer exist | Read the graph again after an edit before you refer to a knot | Planned |
 
-- [ ] `bp_get_graph` writes `get=Var@Class`, the script rejects that form and needs `get Var member_parent=Class`.
-- [ ] `fn=self.K2_SetActorLocation` is read as class `self` (Class not found).
-- [ ] `fn=BP_X_C.ReceiveBeginPlay` for a parent call creates a plain call (recursion risk). It needs `CallParentFunction function_name=X`, which the script hint does not mention.
-- [ ] Display names are not resolved, for example `GetActorTransform` to `Actor.GetTransform`.
+## Editing graphs with a script
+
+| Issue | Workaround | Status |
+|---|---|---|
+| Gameplay Message listeners (`ListenForGameplayMessages`) cannot be created from a script | Create the node with `bp_add_node` (node type `Generic` with the proxy properties), then wire it in the script by its id | In progress |
+| `Delay` is not recognised as a node name | Write `KismetSystemLibrary.Delay` | Planned |
+| A default value on a wildcard pin (for example the second input of an enum compare) is rejected | Wire the node first, set the value in a second call | Planned |
+| A function of the Blueprint being edited cannot be called by its bare name | Write `BP_Name_C.FunctionName` | Planned |
+| With `prefer_local_gets` the variable getter written in the script stays in the graph unconnected | Delete it after the edit, or pass `prefer_local_gets=false` | Planned |
+| New variables are created as Instance Editable | Clear the flag with `bp_set_variable_properties` | Planned |
+| `real` is not accepted as a variable type | Use `float` | Planned |
+| A wrong "class not found" warning is shown for some library functions that are in fact created correctly | Check the graph after the edit, the node is usually fine | Planned |
 
 ## Reading graphs
 
-- [ ] **Compact text hides literals equal to the pin default**, for example `IsInWater = true` on a call whose parameter defaults to true, `ReturnValue = true` on a Return Node, `X = false` on a Set node. It reads as "no value". JSON with `include_pin_defaults=true` shows them.
-- [ ] **Reroute knots are invisible in compact text** (wires are shown straight through them), and auto layout may recreate knots with new guids, so a knot guid read a minute ago is gone. Show knots, or let scripts target "the wire into X.pin" instead of the knot.
-- [ ] **Level sequence events are opaque.** `level_sequence_inspect` shows event endpoints but not their payload arguments. The director Blueprint is reachable only via `unreal.find_object(None, "<seq path>.<name>:<name>_DirectorBP")`, and `bp_search` does not index director graphs.
+| Issue | Workaround | Status |
+|---|---|---|
+| Some text from `bp_get_graph` cannot be pasted back into a script: `get=Var@Class`, `fn=self.Func`, parent calls shown as normal calls | Use `get Var member_parent=Class`, `Class.Func`, and `CallParentFunction function_name=X` for parent calls | Planned |
+| Compact text hides values that equal the pin default, so `= true` or `= false` may be missing | Read with `format="json"` and `include_pin_defaults=true` | Planned |
+| Reroute knots are not shown in compact text | Read with `format="json"` | Planned |
 
-## Layout
+## Level sequences
 
-- [ ] **Scoped formatting gives bad results.** The auto layout that `bp_apply_delta` runs on only the nodes it changed produces messy graphs after a few edits in an existing event graph (new branch, Tick block, removed call). Needs repro screenshots.
+| Issue | Workaround | Status |
+|---|---|---|
+| `level_sequence_inspect` does not show event arguments | Open the director Blueprint with `bp_get_graph` | Planned |
+| Blueprint search does not look inside level sequence director Blueprints | Open the director Blueprint directly | Planned |
 
 ## Other tools
 
-- [ ] **Inconsistent result shapes.** `bp_search` with `assets_only=true` has no `data.text`, `bp_get_graph` text lives in `data.graphs[i].text`.
-- [ ] **`uobject_inspect` on a component of a placed level actor** lists every property value as `None`, while `get_editor_property` returns real values. It also has no property filter, so a quick check returns 100+ entries.
-- [ ] **No tool lists a Blueprint component hierarchy** with an inherited flag; it needs `SubobjectDataSubsystem` by hand.
-- [ ] **`bp_set_variable_properties` has no SaveGame shortcut**; `flags=["SaveGame"]` works.
+| Issue | Workaround | Status |
+|---|---|---|
+| `uobject_inspect` on a component of a placed actor shows every value as empty, and has no filter | Read the property directly with `get_editor_property` | Planned |
+| No tool lists a Blueprint's components with inherited ones marked | Use `SubobjectDataSubsystem` from Python | Planned |
+| Result layout differs between tools (for example `bp_search` with `assets_only=true` has no `text`) | Check the result keys before reading | Planned |
+| No shortcut to mark a variable as SaveGame | `bp_set_variable_properties(flags=["SaveGame"])` | Planned |
