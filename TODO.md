@@ -68,3 +68,13 @@ Status: **In progress** - being worked on now, **Planned** - accepted, not start
 | No tool lists a Blueprint's components with inherited ones marked | Use `SubobjectDataSubsystem` from Python | Planned |
 | Result layout differs between tools (for example `bp_search` with `assets_only=true` has no `text`) | Check the result keys before reading | Planned |
 | No shortcut to mark a variable as SaveGame | `bp_set_variable_properties(flags=["SaveGame"])` | Planned |
+
+## Fab release
+
+| Issue | Workaround | Status |
+|---|---|---|
+| Fab builds the plugin itself for every selected engine version and needs at least one of the three latest; only 5.7 is built now | Install from GitHub | Planned |
+| Optional third-party dependencies (`BlueprintAssist`, `Untested`) are listed in the `.uplugin`; Fab should get a descriptor with engine plugins only | | Planned |
+| The release archive must hold only `.uplugin`, `Source`, `Content`, `Config`, `Resources`, `LICENSE` and `README.md`, without `Binaries`, `Intermediate`, `Scripts` and other development files | | Planned |
+| Fab asks to tag content made with generative AI; how this applies to AI-assisted code is to be confirmed with Fab support | | Planned |
+| Before release close the most visible items above: Behavior Tree floating copies, own automated tests, a build on the next engine version | | Planned |
