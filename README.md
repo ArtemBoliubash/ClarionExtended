@@ -28,7 +28,7 @@ The plugin is based on [Claireon 2.2.0](https://github.com/believer-oss/claireon
 - [What changed compared to Claireon](#what-changed-compared-to-claireon)
 - [Reading a graph: JSON vs text](#reading-a-graph-json-vs-text)
 - [Editing a graph in one call](#editing-a-graph-in-one-call)
-- [Behavior Trees and Data Assets as text](#behavior-trees-and-data-assets-as-text)
+- [Behavior Trees, widgets and Data Assets as text](#behavior-trees-widgets-and-data-assets-as-text)
 - [Blueprint search](#blueprint-search)
 - [Console commands](#console-commands)
 - [Tests](#tests)
@@ -221,7 +221,7 @@ del D16401A3
 - `compile=True` compiles right away, errors come with node ids.
 - The reply lists only the changed nodes, in the same text format.
 
-## Behavior Trees and Data Assets as text
+## Behavior Trees, widgets and Data Assets as text
 
 `behaviortree_get_text` returns a tree as indented text, and the same text is the script of `behaviortree_apply_delta`. Filling an empty tree:
 
@@ -243,6 +243,25 @@ Root
 - `@Class` adds a decorator or a service.
 - Nodes are placed without overlaps, loose service and decorator copies are cleaned up.
 - The script runs on a copy first, a mistake leaves the tree as it was. `dry_run=True` stops there.
+
+`widgetbp_get_text` and `widgetbp_apply_delta` work the same way for Widget Blueprints:
+
+```
+CanvasPanel as Base
+  VerticalBox as Column
+    Slot.LayoutData = (Offsets=(Left=40,Top=20,Right=300,Bottom=200))
+    TextBlock as Title
+      Text = "Inventory"
+      Slot.Padding = (Bottom=8)
+    Button as Close
+      TextBlock
+        Text = "Close"
+```
+
+- `#Title` edits a widget that is there, under another panel it moves. `slot #Name` is a named slot of a user widget.
+- Changed text keeps its localization key.
+- `compile=True` and `save=True` as in `bp_apply_delta`.
+- Trees of 15 real widgets take 42,570 characters, as JSON with properties 364,773.
 
 `uobject_get_text` and `uobject_apply_script` do the same for the properties of Data Assets and other assets, several in one call:
 

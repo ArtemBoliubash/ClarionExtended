@@ -40,6 +40,12 @@
 #include "Misc/ScopeExit.h"
 #include "ObjectTools.h"
 #include "Subsystems/AssetEditorSubsystem.h"
+#include "Blueprint/UserWidget.h"
+#include "Blueprint/WidgetTree.h"
+#include "Components/ProgressBar.h"
+#include "Components/TextBlock.h"
+#include "WidgetBlueprint.h"
+#include "WidgetBlueprintFactory.h"
 
 /** Base of the Clarion Extended tests, works on Blueprints that never reach the disk */
 class FClarionExtendedTestBase : public FAutomationTestBase
@@ -1248,6 +1254,87 @@ bool FClarionAssetScriptTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("Rebuild: ") + Rebuilt.ErrorMessage, Rebuilt.bIsError);
 	TestEqual(TEXT("Rebuilt text"), Read(), Text);
 	return TestNotNull(TEXT("Asset"), Asset);
+}
+
+IMPLEMENT_CUSTOM_SIMPLE_AUTOMATION_TEST(FClarionWidgetScriptTest, FClarionExtendedTestBase, "ClarionExtended.Widget.Script",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FClarionWidgetScriptTest::RunTest(const FString& Parameters)
+{
+	AssetPath = TEXT("/Game/__MCPTests/Auto/WBP_Script");
+	Cleanup();
+	ON_SCOPE_EXIT { Cleanup(); };
+	UWidgetBlueprintFactory* Factory = NewObject<UWidgetBlueprintFactory>();
+	Factory->ParentClass = UUserWidget::StaticClass();
+	UWidgetBlueprint* Widget = Cast<UWidgetBlueprint>(FAssetToolsModule::GetModule().Get().CreateAsset(TEXT("WBP_Script"), TEXT("/Game/__MCPTests/Auto"), UWidgetBlueprint::StaticClass(), Factory));
+	if (!TestNotNull(TEXT("Widget Blueprint"), Widget))
+	{
+		return false;
+	}
+	const auto Run = [&](const FString& Script, bool bCompile = false)
+	{
+		const TSharedRef<FJsonObject> Args = MakeShared<FJsonObject>();
+		Args->SetStringField(TEXT("asset_path"), AssetPath);
+		Args->SetStringField(TEXT("script"), Script);
+		Args->SetBoolField(TEXT("compile"), bCompile);
+		return Call(TEXT("widgetbp_apply_delta"), Args);
+	};
+	const auto Read = [&]
+	{
+		const TSharedRef<FJsonObject> Args = MakeShared<FJsonObject>();
+		Args->SetStringField(TEXT("asset_path"), AssetPath);
+		const IClaireonTool::FToolResult Result = Call(TEXT("widgetbp_get_text"), Args);
+		return Result.bIsError ? Result.ErrorMessage : Result.Data->GetStringField(TEXT("text"));
+	};
+
+	if (Widget->WidgetTree->RootWidget)
+	{
+		Run(TEXT("del #") + Widget->WidgetTree->RootWidget->GetName());
+	}
+	const IClaireonTool::FToolResult Made = Run(TEXT(
+		"CanvasPanel as Base\n"
+		"  VerticalBox as Column\n"
+		"    Slot.LayoutData = (Offsets=(Left=40,Top=20,Right=300,Bottom=200))\n"
+		"    TextBlock as Title\n"
+		"      Text = \"One # two\"\n"
+		"      Slot.Padding = (Bottom=8)\n"
+		"    ProgressBar as Bar\n"
+		"      WidgetStyle = (MarqueeImage=(ImageSize=(X=250,Y=30)))\n"
+		"  Border as Frame\n"), /*bCompile=*/true);
+	if (!TestTrue(TEXT("Make a tree: ") + Made.ErrorMessage + Made.Summary, !Made.bIsError && Made.Summary.Contains(TEXT("compiled: 0 error(s)"))))
+	{
+		return false;
+	}
+	const UProgressBar* Bar = Cast<UProgressBar>(Widget->WidgetTree->FindWidget(TEXT("Bar")));
+	TestTrue(TEXT("Struct members the text leaves out keep their value"),
+		Bar && Bar->GetWidgetStyle().BackgroundImage == GetDefault<UProgressBar>()->GetWidgetStyle().BackgroundImage);
+	const FString Text = Read();
+	const IClaireonTool::FToolResult Same = Run(Text);
+	TestFalse(TEXT("The text is a valid script: ") + Same.ErrorMessage, Same.bIsError);
+	TestEqual(TEXT("Text after its own script"), Read(), Text);
+
+	const auto TitleKey = [Widget]
+	{
+		const UTextBlock* Title = Cast<UTextBlock>(Widget->WidgetTree->FindWidget(TEXT("Title")));
+		return Title ? FTextInspector::GetKey(Title->GetText()).Get(FString()) : FString();
+	};
+	const FString Key = TitleKey();
+	TestFalse(TEXT("The text can be translated"), Key.IsEmpty());
+	const IClaireonTool::FToolResult Moved = Run(TEXT("#Frame\n  #Title\n    Text = \"Three\"\n#Column\n  Image as Icon at 0\n"), /*bCompile=*/true);
+	TestTrue(TEXT("Move and insert: ") + Moved.ErrorMessage + Moved.Summary, !Moved.bIsError && Moved.Summary.Contains(TEXT("compiled: 0 error(s)")));
+	TestEqual(TEXT("New words keep the localization key"), TitleKey(), Key);
+	const FString After = Read();
+	TestTrue(TEXT("The title is in the frame: ") + After, After.Contains(TEXT("  Border #Frame\n    TextBlock #Title\n      Text = \"Three\"\n")));
+	TestTrue(TEXT("The image is first: ") + After, After.Find(TEXT("Image #Icon")) < After.Find(TEXT("ProgressBar #Bar")) && After.Contains(TEXT("Image #Icon")));
+
+	for (const TCHAR* Wrong : { TEXT("TextBlock"), TEXT("#Nope\n  A = 1"), TEXT("#Frame\n  TextBlock"), TEXT("#Base\n  Nope"), TEXT("#Column\n  #Base"), TEXT("#Base\n  Image as Icon"), TEXT("#Icon\n  Nope = 1") })
+	{
+		TestTrue(FString::Printf(TEXT("Refused: %s"), Wrong), Run(FString(TEXT("#Column\n  Image as Extra\n")) + Wrong).bIsError);
+	}
+	TestEqual(TEXT("Text after mistakes"), Read(), After);
+
+	TestFalse(TEXT("Remove"), Run(TEXT("del #Column")).bIsError);
+	TestNull(TEXT("A removed panel takes its widgets along"), Widget->WidgetTree->FindWidget(TEXT("Bar")));
+	return true;
 }
 
 #endif // WITH_DEV_AUTOMATION_TESTS && WITH_EDITOR

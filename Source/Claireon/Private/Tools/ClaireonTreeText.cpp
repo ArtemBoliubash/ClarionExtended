@@ -1,0 +1,35 @@
+// Copyright (c) 2026 The Claireon Contributors
+// SPDX-License-Identifier: MIT
+
+#include "Tools/ClaireonTreeText.h"
+
+bool FClaireonTreeText::ParseNodeLine(const FString& Text, FNodeLine& Out, FString& OutError)
+{
+	TArray<FString> Words;
+	Text.ParseIntoArrayWS(Words);
+	for (int32 Word = 0; Word < Words.Num(); ++Word)
+	{
+		if (Words[Word] == TEXT("as") && Words.IsValidIndex(Word + 1))
+		{
+			Out.Name = Words[++Word].Replace(TEXT("#"), TEXT(""));
+		}
+		else if (Words[Word] == TEXT("at") && Words.IsValidIndex(Word + 1) && Words[Word + 1].IsNumeric())
+		{
+			Out.Index = FCString::Atoi(*Words[++Word]);
+		}
+		else if (Words[Word].StartsWith(TEXT("#")))
+		{
+			Out.Id = Words[Word].Mid(1);
+		}
+		else if (Out.Class.IsEmpty())
+		{
+			Out.Class = Words[Word].Replace(TEXT("@"), TEXT(""));
+		}
+		else
+		{
+			OutError = FString::Printf(TEXT("'%s' is not expected here, a node line is 'Class', 'Class as name at 0' or '#id'"), *Words[Word]);
+			return false;
+		}
+	}
+	return true;
+}

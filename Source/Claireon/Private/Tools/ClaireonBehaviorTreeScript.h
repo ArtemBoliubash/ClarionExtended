@@ -4,6 +4,7 @@
 #pragma once
 
 #include "CoreMinimal.h"
+#include "Tools/ClaireonTreeText.h"
 
 class UBehaviorTree;
 class UBehaviorTreeGraph;
@@ -29,7 +30,7 @@ private:
 	FString ShortId(const UBehaviorTreeGraphNode* Node) const;
 	TArray<UBehaviorTreeGraphNode*> AllNodes() const;
 	UBehaviorTreeGraphNode* FindNode(const FString& Id, FString& OutError) const;
-	bool RunNodeLine(const TArray<FString>& Words, UBehaviorTreeGraphNode* Above, UBehaviorTreeGraphNode*& OutNode, FString& OutError);
+	bool RunNodeLine(const FClaireonTreeText::FNodeLine& Line, UBehaviorTreeGraphNode* Above, UBehaviorTreeGraphNode*& OutNode, FString& OutError);
 	bool RunPropertyLine(UBehaviorTreeGraphNode* Node, const FString& Line, FString& OutError);
 	bool Attach(UBehaviorTreeGraphNode* Node, UBehaviorTreeGraphNode* Above, int32 Index, FString& OutError);
 	void Remove(UBehaviorTreeGraphNode* Node);

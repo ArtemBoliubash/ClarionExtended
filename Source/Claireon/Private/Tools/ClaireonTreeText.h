@@ -1,0 +1,82 @@
+// Copyright (c) 2026 The Claireon Contributors
+// SPDX-License-Identifier: MIT
+
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Tools/ClaireonPropertyText.h"
+
+/** Indented tree script: node lines, value lines under them and 'del #id' */
+class FClaireonTreeText
+{
+public:
+	/** 'Class as name at 0', 'Class #id' or '#id' */
+	struct FNodeLine
+	{
+		FString Class;
+		FString Name;
+		FString Id;
+		int32 Index = INDEX_NONE;
+	};
+
+	static bool ParseNodeLine(const FString& Text, FNodeLine& Out, FString& OutError);
+
+	/** Runs the lines one by one and stops at the first error. Above is null for a line that is not indented under a node */
+	template <typename NodeType>
+	static bool Run(const FString& Script,
+		TFunctionRef<bool(const FNodeLine& Line, const NodeType* Above, NodeType& OutNode, FString& OutError)> RunNode,
+		TFunctionRef<bool(const NodeType& Node, const FString& Line, FString& OutError)> RunValue,
+		TFunctionRef<bool(const FString& Id, FString& OutError)> RunDelete,
+		FString& OutError)
+	{
+		struct FLevel
+		{
+			int32 Indent = 0;
+			NodeType Node{};
+		};
+		TArray<FLevel> Levels;
+		TArray<FString> Lines;
+		Script.ParseIntoArrayLines(Lines, false);
+		for (int32 Index = 0; Index < Lines.Num(); ++Index)
+		{
+			const FString Line = FClaireonPropertyText::CleanLine(Lines[Index].Replace(TEXT("\t"), TEXT("    ")));
+			const FString Text = Line.TrimStart();
+			if (Text.IsEmpty())
+			{
+				continue;
+			}
+			const int32 Indent = Line.Len() - Text.Len();
+			while (Levels.Num() > 0 && Levels.Last().Indent >= Indent)
+			{
+				Levels.Pop();
+			}
+			const NodeType* Above = Levels.Num() > 0 ? &Levels.Last().Node : nullptr;
+
+			FString Error;
+			bool bOk = false;
+			if (Text.StartsWith(TEXT("del #")))
+			{
+				bOk = RunDelete(Text.Mid(5).TrimEnd(), Error);
+			}
+			else if (Text.StartsWith(TEXT("del ")) || FClaireonPropertyText::IsAssignment(Text))
+			{
+				bOk = Above && RunValue(*Above, Text, Error);
+				Error = Above ? Error : TEXT("a value line has to be indented under its node");
+			}
+			else
+			{
+				FNodeLine Parsed;
+				FLevel Level;
+				Level.Indent = Indent;
+				bOk = ParseNodeLine(Text, Parsed, Error) && RunNode(Parsed, Above, Level.Node, Error);
+				Levels.Add(Level);
+			}
+			if (!bOk)
+			{
+				OutError = FString::Printf(TEXT("script line %d: %s"), Index + 1, *Error);
+				return false;
+			}
+		}
+		return true;
+	}
+};

@@ -17,11 +17,12 @@ The MCP transport stays JSON-RPC. Everything an agent reads and writes moves to 
 
 | Issue | Workaround | Status |
 |---|---|---|
-| About 80 tools take JSON arrays or objects (`nodes`, `connections`, `user_defined_pins`, State Tree, Niagara, PCG, Material, Widget and sequence specs) | Use the `script` of `bp_apply_delta`, `behaviortree_apply_delta` and `uobject_apply_script` | Planned |
-| Assets other than Blueprints, Behavior Trees and Data Assets are read as JSON | | Planned |
-| Plan: one text grammar for every graph: the Blueprint line format (`id Title fn=...`, `pin <- src`, `then -> dst`) for Material, Niagara, PCG and Anim graphs, indented trees for State Trees and widgets | | Planned |
+| About 80 tools take JSON arrays or objects (`nodes`, `connections`, `user_defined_pins`, State Tree, Niagara, PCG, Material and sequence specs) | Use the `script` of `bp_apply_delta`, `behaviortree_apply_delta`, `widgetbp_apply_delta` and `uobject_apply_script` | Planned |
+| Assets other than Blueprints, Behavior Trees, widgets and Data Assets are read as JSON | | Planned |
+| Plan: one text grammar for every graph: the Blueprint line format (`id Title fn=...`, `pin <- src`, `then -> dst`) for Material, Niagara, PCG and Anim graphs, indented trees for State Trees | | Planned |
 | Plan: every tool returns short text and keeps structured data for Python only; `tool_search` shows a short signature and a script example instead of the JSON schema | | Planned |
-| Plan, in order: widgets, State Trees, level sequences, Material, Niagara and PCG | | Planned |
+| The widget script has no bindings and animations | Use the `widgetbp_*` binding and animation tools | Planned |
+| Plan, in order: State Trees, level sequences, Material, Niagara and PCG | | Planned |
 
 ## Automated tests
 

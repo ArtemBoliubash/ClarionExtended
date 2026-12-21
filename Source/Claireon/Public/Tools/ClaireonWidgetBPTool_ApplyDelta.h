@@ -5,6 +5,8 @@
 
 #include "Tools/IClaireonTool.h"
 
+class UWidgetBlueprint;
+
 /**
  * WidgetBP apply_delta MCP tool. Thin wrapper around
  * FClaireonDeltaApplicator_WidgetBP. Connect phase = reparent (D5).
@@ -19,4 +21,10 @@ public:
 	virtual FToolResult Execute(const TSharedPtr<FJsonObject>& Arguments) override;
 	virtual EClaireonToolSessionMode GetSessionMode() const override { return EClaireonToolSessionMode::RequiresSession; }
 	virtual bool RequiresNoPIE() const override { return true; }
+
+	/** Widget Blueprint of the session_id or asset_path argument */
+	static UWidgetBlueprint* Load(const TSharedPtr<FJsonObject>& Arguments, FString& OutError);
+
+private:
+	FToolResult RunScript(const TSharedPtr<FJsonObject>& Arguments, const FString& Script);
 };

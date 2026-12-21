@@ -639,6 +639,8 @@ bool WritePropertyByPath(UObject* Object, const FString& PropertyPath, const FSt
 	{
 		void* Scratch = FMemory::Malloc(Prop->GetSize(), Prop->GetMinAlignment());
 		Prop->InitializeValue(Scratch);
+		// Struct members the text leaves out keep their value
+		Prop->CopyCompleteValue(Scratch, ValuePtr);
 		bImported = Prop->ImportText_Direct(*EffectiveValue, Scratch, Object, PPF_None) != nullptr;
 		if (bImported)
 		{

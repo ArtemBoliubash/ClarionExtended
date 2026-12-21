@@ -5,6 +5,8 @@
 #include "Tools/ClaireonPropertyUtils.h"
 #include "ClaireonNameResolver.h"
 #include "BehaviorTree/BehaviorTreeTypes.h"
+#include "Internationalization/TextNamespaceUtil.h"
+#include "Internationalization/TextPackageNamespaceUtil.h"
 #include "UObject/StructOnScope.h"
 #include "UObject/UnrealType.h"
 
@@ -15,6 +17,11 @@ FString FClaireonPropertyText::Write(const UObject* Object, const FString& Inden
 	for (TFieldIterator<FProperty> It(Object->GetClass()); It; ++It)
 	{
 		if (!It->HasAnyPropertyFlags(CPF_Edit) || It->HasAnyPropertyFlags(CPF_Transient | CPF_Deprecated) || It->Identical_InContainer(Object, Defaults, 0, PPF_DeepComparison))
+		{
+			continue;
+		}
+		// A value the object takes from somewhere else, as the font of a text with a style
+		if (!Object->CanEditChange(*It))
 		{
 			continue;
 		}
@@ -49,6 +56,15 @@ void FClaireonPropertyText::WriteProperty(const FProperty* Property, const FStri
 		{
 			Out += FString::Printf(TEXT("%s%s = %s\n"), *Indent, *Path, *Key.ToString());
 		}
+		return;
+	}
+
+	const FTextProperty* TextProperty = CastField<FTextProperty>(Property);
+	if (TextProperty && !TextProperty->GetPropertyValue(Value).IsFromStringTable())
+	{
+		// The localization key stays with the property, only the words are shown
+		const FString Source = TextProperty->GetPropertyValue(Value).ToString();
+		Out += FString::Printf(TEXT("%s%s = \"%s\"\n"), *Indent, *Path, *Source.Replace(TEXT("\r"), TEXT("")).Replace(TEXT("\n"), TEXT("\\n")));
 		return;
 	}
 
@@ -244,6 +260,22 @@ bool FClaireonPropertyText::Apply(UObject* Object, const FString& Line, FString&
 	if (Leaf->IsA<FStrProperty>())
 	{
 		Value.ReplaceInline(TEXT("\\n"), TEXT("\n"));
+	}
+	if (const FTextProperty* TextProperty = bAdd || bElement || Value.Contains(TEXT("LOCTEXT(")) || Value.StartsWith(TEXT("LOCTABLE(")) ? nullptr : CastField<FTextProperty>(Leaf))
+	{
+		// New words under the key the property has, or under a new one, so they can be translated
+		Value.ReplaceInline(TEXT("\\n"), TEXT("\n"));
+		void* ValuePtr = Property->ContainerPtrToValuePtr<void>(Container);
+		const FText Current = TextProperty->GetPropertyValue(ValuePtr);
+		if (Current.ToString().Replace(TEXT("\r"), TEXT("")) == Value)
+		{
+			return true;
+		}
+		const FString Key = FTextInspector::GetKey(Current).Get(FString());
+		const FString Space = TextNamespaceUtil::BuildFullNamespace(FString(), TextNamespaceUtil::EnsurePackageNamespace(Object), true);
+		TextProperty->SetPropertyValue(ValuePtr, FText::AsLocalizable_Advanced(Space, Key.IsEmpty() || Current.IsFromStringTable() ? FGuid::NewGuid().ToString() : Key, Value));
+		Object->PostEditChange();
+		return true;
 	}
 	const FStructProperty* StructProperty = CastField<FStructProperty>(Leaf);
 	if (StructProperty && !Value.StartsWith(TEXT("(")))

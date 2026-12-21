@@ -138,110 +138,45 @@ UBehaviorTreeGraphNode* FClaireonBehaviorTreeScript::FindNode(const FString& Id,
 
 bool FClaireonBehaviorTreeScript::Run(const FString& Script, FString& OutError)
 {
-	struct FLevel
-	{
-		int32 Indent = 0;
-		UBehaviorTreeGraphNode* Node = nullptr;
-	};
 	// An update sorts children by position, new nodes have none before Finish
 	Graph->LockUpdates();
-	TArray<FLevel> Levels;
-	TArray<FString> Lines;
-	Script.ParseIntoArrayLines(Lines, false);
-	for (int32 Index = 0; Index < Lines.Num(); ++Index)
-	{
-		const FString Line = FClaireonPropertyText::CleanLine(Lines[Index].Replace(TEXT("\t"), TEXT("    ")));
-		const FString Text = Line.TrimStart();
-		if (Text.IsEmpty())
+	return FClaireonTreeText::Run<UBehaviorTreeGraphNode*>(Script,
+		[this](const FClaireonTreeText::FNodeLine& Line, UBehaviorTreeGraphNode* const* Above, UBehaviorTreeGraphNode*& OutNode, FString& Error)
 		{
-			continue;
-		}
-		const int32 Indent = Line.Len() - Text.Len();
-		while (Levels.Num() > 0 && Levels.Last().Indent >= Indent)
+			return RunNodeLine(Line, Above ? *Above : nullptr, OutNode, Error);
+		},
+		[this](UBehaviorTreeGraphNode* const& Node, const FString& Line, FString& Error)
 		{
-			Levels.Pop();
-		}
-		UBehaviorTreeGraphNode* Above = Levels.Num() > 0 ? Levels.Last().Node : nullptr;
-
-		FString Error;
-		bool bOk = false;
-		if (Text.StartsWith(TEXT("del #")))
+			return RunPropertyLine(Node, Line, Error);
+		},
+		[this](const FString& Id, FString& Error)
 		{
-			UBehaviorTreeGraphNode* Node = FindNode(Text.Mid(5).TrimEnd(), Error);
-			bOk = Node != nullptr;
+			UBehaviorTreeGraphNode* Node = FindNode(Id, Error);
 			if (Node)
 			{
 				Remove(Node);
 			}
-		}
-		else if (Text.StartsWith(TEXT("del ")) || FClaireonPropertyText::IsAssignment(Text))
-		{
-			bOk = Above && RunPropertyLine(Above, Text, Error);
-			Error = Above ? Error : TEXT("a value line has to be indented under its node");
-		}
-		else
-		{
-			TArray<FString> Words;
-			Text.ParseIntoArrayWS(Words);
-			UBehaviorTreeGraphNode* Node = nullptr;
-			bOk = RunNodeLine(Words, Above, Node, Error);
-			Levels.Add({ Indent, Node });
-		}
-		if (!bOk)
-		{
-			OutError = FString::Printf(TEXT("script line %d: %s"), Index + 1, *Error);
-			return false;
-		}
-	}
-	return true;
+			return Node != nullptr;
+		}, OutError);
 }
 
-bool FClaireonBehaviorTreeScript::RunNodeLine(const TArray<FString>& Words, UBehaviorTreeGraphNode* Above, UBehaviorTreeGraphNode*& OutNode, FString& OutError)
+bool FClaireonBehaviorTreeScript::RunNodeLine(const FClaireonTreeText::FNodeLine& Line, UBehaviorTreeGraphNode* Above, UBehaviorTreeGraphNode*& OutNode, FString& OutError)
 {
-	FString Class;
-	FString Name;
-	FString Id;
-	int32 Index = INDEX_NONE;
-	for (int32 Word = 0; Word < Words.Num(); ++Word)
-	{
-		if (Words[Word] == TEXT("as") && Words.IsValidIndex(Word + 1))
-		{
-			Name = Words[++Word].Replace(TEXT("#"), TEXT(""));
-		}
-		else if (Words[Word] == TEXT("at") && Words.IsValidIndex(Word + 1) && Words[Word + 1].IsNumeric())
-		{
-			Index = FCString::Atoi(*Words[++Word]);
-		}
-		else if (Words[Word].StartsWith(TEXT("#")))
-		{
-			Id = Words[Word].Mid(1);
-		}
-		else if (Class.IsEmpty())
-		{
-			Class = Words[Word].Replace(TEXT("@"), TEXT(""));
-		}
-		else
-		{
-			OutError = FString::Printf(TEXT("'%s' is not expected here, a node line is 'Class', 'Class as name at 0' or '#id'"), *Words[Word]);
-			return false;
-		}
-	}
-
-	if (Class.Equals(TEXT("Root"), ESearchCase::IgnoreCase))
+	if (Line.Class.Equals(TEXT("Root"), ESearchCase::IgnoreCase))
 	{
 		OutNode = ClaireonBehaviorTreeHelpers::FindRootGraphNode(Graph);
 		OutError = TEXT("the tree has no root node");
 		return OutNode != nullptr;
 	}
-	if (!Id.IsEmpty())
+	if (!Line.Id.IsEmpty())
 	{
-		OutNode = FindNode(Id, OutError);
+		OutNode = FindNode(Line.Id, OutError);
 		if (!OutNode || !Above)
 		{
 			return OutNode != nullptr;
 		}
 		const UBehaviorTreeGraphNode* Old = OutNode->IsSubNode() ? Cast<UBehaviorTreeGraphNode>(OutNode->ParentNode) : FClaireonBehaviorTreeLayout::Parent(OutNode);
-		return (Old == Above && Index == INDEX_NONE) || Attach(OutNode, Above, Index, OutError);
+		return (Old == Above && Line.Index == INDEX_NONE) || Attach(OutNode, Above, Line.Index, OutError);
 	}
 	if (!Above)
 	{
@@ -250,21 +185,21 @@ bool FClaireonBehaviorTreeScript::RunNodeLine(const TArray<FString>& Words, UBeh
 	}
 
 	ClaireonNameResolver::FNameResolveResult Found;
-	UClass* NodeClass = ClaireonNameResolver::ResolveClassName(Class, UBTNode::StaticClass(), Found);
+	UClass* NodeClass = ClaireonNameResolver::ResolveClassName(Line.Class, UBTNode::StaticClass(), Found);
 	if (!NodeClass)
 	{
-		OutError = FString::Printf(TEXT("node class '%s' not found: %s"), *Class, *Found.Error);
+		OutError = FString::Printf(TEXT("node class '%s' not found: %s"), *Line.Class, *Found.Error);
 		return false;
 	}
 	OutNode = ClaireonBehaviorTreeHelpers::CreateGraphNodeForClass(Graph, NodeClass, FVector2D(Above->NodePosX, Above->NodePosY), OutError);
-	if (!OutNode || !Attach(OutNode, Above, Index, OutError))
+	if (!OutNode || !Attach(OutNode, Above, Line.Index, OutError))
 	{
 		return false;
 	}
 	NewNodes.Add(OutNode);
-	if (!Name.IsEmpty())
+	if (!Line.Name.IsEmpty())
 	{
-		Names.Add(Name, OutNode);
+		Names.Add(Line.Name, OutNode);
 	}
 	return true;
 }
