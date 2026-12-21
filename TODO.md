@@ -45,6 +45,14 @@ Status: **In progress** - being worked on now, **Planned** - accepted, not start
 | `level_sequence_inspect` does not show event arguments | Open the director Blueprint with `bp_get_graph` | Planned |
 | Blueprint search does not look inside level sequence director Blueprints | Open the director Blueprint directly | Planned |
 
+## Automated tests
+
+| Issue | Workaround | Status |
+|---|---|---|
+| The test suite inherited from Claireon needs the separate `Untested` plugin; without it almost every test, the Blueprint editor ones included, is compiled out | Add the `Untested` plugin to the project to build them | Planned |
+| Nothing added by Clarion Extended has its own tests: graph layout, compact text, the edit script, fast Blueprint search | Check changes by hand on a test Blueprint | Planned |
+| Plan: plain Unreal automation tests under `ClarionExtended.*` that call the tools the same way an agent does and can be run with one `test_run` call: script edit and dry run, text read back, layout without overlaps, search, plus a regression test for every fixed item in this list | | Planned |
+
 ## Other tools
 
 | Issue | Workaround | Status |
