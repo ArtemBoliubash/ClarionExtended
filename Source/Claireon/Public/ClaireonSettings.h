@@ -158,6 +158,13 @@ public:
         meta=(DisplayName="Show Claude Code Button"))
     bool bShowClaudeCodeButton = true;
 
+    // --- Local Image Model ---
+
+    /** Folder of the image model, several projects can share one. Empty is Saved/ClarionImages/Model of the project. */
+    UPROPERTY(Config, EditAnywhere, Category="Local Image Model",
+        meta=(DisplayName="Model Folder"))
+    FString ImageModelFolder;
+
     // --- MCP Proxy ---
 
     /** Whether to front this editor with the always-on MCP proxy.

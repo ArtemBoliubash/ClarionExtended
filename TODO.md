@@ -27,9 +27,7 @@ The MCP transport stays JSON-RPC. Everything an agent reads and writes moves to 
 
 | Issue | Workaround | Status |
 |---|---|---|
-| An agent cannot look at a material, an effect, a mesh or a texture it made | Send it a screenshot | In progress |
-| Textures cannot be made from noise, shapes and other textures | Import a file | In progress |
-| Textures cannot be made from a description by a local image model | Import a file | Planned |
+| The local image model (`image_generate`, `imagine(...)`) is new, its speed and memory use are not measured yet | Make the texture with patterns or import a file | In progress |
 
 ## Fab release
 

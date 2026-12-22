@@ -59,6 +59,9 @@
 #include "Factories/MaterialFactoryNew.h"
 #include "Factories/MaterialFunctionMaterialLayerFactory.h"
 #include "Factories/MaterialInstanceConstantFactoryNew.h"
+#include "Engine/Texture2D.h"
+#include "ImageCore.h"
+#include "ImageUtils.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialFunctionMaterialLayer.h"
 #include "Materials/MaterialInstanceConstant.h"
@@ -2275,6 +2278,22 @@ bool FClarionMaterialScriptTest::RunTest(const FString& Parameters)
 	}
 	TestEqual(TEXT("Text after mistakes"), Read(), After);
 
+	// Math in a link makes expressions
+	const IClaireonTool::FToolResult Math = Run(TEXT("Metallic <- lerp(#Color.R, 1 - 0.5, saturate(sin(uv(UTiling=4).x * 6) + 2))\nRoughness <- 0.2 + 0.1 * 2\nSpecular <- (#Color.G - 1) / -2 ^ 2"));
+	TestFalse(TEXT("Math: ") + Math.ErrorMessage, Math.bIsError);
+	const FString WithMath = Read();
+	for (const TCHAR* Part : { TEXT("Metallic <- #LinearInterpolate_0\n"), TEXT("  ConstB = 0.5\n"), TEXT("  A <- #Color.R\n"), TEXT("  Alpha <- #Saturate_0\n"), TEXT("  UTiling = 4\n"), TEXT("  R = 0.4\n"), TEXT("ComponentMask #"), TEXT("  A <- #Color.G\n") })
+	{
+		TestTrue(FString::Printf(TEXT("Math has '%s': %s"), Part, *WithMath), WithMath.Contains(Part));
+	}
+	for (const TCHAR* Wrong : { TEXT("0.5 +"), TEXT("Nope(1)"), TEXT("(1 + 2"), TEXT("saturate(1, 2)"), TEXT("#Nope * 2"), TEXT("1 2"), TEXT("rgb(1, 2)"), TEXT("lerp(1, 2, Nope=3)"), TEXT("lerp(1") })
+	{
+		TestTrue(FString::Printf(TEXT("Refused math: %s"), Wrong), Run(FString(TEXT("Specular <- ")) + Wrong).bIsError);
+	}
+	TestEqual(TEXT("Text after wrong math"), Read(), WithMath);
+	GEditor->UndoTransaction();
+	TestEqual(TEXT("Undo of math"), Read(), After);
+
 	TestFalse(TEXT("Remove"), Run(TEXT("del #Sum\nBaseColor <- #Tint")).bIsError);
 	TestEqual(TEXT("Text after the way back"), Read(), Text);
 
@@ -3570,6 +3589,182 @@ bool FClarionLandscapeScriptTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Its segments go too"), !Read().Contains(TEXT("segment")));
 	GEditor->UndoTransaction();
 	TestEqual(TEXT("Undo"), Read(), Text);
+	return true;
+}
+
+IMPLEMENT_CUSTOM_SIMPLE_AUTOMATION_TEST(FClarionTextureScriptTest, FClarionExtendedTestBase, "ClarionExtended.Texture.Script",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FClarionTextureScriptTest::RunTest(const FString& Parameters)
+{
+	const FString Folder = TEXT("/Game/__MCPTests/Auto/");
+	const FString File = FPaths::ConvertRelativePathToFull(FPaths::AutomationTransientDir() / TEXT("ClarionTexture.png"));
+	const auto CleanAll = [&]
+	{
+		for (const TCHAR* Name : { TEXT("T_Auto_D"), TEXT("T_Auto_N"), TEXT("T_Auto_ORM"), TEXT("T_Auto_H"), TEXT("T_Auto_Tile"), TEXT("T_Auto_Book"), TEXT("T_Auto_Icon") })
+		{
+			AssetPath = Folder + Name;
+			Cleanup();
+		}
+		IFileManager::Get().Delete(*File);
+	};
+	CleanAll();
+	ON_SCOPE_EXIT { CleanAll(); };
+	const auto Run = [&](const FString& Script, const bool bDryRun = false)
+	{
+		const TSharedRef<FJsonObject> Args = MakeShared<FJsonObject>();
+		Args->SetStringField(TEXT("script"), Script);
+		Args->SetBoolField(TEXT("dry_run"), bDryRun);
+		return Call(TEXT("texture_apply_script"), Args);
+	};
+	const auto Find = [&](const TCHAR* Name) { return FindObject<UTexture2D>(nullptr, *(Folder + Name + TEXT(".") + Name)); };
+	const auto Pixels = [&](const TCHAR* Name)
+	{
+		FImage Image;
+		UTexture2D* Texture = Find(Name);
+		if (TestNotNull(Name, Texture) && FImageUtils::GetTexture2DSourceImage(Texture, Image))
+		{
+			Image.ChangeFormat(ERawImageFormat::BGRA8, Image.GammaSpace);
+		}
+		return Image;
+	};
+
+	const FString Walls = FString::Printf(TEXT(
+		"size 128\n"
+		"# a wall\n"
+		"stone = bricks(4, 8) * (0.7 + 0.3 * brick_id(4, 8))\n"
+		"height = stone * 0.8 + noise(8, 4) * 0.2\n"
+		"%sT_Auto_D = ramp(height, #1c1a18, 0.3, #5c5248, #a09078)\n"
+		"%sT_Auto_N = normal(height, 2)\n"
+		"%sT_Auto_ORM = rgb(ao(height), 0.95 - 0.3 * height, 0)\n"
+		"%sT_Auto_H = height\n"), *Folder, *Folder, *Folder, *Folder);
+	TestFalse(TEXT("Dry run"), Run(Walls, /*bDryRun=*/true).bIsError);
+	TestNull(TEXT("A dry run makes nothing"), Find(TEXT("T_Auto_D")));
+	const IClaireonTool::FToolResult Made = Run(Walls);
+	if (!TestFalse(TEXT("Script: ") + Made.ErrorMessage, Made.bIsError))
+	{
+		return false;
+	}
+	const UTexture2D* Color = Find(TEXT("T_Auto_D"));
+	const UTexture2D* Normal = Find(TEXT("T_Auto_N"));
+	const UTexture2D* Mask = Find(TEXT("T_Auto_ORM"));
+	const UTexture2D* Height = Find(TEXT("T_Auto_H"));
+	if (!TestTrue(TEXT("Four textures"), Color && Normal && Mask && Height))
+	{
+		return false;
+	}
+	TestTrue(TEXT("Color settings"), Color->SRGB && Color->CompressionSettings == TC_Default && Color->Source.GetSizeX() == 128);
+	TestTrue(TEXT("Normal settings"), !Normal->SRGB && Normal->CompressionSettings == TC_Normalmap);
+	TestTrue(TEXT("Mask settings"), !Mask->SRGB && Mask->CompressionSettings == TC_Masks);
+	TestTrue(TEXT("Height settings"), !Height->SRGB && Height->Source.GetFormat() == TSF_G16);
+
+	// Every other function once, with a number that is known
+	const IClaireonTool::FToolResult Tiles = Run(FString::Printf(TEXT(
+		"size 64\n"
+		"a = ridged(4) + voronoi(4) + cracks(4) + cells(4) + white(3) + checker(4) + circle() + ring() + box() + scratches(20)\n"
+		"b = rotate(repeat(move(warp(sharpen(blur(a)), noise(4)), 0.1, 0.2), 2), 90)\n"
+		"c = screen(overlay(contrast(invert(levels(b)), 2), 0.5), grey(hsv(rgb(x, y, angle), 0.5)))\n"
+		"d = sqrt(abs(sin(b) * cos(b))) + fract(b) * floor(b) + pow(step(0.5, b), 2) + clamp(b) + lerp(0, 1, b) + min(a, b) + max(a, b) + smoothstep(0, 1, b)\n"
+		"%sT_Auto_Tile = seamless(x * 0.5 + y * 0.5) + (c + d) * 0\n"
+		"%sT_Auto_Icon = alpha(#ff8000, 0.5) as ui\n"
+		"\"%s\" = rgb(1, 0, 0)\n"), *Folder, *Folder, *File));
+	TestFalse(TEXT("All functions: ") + Tiles.ErrorMessage, Tiles.bIsError);
+	const FImage Tile = Pixels(TEXT("T_Auto_Tile"));
+	int32 Seam = 0;
+	for (int32 Index = 0; Tile.SizeX == 64 && Index < 64 * 64; ++Index)
+	{
+		const int32 Here = Tile.AsBGRA8()[Index].R;
+		Seam = FMath::Max3(Seam, FMath::Abs(Here - Tile.AsBGRA8()[Index / 64 * 64 + (Index + 1) % 64].R), FMath::Abs(Here - Tile.AsBGRA8()[(Index + 64) % (64 * 64)].R));
+	}
+	TestTrue(FString::Printf(TEXT("seamless has no jumps, the largest is %d"), Seam), Seam > 0 && Seam < 16);
+	const FImage Icon = Pixels(TEXT("T_Auto_Icon"));
+	TestTrue(TEXT("Color and alpha"), Icon.SizeX == 64 && Icon.AsBGRA8()[100] == FColor(255, 128, 0, 128));
+	TestTrue(TEXT("The file is there"), FPaths::FileExists(File));
+
+	const IClaireonTool::FToolResult Book = Run(FString::Printf(TEXT("size 64x32\nframes 4x2\n%sT_Auto_Book = load(\"%s\").r * t\n"), *Folder, *File));
+	TestFalse(TEXT("Flipbook: ") + Book.ErrorMessage, Book.bIsError);
+	const FImage Frames = Pixels(TEXT("T_Auto_Book"));
+	TestTrue(TEXT("Frames go left to right and down"), Frames.SizeX == 64 && Frames.SizeY == 32 && Frames.AsBGRA8()[8].R == 0 && Frames.AsBGRA8()[24].R == 32 && Frames.AsBGRA8()[20 * 64 + 8].R == 128);
+
+	AssetPath = Folder + TEXT("T_Auto_D");
+	TestEqual(TEXT("The texture knows its script"), ReadScript(TEXT("texture_get_text")), Walls);
+	const FGuid Old = Color->Source.GetId();
+	for (const TCHAR* Wrong : { TEXT("= nope(1)"), TEXT("= noise()"), TEXT("= noise(4, 4, 4, 4, 4)"), TEXT("= noise(4, nope=1)"), TEXT("= 1 +"), TEXT("= (1"), TEXT("= nope"), TEXT("= #12"), TEXT("= load(\"C:/Nope.png\")"), TEXT("= 1 as nope"), TEXT("= ramp(x)"), TEXT("= imagine(nope)"), TEXT("= imagine(\"\")"), TEXT("= imagine(\"wall\", nope=1)"), TEXT("") })
+	{
+		TestTrue(FString::Printf(TEXT("Refused: %s"), Wrong), Run(Walls + Folder + TEXT("T_Auto_New ") + Wrong).bIsError);
+	}
+	TestTrue(TEXT("Refused: size"), Run(TEXT("size 9000\n") + Folder + TEXT("T_Auto_New = 1")).bIsError);
+	TestTrue(TEXT("Refused: nothing to make"), Run(TEXT("a = 1")).bIsError);
+	TestTrue(TEXT("Mistakes change nothing"), Color->Source.GetId() == Old && !Find(TEXT("T_Auto_New")));
+
+	TestFalse(TEXT("Update"), Run(FString::Printf(TEXT("size 32\n%sT_Auto_D = #ffffff\n"), *Folder)).bIsError);
+	TestTrue(TEXT("The same asset has another picture"), Find(TEXT("T_Auto_D")) == Color && Color->Source.GetSizeX() == 32);
+	GEditor->UndoTransaction();
+	TestEqual(TEXT("Undo of the picture"), static_cast<int32>(Color->Source.GetSizeX()), 128);
+	return true;
+}
+
+IMPLEMENT_CUSTOM_SIMPLE_AUTOMATION_TEST(FClarionPreviewTest, FClarionExtendedTestBase, "ClarionExtended.Preview.Assets",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FClarionPreviewTest::RunTest(const FString& Parameters)
+{
+	if (!FApp::CanEverRender())
+	{
+		AddInfo(TEXT("Skipped without rendering"));
+		return true;
+	}
+	const auto Look = [&](const TCHAR* Path, const TCHAR* Times, const TCHAR* Views, FImage& Out)
+	{
+		const TSharedRef<FJsonObject> Args = MakeShared<FJsonObject>();
+		Args->SetStringField(TEXT("asset_path"), Path);
+		Args->SetStringField(TEXT("times"), Times);
+		Args->SetStringField(TEXT("views"), Views);
+		Args->SetNumberField(TEXT("size"), 64);
+		const IClaireonTool::FToolResult Result = Call(TEXT("asset_preview"), Args);
+		FString File;
+		if (!TestFalse(FString(Path) + TEXT(": ") + Result.ErrorMessage, Result.bIsError) || !TestTrue(TEXT("A file is named"), Result.Data->TryGetStringField(TEXT("file"), File)))
+		{
+			return false;
+		}
+		const bool bRead = FImageUtils::LoadImage(*File, Out);
+		IFileManager::Get().Delete(*File);
+		Out.ChangeFormat(ERawImageFormat::BGRA8, EGammaSpace::sRGB);
+		return TestTrue(TEXT("The file is a picture"), bRead);
+	};
+	const auto Spread = [](const FImage& Image)
+	{
+		int32 Low = 255;
+		int32 High = 0;
+		for (const FColor& Pixel : Image.AsBGRA8())
+		{
+			Low = FMath::Min<int32>(Low, Pixel.G);
+			High = FMath::Max<int32>(High, Pixel.G);
+		}
+		return High - Low;
+	};
+	FImage Image;
+	if (Look(TEXT("/Engine/EngineMaterials/WorldGridMaterial"), TEXT(""), TEXT(""), Image))
+	{
+		TestTrue(TEXT("The ball is lit"), Image.SizeX == 64 && Spread(Image) > 40);
+	}
+	if (Look(TEXT("/Engine/BasicShapes/Cone"), TEXT(""), TEXT("0 -20; 90 -20"), Image))
+	{
+		TestTrue(TEXT("One row per view"), Image.SizeX == 64 && Image.SizeY == 130 && Spread(Image) > 40);
+	}
+	if (Look(TEXT("/Engine/EngineResources/DefaultTexture"), TEXT(""), TEXT(""), Image))
+	{
+		TestTrue(TEXT("The texture has its pattern"), Spread(Image) > 20);
+	}
+	if (Look(TEXT("/Niagara/DefaultAssets/Templates/Systems/FountainLightweight"), TEXT("0.5, 1.5"), TEXT(""), Image))
+	{
+		TestTrue(TEXT("One column per time"), Image.SizeX == 130 && Spread(Image) > 40);
+	}
+	for (const TCHAR* Wrong : { TEXT("times"), TEXT("views"), TEXT("background"), TEXT("shape"), TEXT("asset_path") })
+	{
+		const TSharedRef<FJsonObject> Args = MakeShared<FJsonObject>();
+		Args->SetStringField(TEXT("asset_path"), TEXT("/Engine/EngineMaterials/WorldGridMaterial"));
+		Args->SetStringField(Wrong, TEXT("nope"));
+		TestTrue(FString::Printf(TEXT("Refused: %s"), Wrong), Call(TEXT("asset_preview"), Args).bIsError);
+	}
 	return true;
 }
 

@@ -118,6 +118,7 @@ public class Claireon : ModuleRules
 			// Material tools dependencies
 			"MaterialEditor",     // UMaterialEditingLibrary, material compile helpers
 			"RenderCore",         // Substrate::IsSubstrateEnabled() in RenderUtils.h
+			"ImageCore",          // Pictures of assets
 			"RHI",                // GMaxRHIFeatureLevel, GMaxRHIShaderPlatform
 			"EditorScriptingUtilities", // UEditorAssetLibrary
 

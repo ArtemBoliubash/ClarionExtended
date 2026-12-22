@@ -67,6 +67,18 @@ private:
 	bool RunNode(const FClaireonTreeText::FNodeLine& Line, UMaterialExpression*& OutExpression, FString& OutError);
 	bool RunValue(UMaterialExpression* Expression, const FString& Line, FString& OutError);
 	bool RunLink(const FLink& Link, FString& OutError);
+	/** Whether the source of a link is one output and not math like '#Color.RGB * 2' */
+	bool IsPlain(const FString& Source) const;
+	/** Makes the expressions of math, the result is a number or the name of an output */
+	bool ParseMath(const FString& Text, int32& At, int32 Level, FString& Out, FString& OutError);
+	bool ParseMathValue(const FString& Text, int32& At, FString& Out, FString& OutError);
+	/** Channels like '.xy' that are no output of the expression get a mask */
+	bool IsSwizzle(const FString& Name, const FString& Channels) const;
+	bool ParseMathAtom(const FString& Text, int32& At, FString& Out, FString& OutError);
+	bool ParseMathCall(const FString& Text, int32& At, const FString& Name, FString& Out, FString& OutError);
+	/** Gives an input a number or an output */
+	void Feed(UMaterialExpression* Expression, const FString& Input, const FString& Value);
+	UMaterialExpression* MakeMathNode(const FString& Class, FString& OutError);
 	bool Remove(const FString& Id, FString& OutError);
 	/** 'Nodes = #Tint, #Color' of a comment box */
 	bool SetNodes(UMaterialExpressionComment* Comment, const FLink& Line, FString& OutError);

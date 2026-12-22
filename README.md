@@ -29,6 +29,7 @@ The plugin is based on [Claireon 2.2.0](https://github.com/believer-oss/claireon
 - [Reading a graph: JSON vs text](#reading-a-graph-json-vs-text)
 - [Editing a graph in one call](#editing-a-graph-in-one-call)
 - [Other assets as text](#other-assets-as-text): Anim Blueprints, Behavior Trees, State Trees, Level Sequences, Niagara, PCG, MetaSounds, EQS queries, Sound Cues, widgets, materials and their instances, Data Assets, Blackboards, Enhanced Input, curves, Blend Spaces, Choosers, Proxy Tables, Skeletons, Camera Assets, Landscapes, Data Tables and String Tables
+- [Looking at assets and making textures](#looking-at-assets-and-making-textures)
 - [Blueprint search](#blueprint-search)
 - [Console commands](#console-commands)
 - [Tests](#tests)
@@ -139,7 +140,7 @@ Internal names are kept from Claireon: module `Claireon`, Python module `claireo
 
 ### Removed from Claireon
 
-The step by step tools that a text script replaces are gone, so an agent picks from 302 tools and not from 766, and there is one way to do an edit.
+The step by step tools that a text script replaces are gone, so an agent picks from 307 tools and not from 766, and there is one way to do an edit.
 
 | Removed | Use instead |
 |---|---|
@@ -384,7 +385,7 @@ Emitter as Sparks
 - `Input = value` or `Input <- source`. A source is a parameter (`User.Rate`, `Particles.Age`), a dynamic input with its own inputs below, a data interface or `hlsl "expression"`.
 - `Emitter` is an empty new emitter, the name or path of an emitter asset instead of it copies that one.
 - `#ScaleColor at 0` moves a module inside its stack, `Enabled = false` switches it off, `del Input` returns the default, `del #id` removes a node.
-- Only changed inputs are shown, `defaults=True` lists all of them.
+- Only changed inputs are shown, `defaults=True` lists all of them. A value that a mode of the module hides is reported, it has no effect.
 - `Version = 1.0` under a module keeps an older version of its script. `Default.Particles.Heat:float = 1` is the value of a parameter that nothing has set.
 - The text of one system pasted into another makes the same system there. Scratch modules are the exception, they have to be copied in the editor first.
 - The script runs on a copy first, a mistake leaves the system as it was. `compile` is on by default and lists the errors of the Niagara compiler.
@@ -563,6 +564,7 @@ VectorParameter as Color
 ```
 
 - `Input <- #id.Output` connects, `Input <- None` cuts. The order of the expressions is free.
+- A link takes math, its expressions are made: `EmissiveColor <- lerp(#Color.RGB, rgb(1, 0.3, 0), saturate(#Mask.R * 2 - 0.5)) * #Power`. There are `+ - * / ^`, channels like `.xy`, and every expression is a function: `Panner(uv(UTiling=2), SpeedX=0.1)`.
 - Lines that are not indented belong to the material: its outputs and its properties.
 - New expressions get a free place left of what they feed, the rest of the graph stays where it is.
 - `Comment as Note` with `Text = "..."` and `Nodes = #Tint, #Color` makes a comment box around these expressions. It follows them when they make room.
@@ -776,6 +778,49 @@ del Menu.Old
 
 - A row that is not there is made, only the columns that differ from the default are listed. `filter="Goblin"` reads only the rows that contain the text.
 
+## Looking at assets and making textures
+
+`asset_preview` takes a picture of a material, a Niagara system, a mesh, an animation, a texture or an Actor Blueprint and saves it as a PNG. An agent that can read images sees what it made and can fix it.
+
+```python
+claireon.asset_preview(asset_path="/Game/FX/NS_Fire", times="0.3, 0.8, 1.5, 2.5")
+```
+
+![A fire at four moments](Docs/Images/preview_fire.png)
+
+- `times` gives one column per second of an effect, an animation or a moving material, `views="-135 -20; 45 -20"` one row per `yaw pitch` of the camera.
+- `shape` is what a material is put on: `sphere`, `cube`, `plane`, `cylinder` or a mesh. `background` is `black`, `grey` or `sky`.
+- The camera finds the effect on its own, also when the bounds of the system are wrong. Alpha of a texture is a second cell.
+
+`texture_apply_script` makes textures from patterns and math. All patterns tile, four maps of 1024 take a third of a second:
+
+```
+size 1024
+stone = bricks(4, 8) * (0.7 + 0.3 * brick_id(4, 8))
+height = stone * 0.8 + noise(16, 6) * 0.2
+/Game/Textures/T_Wall_D = ramp(height, #1c1a18, 0.3, #5c5248, #a09078)
+/Game/Textures/T_Wall_N = normal(height, 2)
+/Game/Textures/T_Wall_ORM = rgb(ao(height), 0.95 - 0.3 * height, 0)
+```
+
+- The ending of the name sets compression and sRGB, `as normal`, `mask`, `grey`, `height`, `ui` or `color` says it directly.
+- `frames 8x8` makes a flipbook: `t` goes from 0 to 1 over the frames and `noise(3, phase=t)` loops. The fire above is made this way.
+- `load("C:/Photo.png")` or `load("/Game/Textures/T_Photo")` starts from a picture, `seamless(...)` makes it tile, `normal(grey(...))` makes a normal map from it. `"C:/Out.png" = ...` writes a file.
+- `tool_search(name="texture_apply_script")` lists the functions. `texture_get_text` gives the script of a texture, change it and run it again.
+
+`image_generate` draws a picture from a description with a model that runs on this computer, without an account or a key. `imagine(...)` uses it in a texture script:
+
+```
+size 1024
+wall = imagine("mossy stone wall, top down, even light, no shadows", seed=3)
+/Game/Textures/T_Moss_D = wall
+/Game/Textures/T_Moss_N = normal(blur(grey(wall), 0.002), 3)
+```
+
+- Nothing is downloaded on its own. `image_model_setup` lists the files with size, source and licence, `action="download"` gets them after the user agreed: 9.4 GB, [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp) (MIT) with [Z-Image-Turbo](https://huggingface.co/Tongyi-MAI/Z-Image-Turbo) (Apache 2.0). Every file is checked against its SHA-256.
+- The program starts for a picture and ends after it. The same words, size and seed give the picture from the disk.
+- The folder of the model is set in Editor Preferences > Plugins > Claireon, several projects can share one.
+
 ## Blueprint search
 
 `bp_search` with plain text:
@@ -818,7 +863,7 @@ The parts added by Clarion Extended have their own automation tests. They take a
 claireon.test_run(testFilter="ClarionExtended.Script", immediate=True)
 ```
 
-The groups are `Script`, `Read`, `Layout`, `Tools`, `AnimBlueprint`, `BehaviorTree`, `BlendSpace`, `Camera`, `Chooser`, `Curve`, `EQS`, `Landscape`, `Material`, `MetaSound`, `Niagara`, `PCG`, `Sequence`, `Skeleton`, `SoundCue`, `StateTree` and `Widget`. `claireon.test_run(testFilter="ClarionExtended")` runs all of them in the background, `test_poll` tells how it goes.
+The groups are `Script`, `Read`, `Layout`, `Tools`, `AnimBlueprint`, `BehaviorTree`, `BlendSpace`, `Camera`, `Chooser`, `Curve`, `EQS`, `Landscape`, `Material`, `MetaSound`, `Niagara`, `PCG`, `Preview`, `Sequence`, `Skeleton`, `SoundCue`, `StateTree`, `Texture` and `Widget`. `claireon.test_run(testFilter="ClarionExtended")` runs all of them in the background, `test_poll` tells how it goes.
 
 They also show up in the Session Frontend under `ClarionExtended`.
 

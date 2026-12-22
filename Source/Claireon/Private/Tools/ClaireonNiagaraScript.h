@@ -175,6 +175,8 @@ private:
 	TMap<FString, FPlace> Names;
 	TArray<FPlace> Added;
 	TArray<FString> Notes;
+	/** Inputs that got a value, a mode of the module can hide them */
+	TArray<TPair<FPlace, FString>> Touched;
 	/** Lines that name a part below them */
 	TArray<TPair<FPlace, FString>> Later;
 	/** The script is the text of another asset, see FClaireonTreeText::IsFromOther */

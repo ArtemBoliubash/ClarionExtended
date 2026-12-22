@@ -30,7 +30,8 @@ TSharedPtr<FJsonObject> FClaireonMaterialTool_ApplyDelta::GetInputSchema() const
 	FToolSchemaBuilder S;
 	S.AddString(TEXT("asset_path"), TEXT("Asset path"), true);
 	S.AddString(TEXT("script"), TEXT("Edits as text, the form material_get_text shows. 'Multiply as Tint' makes an expression, '#Tint' edits it, "
-		"indented under it 'ConstB = 2' sets a value and 'A <- #Tex.RGB' connects an input ('A <- None' cuts it). Not indented, "
+		"indented under it 'ConstB = 2' sets a value and 'A <- #Tex.RGB' connects an input ('A <- None' cuts it). "
+		"A link takes math too, the expressions are made: 'EmissiveColor <- lerp(#Tex.RGB, rgb(1, 0.3, 0), saturate(#Mask.R * 2 - 0.5)) * #Power', with + - * / ^, channels like .xy and any expression as a function: 'Panner(uv(UTiling=2), SpeedX=0.1)'. Not indented, "
 		"'BaseColor <- #Tint' connects a material output and 'BlendMode = BLEND_Masked' sets a material property. 'Comment as Note' with 'Text = Glow' and 'Nodes = #Tint, #Tex' is a box around these nodes. 'Composite as Glow' with 'Nodes = #Tint, #Tex' collapses these nodes, its pins are made ('Inputs = Color', 'Outputs = Result' name them), '#Glow.Result' is an output outside and '#Glow.Inputs.Color' an input inside. 'del #Tint', '# comment'. "
 		"Instance: 'Roughness = 0.5' sets a parameter, 'del Roughness' takes the parent's value again, 'Parent = /Game/M_Base', 'BasePropertyOverrides.TwoSided = True'. "
 		"Material layers: 'Layer[1] = /Game/ML_Dirt, /Game/MLB_Mask, \"Dirt\", hidden', 'del Layer[1]', in an instance the parameters are indented under 'Layer[1]', those of the blend as 'Blend.Name = 1'."), true);

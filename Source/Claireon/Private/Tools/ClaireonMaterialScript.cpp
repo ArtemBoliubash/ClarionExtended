@@ -13,6 +13,8 @@
 #include "Materials/MaterialAttributeDefinitionMap.h"
 #include "Materials/MaterialExpressionComment.h"
 #include "Materials/MaterialExpressionComponentMask.h"
+#include "Materials/MaterialExpressionConstant.h"
+#include "Materials/MaterialExpressionConstant3Vector.h"
 #include "Materials/MaterialExpressionComposite.h"
 #include "Materials/MaterialExpressionGetMaterialAttributes.h"
 #include "Materials/MaterialExpressionMaterialFunctionCall.h"
@@ -427,6 +429,30 @@ bool FClaireonMaterialScript::Run(const FString& Script, FString& OutError)
 			return Remove(Name, Error);
 		},
 		OutError, &Root);
+	// Math is made of expressions that add links of their own
+	for (int32 Index = 0; bOk && Index < Links.Num(); ++Index)
+	{
+		const FString Source = Links[Index].Source;
+		if (IsPlain(Source))
+		{
+			continue;
+		}
+		FString Result;
+		FString Error;
+		int32 At = 0;
+		if (!ParseMath(Source, At, 0, Result, Error) || At < Source.Len())
+		{
+			OutError = FString::Printf(TEXT("script line '%s <- %s': %s"), *Links[Index].Input, *Source, Error.IsEmpty() ? *FString::Printf(TEXT("'%s' is not expected"), *Source.Mid(At)) : *Error);
+			return false;
+		}
+		if (Result.IsNumeric())
+		{
+			UMaterialExpression* Constant = MakeMathNode(TEXT("Constant"), Error);
+			CastChecked<UMaterialExpressionConstant>(Constant)->R = FCString::Atof(*Result);
+			Result = TEXT("#") + Id(Constant);
+		}
+		Links[Index].Source = Result;
+	}
 	for (int32 Index = 0; bOk && Index < Links.Num(); ++Index)
 	{
 		FString Error;
@@ -1075,6 +1101,338 @@ bool FClaireonMaterialScript::SetAssetValue(UObject* Asset, const FString& Line,
 		OutError = FString::Printf(TEXT("property '%s' does not take '%s'"), *Path, *Value);
 		return false;
 	}
+	return true;
+}
+
+bool FClaireonMaterialScript::IsPlain(const FString& Source) const
+{
+	if (!Source.StartsWith(TEXT("#")))
+	{
+		return !Source.IsEmpty() && FChar::IsAlpha(Source[0]) && !Source.Contains(TEXT("("));
+	}
+	FString Name = Source.Mid(1);
+	FString Pin;
+	Source.Mid(1).Split(TEXT("."), &Name, &Pin);
+	if (!Source.Contains(TEXT("*")) && !Source.Contains(TEXT("/")) && !Source.Contains(TEXT("+")) && !Source.Contains(TEXT("^")) && !Source.Contains(TEXT("-")))
+	{
+		return !IsSwizzle(Name, Pin);
+	}
+	// The name of an output can have such signs too
+	UMaterialExpression* Expression = Find(Name);
+	for (int32 Index = 0; Expression && Index < Expression->GetOutputs().Num(); ++Index)
+	{
+		if (OutputName(Expression, Index).Equals(Pin, ESearchCase::IgnoreCase))
+		{
+			return true;
+		}
+	}
+	return Expression && Expression->IsA<UMaterialExpressionComposite>();
+}
+
+bool FClaireonMaterialScript::IsSwizzle(const FString& Name, const FString& Channels) const
+{
+	UMaterialExpression* Expression = Find(Name);
+	if (!Expression || Channels.IsEmpty() || Channels.Len() > 4 || Expression->IsA<UMaterialExpressionComposite>())
+	{
+		return false;
+	}
+	for (const TCHAR Letter : Channels)
+	{
+		if (!FCString::Strchr(TEXT("rgbaxyzw"), Letter))
+		{
+			return false;
+		}
+	}
+	for (int32 Index = 0; Index < Expression->GetOutputs().Num(); ++Index)
+	{
+		if (OutputName(Expression, Index).Equals(Channels, ESearchCase::IgnoreCase))
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
+UMaterialExpression* FClaireonMaterialScript::MakeMathNode(const FString& Class, FString& OutError)
+{
+	FClaireonTreeText::FNodeLine Line;
+	Line.Class = Class;
+	UMaterialExpression* Expression = nullptr;
+	return RunNode(Line, Expression, OutError) ? Expression : nullptr;
+}
+
+void FClaireonMaterialScript::Feed(UMaterialExpression* Expression, const FString& Input, const FString& Value)
+{
+	if (!Value.IsNumeric())
+	{
+		Links.Add({Expression, Input, Value});
+		return;
+	}
+	// Many expressions have a number for an input without a link
+	for (TFieldIterator<FFloatProperty> It(Expression->GetClass()); It; ++It)
+	{
+		if (It->GetMetaData(TEXT("OverridingInputProperty")).Equals(Input, ESearchCase::IgnoreCase))
+		{
+			It->SetPropertyValue_InContainer(Expression, FCString::Atof(*Value));
+			return;
+		}
+	}
+	FString Ignored;
+	UMaterialExpression* Constant = MakeMathNode(TEXT("Constant"), Ignored);
+	CastChecked<UMaterialExpressionConstant>(Constant)->R = FCString::Atof(*Value);
+	Links.Add({Expression, Input, TEXT("#") + Id(Constant)});
+}
+
+bool FClaireonMaterialScript::ParseMath(const FString& Text, int32& At, const int32 Level, FString& Out, FString& OutError)
+{
+	const auto Skip = [&Text, &At]()
+	{
+		while (At < Text.Len() && FChar::IsWhitespace(Text[At]))
+		{
+			++At;
+		}
+	};
+	const TCHAR* const Signs = Level == 0 ? TEXT("+-") : Level == 1 ? TEXT("*/") : TEXT("^");
+	if (Level == 3)
+	{
+		return ParseMathAtom(Text, At, Out, OutError);
+	}
+	if (!ParseMath(Text, At, Level + 1, Out, OutError))
+	{
+		return false;
+	}
+	for (Skip(); At < Text.Len() && FCString::Strchr(Signs, Text[At]); Skip())
+	{
+		const TCHAR Sign = Text[At++];
+		const FString Left = Out;
+		FString Right;
+		if (!ParseMath(Text, At, Level + 1, Right, OutError))
+		{
+			return false;
+		}
+		if (Left.IsNumeric() && Right.IsNumeric())
+		{
+			const float A = FCString::Atof(*Left);
+			const float B = FCString::Atof(*Right);
+			Out = FString::SanitizeFloat(Sign == TEXT('+') ? A + B : Sign == TEXT('-') ? A - B : Sign == TEXT('*') ? A * B : Sign == TEXT('^') ? FMath::Pow(A, B) : B != 0.0f ? A / B : 0.0f);
+			continue;
+		}
+		UMaterialExpression* Node = MakeMathNode(Sign == TEXT('+') ? TEXT("Add") : Sign == TEXT('-') ? TEXT("Subtract") : Sign == TEXT('*') ? TEXT("Multiply") : Sign == TEXT('^') ? TEXT("Power") : TEXT("Divide"), OutError);
+		Feed(Node, Sign == TEXT('^') ? TEXT("Base") : TEXT("A"), Left);
+		Feed(Node, Sign == TEXT('^') ? TEXT("Exponent") : TEXT("B"), Right);
+		Out = TEXT("#") + Id(Node);
+	}
+	return true;
+}
+
+bool FClaireonMaterialScript::ParseMathAtom(const FString& Text, int32& At, FString& Out, FString& OutError)
+{
+	if (!ParseMathValue(Text, At, Out, OutError))
+	{
+		return false;
+	}
+	while (At < Text.Len() && Text[At] == TEXT('.') && !Out.IsNumeric())
+	{
+		const int32 From = ++At;
+		while (At < Text.Len() && (FChar::IsAlnum(Text[At]) || Text[At] == TEXT('_')))
+		{
+			++At;
+		}
+		const FString Channels = Text.Mid(From, At - From);
+		if (Out.Contains(TEXT(".")) || !IsSwizzle(Out.Mid(1), Channels))
+		{
+			Out += TEXT(".") + Channels;
+			continue;
+		}
+		UMaterialExpressionComponentMask* Mask = CastChecked<UMaterialExpressionComponentMask>(MakeMathNode(TEXT("ComponentMask"), OutError));
+		Mask->R = Channels.Contains(TEXT("r")) || Channels.Contains(TEXT("x"));
+		Mask->G = Channels.Contains(TEXT("g")) || Channels.Contains(TEXT("y"));
+		Mask->B = Channels.Contains(TEXT("b")) || Channels.Contains(TEXT("z"));
+		Mask->A = Channels.Contains(TEXT("a")) || Channels.Contains(TEXT("w"));
+		Links.Add({Mask, Inputs(Mask)[0].Name, Out});
+		Out = TEXT("#") + Id(Mask);
+	}
+	return true;
+}
+
+bool FClaireonMaterialScript::ParseMathValue(const FString& Text, int32& At, FString& Out, FString& OutError)
+{
+	while (At < Text.Len() && FChar::IsWhitespace(Text[At]))
+	{
+		++At;
+	}
+	if (At >= Text.Len())
+	{
+		OutError = TEXT("the line ends too early");
+		return false;
+	}
+	const int32 From = At;
+	const auto TakeWord = [&Text, &At](const TCHAR* More)
+	{
+		const int32 Start = At;
+		while (At < Text.Len() && (FChar::IsAlnum(Text[At]) || Text[At] == TEXT('_') || FCString::Strchr(More, Text[At])))
+		{
+			++At;
+		}
+		return Text.Mid(Start, At - Start);
+	};
+	if (Text[At] == TEXT('('))
+	{
+		++At;
+		if (!ParseMath(Text, At, 0, Out, OutError))
+		{
+			return false;
+		}
+		if (At >= Text.Len() || Text[At] != TEXT(')'))
+		{
+			OutError = TEXT("a ')' is missing");
+			return false;
+		}
+		++At;
+		return true;
+	}
+	if (Text[At] == TEXT('-'))
+	{
+		++At;
+		FString Value;
+		if (!ParseMathAtom(Text, At, Value, OutError))
+		{
+			return false;
+		}
+		Out = Value.IsNumeric() ? FString::SanitizeFloat(-FCString::Atof(*Value)) : FString();
+		if (Out.IsEmpty())
+		{
+			UMaterialExpression* Node = MakeMathNode(TEXT("Multiply"), OutError);
+			Feed(Node, TEXT("A"), Value);
+			Feed(Node, TEXT("B"), TEXT("-1"));
+			Out = TEXT("#") + Id(Node);
+		}
+		return true;
+	}
+	if (FChar::IsDigit(Text[At]) || Text[At] == TEXT('.'))
+	{
+		while (At < Text.Len() && (FChar::IsDigit(Text[At]) || Text[At] == TEXT('.')))
+		{
+			++At;
+		}
+		Out = Text.Mid(From, At - From);
+		return true;
+	}
+	if (Text[At] == TEXT('#'))
+	{
+		++At;
+		Out = TEXT("#") + TakeWord(TEXT(""));
+		return true;
+	}
+	const FString Name = TakeWord(TEXT(""));
+	if (Name.IsEmpty() || At >= Text.Len() || Text[At] != TEXT('('))
+	{
+		OutError = FString::Printf(TEXT("'%s' is no number, '#id' or 'Expression(...)'"), *Text.Mid(From));
+		return false;
+	}
+	++At;
+	return ParseMathCall(Text, At, Name, Out, OutError);
+}
+
+bool FClaireonMaterialScript::ParseMathCall(const FString& Text, int32& At, const FString& Name, FString& Out, FString& OutError)
+{
+	static const TMap<FString, FString> Short = {
+		{TEXT("lerp"), TEXT("LinearInterpolate")}, {TEXT("sin"), TEXT("Sine")}, {TEXT("cos"), TEXT("Cosine")}, {TEXT("pow"), TEXT("Power")}, {TEXT("sqrt"), TEXT("SquareRoot")},
+		{TEXT("dot"), TEXT("DotProduct")}, {TEXT("cross"), TEXT("CrossProduct")}, {TEXT("append"), TEXT("AppendVector")}, {TEXT("uv"), TEXT("TextureCoordinate")}, {TEXT("rgb"), TEXT("Constant3Vector")}};
+	const FString* Full = Short.Find(Name.ToLower());
+	UMaterialExpression* Node = MakeMathNode(Full ? *Full : Name, OutError);
+	if (!Node)
+	{
+		return false;
+	}
+	TArray<FString> Numbers;
+	int32 Count = 0;
+	for (;;)
+	{
+		while (At < Text.Len() && FChar::IsWhitespace(Text[At]))
+		{
+			++At;
+		}
+		if (At < Text.Len() && Text[At] == TEXT(')'))
+		{
+			++At;
+			break;
+		}
+		// 'Name = value' is an input or a property
+		int32 End = At;
+		while (End < Text.Len() && (FChar::IsAlnum(Text[End]) || Text[End] == TEXT('_') || Text[End] == TEXT('.')))
+		{
+			++End;
+		}
+		const FString Key = Text.Mid(At, End - At);
+		while (End < Text.Len() && FChar::IsWhitespace(Text[End]))
+		{
+			++End;
+		}
+		const bool bNamed = !Key.IsEmpty() && End < Text.Len() && Text[End] == TEXT('=');
+		const TArray<FInputPin> Pins = Inputs(Node);
+		const bool bInput = bNamed && Pins.ContainsByPredicate([&Key](const FInputPin& Pin) { return Pin.Name.Equals(Key, ESearchCase::IgnoreCase); });
+		At = bNamed ? End + 1 : At;
+		if (bNamed && !bInput)
+		{
+			int32 Depth = 0;
+			bool bQuoted = false;
+			const int32 From = At;
+			for (; At < Text.Len() && (bQuoted || Depth > 0 || (Text[At] != TEXT(',') && Text[At] != TEXT(')'))); ++At)
+			{
+				bQuoted = Text[At] == TEXT('"') ? !bQuoted : bQuoted;
+				Depth += Text[At] == TEXT('(') ? 1 : Text[At] == TEXT(')') ? -1 : 0;
+			}
+			if (!RunValue(Node, Key + TEXT(" = ") + Text.Mid(From, At - From).TrimStartAndEnd(), OutError))
+			{
+				return false;
+			}
+		}
+		else
+		{
+			FString Value;
+			if (!ParseMath(Text, At, 0, Value, OutError))
+			{
+				return false;
+			}
+			if (Node->IsA<UMaterialExpressionConstant3Vector>() && Value.IsNumeric())
+			{
+				Numbers.Add(Value);
+			}
+			else if (!bInput && !Pins.IsValidIndex(Count))
+			{
+				OutError = FString::Printf(TEXT("%s has %d input(s): %s"), *Id(Node->GetClass()), Pins.Num(), *FString::JoinBy(Pins, TEXT(", "), [](const FInputPin& Pin) { return Pin.Name; }));
+				return false;
+			}
+			else
+			{
+				Feed(Node, bInput ? Key : Pins[Count++].Name, Value);
+			}
+		}
+		while (At < Text.Len() && FChar::IsWhitespace(Text[At]))
+		{
+			++At;
+		}
+		if (At < Text.Len() && Text[At] == TEXT(','))
+		{
+			++At;
+		}
+		else if (At >= Text.Len() || Text[At] != TEXT(')'))
+		{
+			OutError = FString::Printf(TEXT("a ',' or ')' is missing in %s(...)"), *Name);
+			return false;
+		}
+	}
+	if (UMaterialExpressionConstant3Vector* Color = Cast<UMaterialExpressionConstant3Vector>(Node))
+	{
+		if (Numbers.Num() != 3)
+		{
+			OutError = TEXT("rgb takes three numbers, append(append(r, g), b) joins outputs");
+			return false;
+		}
+		Color->Constant = FLinearColor(FCString::Atof(*Numbers[0]), FCString::Atof(*Numbers[1]), FCString::Atof(*Numbers[2]));
+	}
+	Out = TEXT("#") + Id(Node);
 	return true;
 }
 

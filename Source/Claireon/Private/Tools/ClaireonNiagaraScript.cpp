@@ -1224,6 +1224,28 @@ FString FClaireonNiagaraScript::Report() const
 			Out += FString::Printf(TEXT("\nadded %s #%s"), *Name, *ShortId(Place));
 		}
 	}
+	TSet<FString> Useless;
+	for (const TPair<FPlace, FString>& Each : Touched)
+	{
+		TArray<FString> Modes;
+		bool bHidden = false;
+		for (const FInput& Input : InputsOf(Each.Key))
+		{
+			bHidden |= Input.bHidden && Input.Name() == Each.Value;
+			if (Input.Switch && !Input.bHidden)
+			{
+				Modes.Add(Input.Name());
+			}
+		}
+		if (bHidden)
+		{
+			Useless.Add(FString::Printf(TEXT("\n'%s' of %s has no effect, the modes of the module hide it: %s"), *Each.Value, *Each.Key.Call->GetFunctionName(), *FString::Join(Modes, TEXT(", "))));
+		}
+	}
+	for (const FString& Note : Useless)
+	{
+		Out += Note;
+	}
 	for (const FString& Note : Notes)
 	{
 		Out += TEXT("\n") + Note;
@@ -2469,6 +2491,7 @@ bool FClaireonNiagaraScript::FindInput(const FPlace& Place, const FString& Name,
 	};
 	if (Find())
 	{
+		Touched.Emplace(Place, Out.Name());
 		return true;
 	}
 	UNiagaraNodeAssignment* Assignment = Cast<UNiagaraNodeAssignment>(Place.Call);
@@ -2838,7 +2861,7 @@ UNiagaraScript* FClaireonNiagaraScript::FindScript(const FString& Name, ENiagara
 	}
 	const int32 Any = Found.Num();
 	Found.RemoveAll([Usage](const UNiagaraScript* Script) { return Script->GetUsage() != Usage; });
-	const auto IsOld = [](const UNiagaraScript* Script) { return Script->GetLatestScriptData()->bDeprecated; };
+	const auto IsOld = [](const UNiagaraScript* Script) { return Script->GetLatestScriptData()->bDeprecated || Script->GetLatestScriptData()->LibraryVisibility == ENiagaraScriptLibraryVisibility::Hidden; };
 	if (Found.ContainsByPredicate([&](const UNiagaraScript* Script) { return !IsOld(Script); }))
 	{
 		Found.RemoveAll(IsOld);

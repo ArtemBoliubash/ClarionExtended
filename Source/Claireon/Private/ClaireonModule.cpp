@@ -314,7 +314,11 @@
 #include "Tools/ClaireonPCGGraphTool_InspectData.h"
 
 // Landscape and foliage MCP tools
+#include "Tools/ClaireonTool_AssetPreview.h"
 #include "Tools/ClaireonTool_LandscapeText.h"
+#include "Tools/ClaireonTool_TextureText.h"
+#include "Tools/ClaireonImageModel.h"
+#include "Tools/ClaireonTool_ImageModel.h"
 
 // Landscape editing (decomposed -- one tool per operation)
 
@@ -1193,6 +1197,11 @@ TArray<TSharedPtr<IClaireonTool>> FClaireonBuiltinToolProvider::GetTools() const
 	Tools.Add(MakeShared<ClaireonPCGGraphTool_InspectData>());
 
 	// Landscape and foliage MCP tools
+	Tools.Add(MakeShared<ClaireonTool_AssetPreview>());
+	Tools.Add(MakeShared<ClaireonTool_TextureGetText>());
+	Tools.Add(MakeShared<ClaireonTool_TextureApplyScript>());
+	Tools.Add(MakeShared<ClaireonTool_ImageModelSetup>());
+	Tools.Add(MakeShared<ClaireonTool_ImageGenerate>());
 	Tools.Add(MakeShared<ClaireonTool_LandscapeGetText>());
 	Tools.Add(MakeShared<ClaireonTool_LandscapeApplyScript>());
 
@@ -1396,6 +1405,8 @@ void FClaireonModule::ShutdownModule()
 {
 	// Reset transaction group state (safety net for module shutdown)
 	ClaireonTransactionGroupState::ResetGroupState();
+
+	FClaireonImageModel::Get().Stop();
 
 	FClaireonPIEManager::Get().UnbindEditorDelegates();
 
