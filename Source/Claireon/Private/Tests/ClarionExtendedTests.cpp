@@ -85,7 +85,16 @@
 #include "Tracks/MovieScene3DTransformTrack.h"
 #include "Tracks/MovieSceneSpawnTrack.h"
 #include "Animation/AnimBlueprint.h"
+#include "Animation/BlendSpace.h"
 #include "Animation/Skeleton.h"
+#include "Chooser.h"
+#include "Curves/CurveFloat.h"
+#include "Curves/CurveLinearColor.h"
+#include "Engine/CurveTable.h"
+#include "GameFramework/Character.h"
+#include "GameFramework/CharacterMovementComponent.h"
+#include "ProxyAsset.h"
+#include "ProxyTable.h"
 #include "Factories/AnimBlueprintFactory.h"
 #include "StateTree.h"
 #include "StateTreeEditorData.h"
@@ -2239,6 +2248,14 @@ bool FClarionMaterialScriptTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("Remove the box"), Run(TEXT("del #Note\ndel #Extra")).bIsError);
 	TestEqual(TEXT("Text without the box"), Read(), Text);
 
+	// The node between those of a box is not its own, nor is what feeds the box
+	const IClaireonTool::FToolResult Apart = Run(TEXT("Roughness <- #Last\nOneMinus as Last\n  Input <- #Middle\nOneMinus as Middle\n  Input <- #First\nOneMinus as First\n  Input <- #Source\nConstant as Source\nConstant as Free\n"
+		"Comment as Outer\n  Nodes = #Last, #First, #Free\nComment as Inner\n  Nodes = #Last, #First\n"));
+	TestFalse(TEXT("Boxes apart: ") + Apart.ErrorMessage, Apart.bIsError);
+	TestTrue(TEXT("Each box has its nodes: ") + Read(), Read().Contains(TEXT("Comment #Outer\n  Nodes = #Last, #First, #Free\n")) && Read().Contains(TEXT("Comment #Inner\n  Nodes = #Last, #First\n")));
+	TestFalse(TEXT("Remove the boxes"), Run(TEXT("del #Outer\ndel #Inner\ndel #Last\ndel #Middle\ndel #First\ndel #Source\ndel #Free")).bIsError);
+	TestEqual(TEXT("Text without the boxes"), Read(), Text);
+
 	// Collapsed nodes keep their links, over pins that are made
 	const IClaireonTool::FToolResult Collapsed = Run(TEXT("Composite as Group\n  Nodes = #Tint"));
 	TestFalse(TEXT("Collapse: ") + Collapsed.ErrorMessage, Collapsed.bIsError);
@@ -3098,6 +3115,209 @@ bool FClarionStateTreeScriptTest::RunTest(const FString& Parameters)
 	}
 	TestTrue(TEXT("Refused: not an output"), Run(TEXT("#Rest\n  StateTreeDelayTask\n    Duration -> Parameters.Pause")).bIsError);
 	TestEqual(TEXT("Text after mistakes"), Read(), WithFunction);
+	return true;
+}
+
+IMPLEMENT_CUSTOM_SIMPLE_AUTOMATION_TEST(FClarionCurveScriptTest, FClarionExtendedTestBase, "ClarionExtended.Curve.Script",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FClarionCurveScriptTest::RunTest(const FString& Parameters)
+{
+	ON_SCOPE_EXIT { Cleanup(); };
+	const TCHAR* Apply = TEXT("uobject_apply_script");
+	const TCHAR* Get = TEXT("uobject_get_text");
+	UCurveFloat* Curve = MakeAsset<UCurveFloat>(TEXT("/Game/__MCPTests/Auto/C_Script"));
+	const FString Text = TEXT("Keys = -1: 0 user 2 | 0: 1 linear | 0: 2 constant | 1.5: 3 | 2: 4 break 1 -1.5 weight both 0.25 0.5 | 3: 0.001\nDefault = 7\nInfinity = Constant, CycleWithOffset\n");
+	const IClaireonTool::FToolResult Made = RunScript(Apply, Text);
+	TestFalse(TEXT("Script: ") + Made.ErrorMessage, Made.bIsError);
+	TestEqual(TEXT("Text of the curve"), ReadScript(Get), Text);
+	TestEqual(TEXT("Halfway of a linear part"), Curve->GetFloatValue(1.0f), 2.0f);
+	TestFalse(TEXT("Edit"), RunScript(Apply, TEXT("Keys += 1.5: 5 linear | 4: 9\ndel Keys[-1]\nInfinity = Constant, Constant\nDefault = None\n")).bIsError);
+	const FString Edited = TEXT("Keys = 0: 1 linear | 0: 2 constant | 1.5: 5 linear | 2: 4 break 1 -1.5 weight both 0.25 0.5 | 3: 0.001 | 4: 9\n");
+	TestEqual(TEXT("After the edit"), ReadScript(Get), Edited);
+	for (const TCHAR* Wrong : { TEXT("Keys = 1"), TEXT("Keys = 0: big"), TEXT("Keys = 0: 1 | 1: 2 wavy"), TEXT("Keys.R = 0: 1"), TEXT("del Keys[77]"), TEXT("del Keys"), TEXT("Infinity = Never"), TEXT("Default = x") })
+	{
+		TestTrue(FString::Printf(TEXT("Refused: %s"), Wrong), RunScript(Apply, FString(TEXT("Keys = 0: 0\n")) + Wrong).bIsError);
+	}
+	TestEqual(TEXT("After mistakes"), ReadScript(Get), Edited);
+	GEditor->UndoTransaction();
+	TestEqual(TEXT("Undo"), ReadScript(Get), Text);
+	Cleanup();
+
+	MakeAsset<UCurveLinearColor>(TEXT("/Game/__MCPTests/Auto/C_Color"));
+	const FString Color = TEXT("AdjustHue = 20\nKeys.R = 0: 1 linear | 1: 0 linear\nKeys.G = \nKeys.B = 0: 0.5 linear\nKeys.A = 0: 1 constant\n");
+	TestFalse(TEXT("Color"), RunScript(Apply, Color).bIsError);
+	TestEqual(TEXT("Text of the color"), ReadScript(Get), Color);
+	Cleanup();
+
+	const UCurveTable* Table = MakeAsset<UCurveTable>(TEXT("/Game/__MCPTests/Auto/CT_Script"));
+	const FString Rows = TEXT("Keys.Rifle.Damage = 0: 10 | 100: 5 linear\nKeys.Pistol = 0: 1 constant\n");
+	TestFalse(TEXT("Rows"), RunScript(Apply, Rows).bIsError);
+	TestEqual(TEXT("Text of the rows"), ReadScript(Get), Rows);
+	TestFalse(TEXT("Remove a row"), RunScript(Apply, TEXT("del Keys.Pistol\nKeys.Rifle.Damage += 50: 8\n")).bIsError);
+	TestEqual(TEXT("One row"), ReadScript(Get), TEXT("Keys.Rifle.Damage = 0: 10 | 50: 8 | 100: 5 linear\n"));
+	TestEqual(TEXT("Rows of the table"), Table->GetRowMap().Num(), 1);
+	return true;
+}
+
+IMPLEMENT_CUSTOM_SIMPLE_AUTOMATION_TEST(FClarionBlendSpaceScriptTest, FClarionExtendedTestBase, "ClarionExtended.BlendSpace.Script",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FClarionBlendSpaceScriptTest::RunTest(const FString& Parameters)
+{
+	ON_SCOPE_EXIT { Cleanup(); };
+	const TCHAR* Apply = TEXT("uobject_apply_script");
+	const TCHAR* Get = TEXT("uobject_get_text");
+	const FString Folder = TEXT("/Engine/Tutorial/SubEditors/TutorialAssets/Character/");
+	const auto Make = [&]()
+	{
+		AssetPath = TEXT("/Game/__MCPTests/Auto/BS_Script");
+		Cleanup();
+		const TSharedRef<FJsonObject> Args = MakeShared<FJsonObject>();
+		Args->SetStringField(TEXT("asset_path"), AssetPath);
+		Args->SetStringField(TEXT("asset_class"), TEXT("BlendSpace"));
+		TestTrue(TEXT("A blend space needs a skeleton"), Call(TEXT("asset_create"), Args).bIsError);
+		Args->SetStringField(TEXT("skeleton"), Folder + TEXT("TutorialTPP_Skeleton"));
+		const IClaireonTool::FToolResult Result = Call(TEXT("asset_create"), Args);
+		return TestFalse(TEXT("Create: ") + Result.ErrorMessage, Result.bIsError);
+	};
+	if (!Make())
+	{
+		return false;
+	}
+	const UBlendSpace* Space = FindObject<UBlendSpace>(nullptr, TEXT("/Game/__MCPTests/Auto/BS_Script.BS_Script"));
+	const FString Idle = Folder + TEXT("Tutorial_Idle.Tutorial_Idle");
+	const FString Walk = Folder + TEXT("Tutorial_Walk_Fwd.Tutorial_Walk_Fwd");
+	const IClaireonTool::FToolResult Made = RunScript(Apply, FString::Printf(TEXT(
+		"BlendParameters[0] = (DisplayName=\"Side\",Min=-100,Max=100,GridNum=4)\n"
+		"BlendParameters[1].DisplayName = Speed\n"
+		"BlendParameters[1].Max = 300\n"
+		"InterpolationParam[1].InterpolationTime = 0.2\n"
+		"SampleData += (Animation=%s)\n"
+		"SampleData += (Animation=%s,SampleValue=(X=0,Y=300),RateScale=1.5)\n"
+		"SampleData += (Animation=%s,SampleValue=(X=100,Y=300))\n"), *Idle, *Walk, *Walk));
+	TestFalse(TEXT("Script: ") + Made.ErrorMessage, Made.bIsError);
+	const FString Text = ReadScript(Get);
+	TestTrue(TEXT("Both axes: ") + Text, Text.Contains(TEXT("BlendParameters[0] = (DisplayName=\"Side\",Min=-100")) && Text.Contains(TEXT("BlendParameters[1] = (DisplayName=\"Speed\",Max=300")) && Text.Contains(TEXT("InterpolationParam[1] = ")));
+	TestTrue(TEXT("Values of the axes"), Space && Space->GetBlendParameter(1).Max == 300.0f && Space->GetBlendParameter(0).GridNum == 4);
+	TArray<FBlendSampleData> Samples;
+	int32 Triangle = INDEX_NONE;
+	TestTrue(TEXT("It blends"), Space && Space->GetSamplesFromBlendInput(FVector(0, 150, 0), Samples, Triangle, true) && Samples.Num() == 2);
+	for (const FString& Wrong : { FString(TEXT("BlendParameters[3].Max = 1")), FString(TEXT("BlendParameters[x].Max = 1")), FString::Printf(TEXT("SampleData += (Animation=%s)"), *Walk) })
+	{
+		TestTrue(TEXT("Refused: ") + Wrong, RunScript(Apply, TEXT("bLoop = False\n") + Wrong).bIsError);
+	}
+	TestEqual(TEXT("After mistakes"), ReadScript(Get), Text);
+	TestFalse(TEXT("Remove a sample"), RunScript(Apply, TEXT("del SampleData[1]\n")).bIsError);
+	TestEqual(TEXT("Two samples"), Space->GetBlendSamples().Num(), 2);
+	Make();
+	TestFalse(TEXT("Paste"), RunScript(Apply, Text).bIsError);
+	TestEqual(TEXT("Pasted blend space"), ReadScript(Get), Text);
+	return true;
+}
+
+IMPLEMENT_CUSTOM_SIMPLE_AUTOMATION_TEST(FClarionChooserScriptTest, FClarionExtendedTestBase, "ClarionExtended.Chooser.Script",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FClarionChooserScriptTest::RunTest(const FString& Parameters)
+{
+	ON_SCOPE_EXIT { Cleanup(); };
+	const TCHAR* Apply = TEXT("uobject_apply_script");
+	const TCHAR* Get = TEXT("uobject_get_text");
+	UChooserTable* Chooser = MakeAsset<UChooserTable>(TEXT("/Game/__MCPTests/Auto/CHT_Script"));
+	const FString Text = TEXT(
+		"OutputObjectType = /Script/Engine.StaticMesh\n"
+		"ContextData = (/Script/Chooser.ContextObjectTypeClass(Class=\"/Script/CoreUObject.Class'/Script/Engine.Character'\",Direction=ReadWrite))\n"
+		"column MaxWalkSpeed = FloatRange <- CharacterMovement.MaxWalkSpeed\n"
+		"  Default = any\n"
+		"column bIsCrouched = Bool <- bIsCrouched\n"
+		"column MovementMode = Enum <- CharacterMovement.MovementMode\n"
+		"  Default = any\n"
+		"column MovementMode_2 = MultiEnum <- CharacterMovement.MovementMode\n"
+		"column Controller = ObjectClass <- Controller\n"
+		"  Default = any\n"
+		"column CrouchedEyeHeight = OutputFloat <- CrouchedEyeHeight\n"
+		"column BaseTranslationOffset = OutputStruct <- BaseTranslationOffset\n"
+		"column Randomize = Randomize\n"
+		"row 0 = /Engine/BasicShapes/Cube.Cube\n"
+		"  MaxWalkSpeed = 0..100\n"
+		"  bIsCrouched = true\n"
+		"  MovementMode = MOVE_Walking\n"
+		"  CrouchedEyeHeight = 12.5\n"
+		"  Randomize = 3\n"
+		"row 1 = soft /Engine/BasicShapes/Sphere.Sphere, disabled\n"
+		"  MaxWalkSpeed = 100..\n"
+		"  MovementMode = not MOVE_Falling\n"
+		"  MovementMode_2 = MOVE_Walking | MOVE_Swimming\n"
+		"  Controller = SubClassOf /Script/Engine.PlayerController\n"
+		"  BaseTranslationOffset = (X=1.000000,Y=2.000000,Z=3.000000)\n"
+		"row 2 = table Inner\n"
+		"fallback = /Engine/BasicShapes/Cone.Cone\n"
+		"  CrouchedEyeHeight = 4\n"
+		"table Inner\n"
+		"column bIsCrouched = Bool <- bIsCrouched\n"
+		"row 0 = /Engine/BasicShapes/Plane.Plane\n"
+		"  bIsCrouched = false\n");
+	const IClaireonTool::FToolResult Made = RunScript(Apply, Text);
+	if (!TestFalse(TEXT("Script: ") + Made.ErrorMessage, Made.bIsError))
+	{
+		return false;
+	}
+	TestEqual(TEXT("Text of the chooser"), ReadScript(Get), Text);
+
+	// What the engine picks with it, without the column that makes it random
+	TestFalse(TEXT("Remove the random column"), RunScript(Apply, TEXT("del column Randomize\n")).bIsError);
+	ACharacter* Character = NewObject<ACharacter>(GetTransientPackage());
+	const auto Pick = [Chooser, Character](float Speed, bool bCrouched) -> FString
+	{
+		Character->GetCharacterMovement()->MaxWalkSpeed = Speed;
+		Character->GetCharacterMovement()->MovementMode = MOVE_Walking;
+		Character->SetIsCrouched(bCrouched);
+		FChooserEvaluationContext Context(Character);
+		UObject* Found = nullptr;
+		UChooserTable::EvaluateChooser(Context, Chooser, FObjectChooserBase::FObjectChooserIteratorCallback::CreateLambda([&Found](UObject* Result)
+		{
+			Found = Result;
+			return FObjectChooserBase::EIteratorStatus::Stop;
+		}));
+		return GetNameSafe(Found);
+	};
+	TestEqual(TEXT("Slow and low"), Pick(50.0f, true), TEXT("Cube"));
+	TestEqual(TEXT("The row wrote its output"), Character->CrouchedEyeHeight, 12.5f);
+	TestEqual(TEXT("A disabled row is no choice, the nested table is"), Pick(500.0f, false), TEXT("Plane"));
+
+	const IClaireonTool::FToolResult Edited = RunScript(Apply, TEXT(
+		"row 1 = /Engine/BasicShapes/Sphere\n"
+		"row 1 at 0\n"
+		"  MaxWalkSpeed = any\n"
+		"row = /Engine/BasicShapes/Cylinder\n"
+		"  bIsCrouched = false\n"
+		"row at 2 = None\n"
+		"del row 0\n"
+		"del column MovementMode_2\n"
+		"column MaxWalkSpeed\n"
+		"  bWrapInput = True\n"));
+	TestFalse(TEXT("Edit: ") + Edited.ErrorMessage, Edited.bIsError);
+	const FString After = ReadScript(Get);
+	TestTrue(TEXT("Order of the rows: ") + After, After.Contains(TEXT("  bWrapInput = True\n")) && After.Contains(TEXT("row 0 = /Engine/BasicShapes/Sphere.Sphere\n  MovementMode = not")) && After.Contains(TEXT("row 1 = None\nrow 2 = table Inner\nrow 3 = /Engine/BasicShapes/Cylinder.Cylinder\n  bIsCrouched = false\n")));
+	TestTrue(TEXT("Columns: ") + After, !After.Contains(TEXT("MultiEnum")) && After.Contains(TEXT("BaseTranslationOffset = (X=1.000000")));
+
+	for (const TCHAR* Wrong : { TEXT("row 9 = None"), TEXT("row = /Engine/BasicShapes/Nope"), TEXT("row = /Engine/EngineMaterials/DefaultMaterial"), TEXT("row 0\n  Nope = 1"), TEXT("row 0\n  MaxWalkSpeed = fast"),
+		TEXT("row 0\n  MovementMode = MOVE_Nope"), TEXT("column New = Nope <- Controller"), TEXT("column New = Bool <- Controller"), TEXT("column New = Bool <- Nope"), TEXT("column New = Bool <- 3:bIsCrouched"), TEXT("del column Nope"),
+		TEXT("del row 9"), TEXT("del table Inner"), TEXT("fallback = None\n  MaxWalkSpeed = 1..2"), TEXT("column MaxWalkSpeed\n  Nope = 1"), TEXT("row 0\n  bIsCrouched = maybe") })
+	{
+		TestTrue(FString::Printf(TEXT("Refused: %s"), Wrong), RunScript(Apply, FString(TEXT("row = None\n")) + Wrong).bIsError);
+	}
+	TestEqual(TEXT("After mistakes"), ReadScript(Get), After);
+	TestFalse(TEXT("Remove the nested table"), RunScript(Apply, TEXT("del row 2\ndel table Inner\n")).bIsError);
+	TestTrue(TEXT("No nested table"), !ReadScript(Get).Contains(TEXT("Inner")));
+	Cleanup();
+
+	// A proxy table takes plain values, its runtime data has to follow
+	const UProxyAsset* Proxy = MakeAsset<UProxyAsset>(TEXT("/Game/__MCPTests/Auto/PA_Script"));
+	const UProxyTable* Table = MakeAsset<UProxyTable>(TEXT("/Game/__MCPTests/Auto/PT_Script"));
+	const IClaireonTool::FToolResult Entry = RunScript(Apply, TEXT(
+		"Entries[0].Proxy = /Game/__MCPTests/Auto/PA_Script.PA_Script\n"
+		"Entries[0].ValueStruct = /Script/Chooser.AssetChooser(Asset=/Engine/BasicShapes/Cube.Cube)\n"));
+	TestFalse(TEXT("Entry: ") + Entry.ErrorMessage, Entry.bIsError);
+	TestTrue(TEXT("Runtime data of the proxy table"), Table->RuntimeValues.Num() == 1 && Table->RuntimeValues[0].ProxyAsset == Proxy && Table->Keys.Num() == 1);
 	return true;
 }
 

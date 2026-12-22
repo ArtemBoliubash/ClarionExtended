@@ -272,9 +272,6 @@
 #endif // WITH_GAMEPLAY_CAMERAS
 #include "Tools/ClaireonTool_AssetExists.h"
 #include "Tools/ClaireonDeveloperSettingsTool_Get.h"
-#include "Tools/ClaireonCurveTool_AddKey.h"
-#include "Tools/ClaireonCurveTool_SetKeys.h"
-#include "Tools/ClaireonCurveTool_ClearKeys.h"
 
 // Data Table MCP tools
 #include "Tools/ClaireonTool_DataTableRenameRow.h"
@@ -313,7 +310,6 @@
 #include "Tools/ClaireonAnimTools_Curve.h"
 #include "Tools/ClaireonAnimTools_Montage.h"
 #include "Tools/ClaireonAnimTools_DataOps.h"
-#include "Tools/ClaireonAnimTools_BlendSpace.h"
 
 // Skeleton MCP tools
 #include "Tools/ClaireonSkeletonTools_Inspect.h"
@@ -385,40 +381,7 @@
 #include "Tools/ClaireonTool_TransactionEndGroup.h"
 #include "Tools/ClaireonTool_TransactionRollbackGroup.h"
 
-// Chooser / Proxy Table MCP tools
-#include "Tools/ClaireonTool_ChooserInspect.h"
-// Decomposed chooser edit tools
-#include "Tools/ClaireonChooserTool_SetResultType.h"
-#include "Tools/ClaireonChooserTool_SetOutputClass.h"
-#include "Tools/ClaireonChooserTool_AddContextParameter.h"
-#include "Tools/ClaireonChooserTool_RemoveContextParameter.h"
-#include "Tools/ClaireonChooserTool_SetContextParameterDirection.h"
-#include "Tools/ClaireonChooserTool_SetFallbackResult.h"
-#include "Tools/ClaireonChooserTool_AddRow.h"
-#include "Tools/ClaireonChooserTool_RemoveRow.h"
-#include "Tools/ClaireonChooserTool_SetRowResult.h"
-#include "Tools/ClaireonChooserTool_SetColumnValue.h"
-#include "Tools/ClaireonChooserTool_AddColumn.h"
-#include "Tools/ClaireonChooserTool_RemoveColumn.h"
-#include "Tools/ClaireonTool_ProxyTableInspect.h"
-#include "Tools/ClaireonTool_ProxyAssetInspect.h"
 #include "Tools/ClaireonTool_EnumInspect.h"
-#include "Tools/ClaireonTool_ChooserWalk.h"
-#include "Tools/ClaireonTool_ChooserRowDescend.h"
-#include "Tools/ClaireonTool_ChooserFindRows.h"
-#include "Tools/ClaireonTool_ChooserTraverse.h"
-// Decomposed proxyasset edit tools
-#include "Tools/ClaireonProxyAssetTool_SetType.h"
-#include "Tools/ClaireonProxyAssetTool_SetResultType.h"
-#include "Tools/ClaireonProxyAssetTool_AddContextParameter.h"
-#include "Tools/ClaireonProxyAssetTool_RemoveContextParameter.h"
-#include "Tools/ClaireonProxyAssetTool_SetContextParameterDirection.h"
-// Decomposed proxytable edit tools
-#include "Tools/ClaireonProxyTableTool_AddInherit.h"
-#include "Tools/ClaireonProxyTableTool_RemoveInherit.h"
-#include "Tools/ClaireonProxyTableTool_AddEntry.h"
-#include "Tools/ClaireonProxyTableTool_RemoveEntry.h"
-#include "Tools/ClaireonProxyTableTool_SetEntryValue.h"
 
 // Animation Graph inspection MCP tools
 #include "Tools/ClaireonTool_AnimGraphGetText.h"
@@ -1175,16 +1138,6 @@ TArray<TSharedPtr<IClaireonTool>> FClaireonBuiltinToolProvider::GetTools() const
 	Tools.Add(MakeShared<ClaireonAnimTool_SetMetadataProperty>());
 	Tools.Add(MakeShared<ClaireonAnimTool_SetProperty>());
 	// Blend Space / Aim Offset tools
-	Tools.Add(MakeShared<ClaireonAnimTool_BlendSpaceCreate>());
-	Tools.Add(MakeShared<ClaireonAnimTool_BlendSpaceInspect>());
-	Tools.Add(MakeShared<ClaireonAnimTool_BlendSpaceAddSample>());
-	Tools.Add(MakeShared<ClaireonAnimTool_BlendSpaceRemoveSample>());
-	Tools.Add(MakeShared<ClaireonAnimTool_BlendSpaceEditSample>());
-	Tools.Add(MakeShared<ClaireonAnimTool_BlendSpaceSetAxis>());
-	Tools.Add(MakeShared<ClaireonAnimTool_BlendSpaceSetInterpolation>());
-	Tools.Add(MakeShared<ClaireonAnimTool_BlendSpaceSetProperty>());
-	Tools.Add(MakeShared<ClaireonAnimTool_BlendSpaceAddMetadata>());
-	Tools.Add(MakeShared<ClaireonAnimTool_BlendSpaceRemoveMetadata>());
 	// Skeleton MCP tools (stateless; operate on USkeleton assets)
 	Tools.Add(MakeShared<ClaireonSkeletonTool_Inspect>());
 	Tools.Add(MakeShared<ClaireonSkeletonTool_AddVirtualBone>());
@@ -1310,10 +1263,6 @@ TArray<TSharedPtr<IClaireonTool>> FClaireonBuiltinToolProvider::GetTools() const
 	Tools.Add(MakeShared<ClaireonTool_AssetExists>());
 	Tools.Add(MakeShared<FClaireonDeveloperSettingsTool_Get>());
 
-	Tools.Add(MakeShared<FClaireonCurveTool_AddKey>());
-	Tools.Add(MakeShared<FClaireonCurveTool_SetKeys>());
-	Tools.Add(MakeShared<FClaireonCurveTool_ClearKeys>());
-
 	// PCG Graph editing (decomposed -- one tool per operation)
 	Tools.Add(MakeShared<ClaireonPCGGraphTool_ListNodeTypes>());
 	Tools.Add(MakeShared<ClaireonPCGGraphTool_Refresh>());
@@ -1399,46 +1348,8 @@ TArray<TSharedPtr<IClaireonTool>> FClaireonBuiltinToolProvider::GetTools() const
 	Tools.Add(MakeShared<ClaireonTool_DataTableCompositeRefresh>());
 	Tools.Add(MakeShared<ClaireonTool_DataTableCompositeInspect>());
 
-	// Chooser Table MCP tools
-	Tools.Add(MakeShared<ClaireonTool_ChooserInspect>());
-	// Decomposed chooser edit tools
-	Tools.Add(MakeShared<ClaireonTool_ChooserSetResultType>());
-	Tools.Add(MakeShared<ClaireonTool_ChooserSetOutputClass>());
-	Tools.Add(MakeShared<ClaireonTool_ChooserAddContextParameter>());
-	Tools.Add(MakeShared<ClaireonTool_ChooserRemoveContextParameter>());
-	Tools.Add(MakeShared<ClaireonTool_ChooserSetContextParameterDirection>());
-	Tools.Add(MakeShared<ClaireonTool_ChooserSetFallbackResult>());
-	Tools.Add(MakeShared<ClaireonTool_ChooserAddRow>());
-	Tools.Add(MakeShared<ClaireonTool_ChooserRemoveRow>());
-	Tools.Add(MakeShared<ClaireonTool_ChooserSetRowResult>());
-	Tools.Add(MakeShared<ClaireonTool_ChooserSetColumnValue>());
-	Tools.Add(MakeShared<ClaireonTool_ChooserAddColumn>());
-	Tools.Add(MakeShared<ClaireonTool_ChooserRemoveColumn>());
-
-	// Proxy Table / Proxy Asset MCP tools
-	Tools.Add(MakeShared<ClaireonTool_ProxyTableInspect>());
-	Tools.Add(MakeShared<ClaireonTool_ProxyAssetInspect>());
-
 	// Enum introspection (UEnum / UUserDefinedEnum)
 	Tools.Add(MakeShared<ClaireonTool_EnumInspect>());
-
-	// Chooser tree-walk verbs (composable primitives, complement chooser_inspect)
-	Tools.Add(MakeShared<ClaireonTool_ChooserWalk>());
-	Tools.Add(MakeShared<ClaireonTool_ChooserRowDescend>());
-	Tools.Add(MakeShared<ClaireonTool_ChooserFindRows>());
-	Tools.Add(MakeShared<ClaireonTool_ChooserTraverse>());
-	// Decomposed proxyasset edit tools
-	Tools.Add(MakeShared<ClaireonTool_ProxyAssetSetType>());
-	Tools.Add(MakeShared<ClaireonTool_ProxyAssetSetResultType>());
-	Tools.Add(MakeShared<ClaireonTool_ProxyAssetAddContextParameter>());
-	Tools.Add(MakeShared<ClaireonTool_ProxyAssetRemoveContextParameter>());
-	Tools.Add(MakeShared<ClaireonTool_ProxyAssetSetContextParameterDirection>());
-	// Decomposed proxytable edit tools
-	Tools.Add(MakeShared<ClaireonTool_ProxyTableAddInherit>());
-	Tools.Add(MakeShared<ClaireonTool_ProxyTableRemoveInherit>());
-	Tools.Add(MakeShared<ClaireonTool_ProxyTableAddEntry>());
-	Tools.Add(MakeShared<ClaireonTool_ProxyTableRemoveEntry>());
-	Tools.Add(MakeShared<ClaireonTool_ProxyTableSetEntryValue>());
 
 	// Animation Graph inspection MCP tools
 	Tools.Add(MakeShared<ClaireonTool_AnimGraphGetText>());

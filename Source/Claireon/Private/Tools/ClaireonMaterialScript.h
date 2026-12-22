@@ -114,8 +114,24 @@ private:
 	TArray<UMaterialExpression*> ToPlace;
 	TArray<FString> NewPins;
 	TArray<UMaterialExpressionComment*> NewComments;
+	using FBoxes = TMap<UMaterialExpressionComment*, TArray<UMaterialExpression*>>;
 	/** Comment boxes that get a new size around these expressions */
-	TMap<UMaterialExpressionComment*, TArray<UMaterialExpression*>> Boxes;
+	FBoxes Boxes;
+	/** Whether a box is smaller and has nothing but nodes of the other one */
+	static bool IsInside(const TArray<UMaterialExpression*>& Inner, const TArray<UMaterialExpression*>& Outer);
+	/** The place of a box around its nodes and the boxes inside of it */
+	static FIntRect BoxRect(const FBoxes& Groups, UMaterialExpressionComment* Comment);
+	struct FUser
+	{
+		/** Null for the material itself */
+		UMaterialExpression* Expression = nullptr;
+		int32 Pin = 0;
+	};
+	using FUsers = TMap<UMaterialExpression*, TArray<FUser>>;
+	/** Places new boxes like nodes, so that they have no other nodes in them */
+	void SeparateBoxes(const FUsers& Users);
+	/** The same for the nodes of one box or of one graph */
+	void SeparateNodes(const TArray<UMaterialExpression*>& Nodes, const FUsers& Users);
 	/** 'Nodes' lines, they can name expressions of a later line */
 	TArray<FLink> NodeLines;
 	TArray<FLink> Links;

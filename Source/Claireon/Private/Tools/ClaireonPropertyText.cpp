@@ -17,16 +17,11 @@ FString FClaireonPropertyText::Write(const UObject* Object, const FString& Inden
 	Defaults = Defaults ? Defaults : Object->GetArchetype();
 	for (TFieldIterator<FProperty> It(Object->GetClass()); It; ++It)
 	{
-		if (!It->HasAnyPropertyFlags(CPF_Edit) || It->HasAnyPropertyFlags(CPF_Transient | CPF_Deprecated) || Skip.Contains(It->GetFName()) || It->Identical_InContainer(Object, Defaults, 0, PPF_DeepComparison))
+		// Not a value the object takes from somewhere else, as the font of a text with a style
+		if (!Skip.Contains(It->GetFName()) && Object->CanEditChange(*It))
 		{
-			continue;
+			WriteMember(*It, It->GetName(), Object, Defaults, Object, Indent, Out);
 		}
-		// A value the object takes from somewhere else, as the font of a text with a style
-		if (!Object->CanEditChange(*It))
-		{
-			continue;
-		}
-		WriteProperty(*It, It->GetName(), It->ContainerPtrToValuePtr<void>(Object), It->ContainerPtrToValuePtr<void>(Defaults), Object, Indent, Out);
 	}
 	return Out;
 }
@@ -37,10 +32,10 @@ FString FClaireonPropertyText::WriteStruct(const UScriptStruct* Struct, const vo
 	const FStructOnScope Defaults(Struct);
 	for (TFieldIterator<FProperty> It(Struct); It; ++It)
 	{
-		if (It->HasAnyPropertyFlags(CPF_Edit) && !It->HasAnyPropertyFlags(CPF_Transient | CPF_Deprecated) && !Skip.Contains(It->GetFName()) && !It->Identical_InContainer(Data, Defaults.GetStructMemory(), 0, PPF_DeepComparison))
+		if (!Skip.Contains(It->GetFName()))
 		{
 			const bool bShadowed = Shadow && Shadow->FindPropertyByName(It->GetFName());
-			WriteProperty(*It, (bShadowed ? ShadowPrefix : FString()) + MemberName(*It), It->ContainerPtrToValuePtr<void>(Data), It->ContainerPtrToValuePtr<void>(Defaults.GetStructMemory()), Owner, Indent, Out);
+			WriteMember(*It, (bShadowed ? ShadowPrefix : FString()) + MemberName(*It), Data, Defaults.GetStructMemory(), Owner, Indent, Out);
 		}
 	}
 	return Out;
@@ -58,6 +53,21 @@ void FClaireonPropertyText::WriteValue(const FProperty* Property, const FString&
 	WriteProperty(Property, Path, Value, nullptr, Owner, Indent, Out);
 }
 
+void FClaireonPropertyText::WriteMember(const FProperty* Property, const FString& Path, const void* Container, const void* Default, const UObject* Owner, const FString& Indent, FString& Out)
+{
+	if (!Property->HasAnyPropertyFlags(CPF_Edit) || Property->HasAnyPropertyFlags(CPF_Transient | CPF_Deprecated))
+	{
+		return;
+	}
+	for (int32 Index = 0; Index < Property->ArrayDim; ++Index)
+	{
+		if (!Property->Identical_InContainer(Container, Default, Index, PPF_DeepComparison))
+		{
+			WriteProperty(Property, Property->ArrayDim > 1 ? FString::Printf(TEXT("%s[%d]"), *Path, Index) : Path, Property->ContainerPtrToValuePtr<void>(Container, Index), Property->ContainerPtrToValuePtr<void>(Default, Index), Owner, Indent, Out);
+		}
+	}
+}
+
 void FClaireonPropertyText::WriteProperty(const FProperty* Property, const FString& Path, const void* Value, const void* Default, const UObject* Owner, const FString& Indent, FString& Out)
 {
 	const FObjectProperty* ObjectProperty = CastField<FObjectProperty>(Property);
@@ -68,10 +78,7 @@ void FClaireonPropertyText::WriteProperty(const FProperty* Property, const FStri
 		Out += FString::Printf(TEXT("%s%s = %s\n"), *Indent, *Path, Inner ? *Inner->GetClass()->GetPathName() : TEXT("None"));
 		for (TFieldIterator<FProperty> It(Inner ? Inner->GetClass() : nullptr); Inner && It; ++It)
 		{
-			if (It->HasAnyPropertyFlags(CPF_Edit) && !It->HasAnyPropertyFlags(CPF_Transient | CPF_Deprecated) && !It->Identical_InContainer(Inner, Inner->GetArchetype(), 0, PPF_DeepComparison))
-			{
-				WriteProperty(*It, Path + TEXT(".") + It->GetName(), It->ContainerPtrToValuePtr<void>(Inner), It->ContainerPtrToValuePtr<void>(Inner->GetArchetype()), Inner, Indent, Out);
-			}
+			WriteMember(*It, Path + TEXT(".") + It->GetName(), Inner, Inner->GetArchetype(), Inner, Indent, Out);
 		}
 		return;
 	}
@@ -213,10 +220,7 @@ void FClaireonPropertyText::WriteMembers(const FStructProperty* Property, const 
 	const int32 Before = Out.Len();
 	for (TFieldIterator<FProperty> It(Property->Struct); It; ++It)
 	{
-		if (It->HasAnyPropertyFlags(CPF_Edit) && !It->HasAnyPropertyFlags(CPF_Transient | CPF_Deprecated) && !It->Identical_InContainer(Value, Base, 0, PPF_DeepComparison))
-		{
-			WriteProperty(*It, Path + TEXT(".") + MemberName(*It), It->ContainerPtrToValuePtr<void>(Value), It->ContainerPtrToValuePtr<void>(Base), Owner, Indent, Out);
-		}
+		WriteMember(*It, Path + TEXT(".") + MemberName(*It), Value, Base, Owner, Indent, Out);
 	}
 	if (Out.Len() == Before)
 	{

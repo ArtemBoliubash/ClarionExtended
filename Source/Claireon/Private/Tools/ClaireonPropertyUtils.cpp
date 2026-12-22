@@ -236,6 +236,17 @@ bool ResolvePath(
 				Inner = MapProp->ValueProp;
 				ElementPtr = Map.GetValuePtr(Pair);
 			}
+			else if (Prop->ArrayDim > 1)
+			{
+				const int32 ArrayIndex = FCString::Atoi(*Seg.Index);
+				if (!Seg.Index.IsNumeric() || ArrayIndex < 0 || ArrayIndex >= Prop->ArrayDim)
+				{
+					OutError = FString::Printf(TEXT("'%s' has the indices 0 to %d, not '%s'"), *Seg.Name, Prop->ArrayDim - 1, *Seg.Index);
+					return false;
+				}
+				Inner = Prop;
+				ElementPtr = Prop->ContainerPtrToValuePtr<void>(CurrentContainer, ArrayIndex);
+			}
 			else
 			{
 				FArrayProperty* ArrayProp = CastField<FArrayProperty>(Prop);

@@ -1284,7 +1284,7 @@ void FClaireonMaterialScript::PlaceNew()
 {
 	// A box follows its expressions when they make room
 	TMap<UMaterialExpression*, FIntPoint> Before;
-	TMap<UMaterialExpressionComment*, TArray<UMaterialExpression*>> Groups = Boxes;
+	FBoxes Groups = Boxes;
 	for (UMaterialExpressionComment* Comment : Collection().EditorComments)
 	{
 		if (Comment && !Boxes.Contains(Comment))
@@ -1308,33 +1308,22 @@ void FClaireonMaterialScript::PlaceNew()
 			{
 				continue;
 			}
-			FIntRect Box(MAX_int32, MAX_int32, MIN_int32, MIN_int32);
-			for (UMaterialExpression* Each : Group.Value)
-			{
-				const FIntPoint At(Each->MaterialExpressionEditorX, Each->MaterialExpressionEditorY);
-				Box.Include(At);
-				Box.Include(At + Size(Each));
-			}
+			const FIntRect Box = BoxRect(Groups, Group.Key);
 			Group.Key->SetFlags(RF_Transactional);
 			Group.Key->Modify();
-			Group.Key->MaterialExpressionEditorX = Box.Min.X - 30;
-			Group.Key->MaterialExpressionEditorY = Box.Min.Y - 30 - Group.Key->FontSize * 2;
-			Group.Key->SizeX = Box.Width() + 60;
-			Group.Key->SizeY = Box.Height() + 60 + Group.Key->FontSize * 2;
+			Group.Key->MaterialExpressionEditorX = Box.Min.X;
+			Group.Key->MaterialExpressionEditorY = Box.Min.Y;
+			Group.Key->SizeX = Box.Width();
+			Group.Key->SizeY = Box.Height();
 		}
 	};
 	if (ToPlace.IsEmpty())
 	{
 		return;
 	}
-	struct FUser
-	{
-		UMaterialExpression* Expression = nullptr;
-		int32 Pin = 0;
-	};
 	TArray<UMaterialExpression*> All = { nullptr };
 	All.Append(Shown());
-	TMap<UMaterialExpression*, TArray<FUser>> Users;
+	FUsers Users;
 	TMap<UMaterialExpression*, TArray<UMaterialExpression*>> Sources;
 	for (UMaterialExpression* Expression : All)
 	{
@@ -1458,6 +1447,210 @@ void FClaireonMaterialScript::PlaceNew()
 			}
 		}
 		Placed.Add(Expression);
+	}
+	if (Boxes.IsEmpty())
+	{
+		return;
+	}
+	for (UMaterialExpression* Expression : Collection().Expressions)
+	{
+		// A named reroute has no wire, still its box goes left of what uses it
+		UMaterialExpressionNamedRerouteUsage* Usage = Cast<UMaterialExpressionNamedRerouteUsage>(Expression);
+		if (Usage && Usage->Declaration)
+		{
+			Users.FindOrAdd(Usage->Declaration).Add({ Usage, 0 });
+		}
+	}
+	SeparateBoxes(Users);
+}
+
+bool FClaireonMaterialScript::IsInside(const TArray<UMaterialExpression*>& Inner, const TArray<UMaterialExpression*>& Outer)
+{
+	return !Inner.IsEmpty() && Inner.Num() < Outer.Num() && !Inner.ContainsByPredicate([&Outer](UMaterialExpression* Each) { return !Outer.Contains(Each); });
+}
+
+FIntRect FClaireonMaterialScript::BoxRect(const FBoxes& Groups, UMaterialExpressionComment* Comment)
+{
+	const TArray<UMaterialExpression*>& Nodes = Groups[Comment];
+	FIntRect Out(MAX_int32, MAX_int32, MIN_int32, MIN_int32);
+	for (UMaterialExpression* Node : Nodes)
+	{
+		const FIntPoint At(Node->MaterialExpressionEditorX, Node->MaterialExpressionEditorY);
+		Out.Include(At);
+		Out.Include(At + Size(Node));
+	}
+	for (const TPair<UMaterialExpressionComment*, TArray<UMaterialExpression*>>& Other : Groups)
+	{
+		if (Other.Key != Comment && IsInside(Other.Value, Nodes))
+		{
+			Out.Union(BoxRect(Groups, Other.Key));
+		}
+	}
+	// Room for the title above the nodes
+	return FIntRect(Out.Min - FIntPoint(30, 30 + Comment->FontSize * 2), Out.Max + FIntPoint(30, 30));
+}
+
+void FClaireonMaterialScript::SeparateBoxes(const FUsers& Users)
+{
+	// Small boxes first, a big one moves them as they are
+	TArray<TArray<UMaterialExpression*>> Parts;
+	Boxes.GenerateValueArray(Parts);
+	Parts.StableSort([](const TArray<UMaterialExpression*>& A, const TArray<UMaterialExpression*>& B) { return A.Num() < B.Num(); });
+	TSet<UMaterialExpression*> Graphs;
+	for (const TArray<UMaterialExpression*>& Part : Parts)
+	{
+		SeparateNodes(Part, Users);
+		Graphs.Add(Part[0]->SubgraphExpression);
+	}
+	for (const UMaterialExpression* Graph : Graphs)
+	{
+		TArray<UMaterialExpression*> Nodes;
+		for (UMaterialExpression* Expression : Collection().Expressions)
+		{
+			if (Expression && Expression->SubgraphExpression == Graph && !PinOf(Expression).Composite)
+			{
+				Nodes.Add(Expression);
+			}
+		}
+		SeparateNodes(Nodes, Users);
+	}
+}
+
+void FClaireonMaterialScript::SeparateNodes(const TArray<UMaterialExpression*>& Nodes, const FUsers& Users)
+{
+	struct FPart
+	{
+		TArray<UMaterialExpression*> Nodes;
+		FIntRect Rect;
+		bool bNew = true;
+	};
+	TArray<FPart> Parts;
+	for (UMaterialExpression* Node : Nodes)
+	{
+		const FIntPoint At(Node->MaterialExpressionEditorX, Node->MaterialExpressionEditorY);
+		Parts.Add({ { Node }, FIntRect(At, At + Size(Node)), ToPlace.Contains(Node) });
+	}
+	for (const TPair<UMaterialExpressionComment*, TArray<UMaterialExpression*>>& Box : Boxes)
+	{
+		if (!IsInside(Box.Value, Nodes))
+		{
+			continue;
+		}
+		// All that shares a node with the box moves with it
+		FPart Whole;
+		Whole.Rect = BoxRect(Boxes, Box.Key);
+		for (int32 Index = Parts.Num() - 1; Index >= 0; --Index)
+		{
+			if (Parts[Index].Nodes.ContainsByPredicate([&Box](UMaterialExpression* Each) { return Box.Value.Contains(Each); }))
+			{
+				Whole.Nodes.Append(Parts[Index].Nodes);
+				Whole.Rect.Union(Parts[Index].Rect);
+				Whole.bNew &= Parts[Index].bNew;
+				Parts.RemoveAt(Index);
+			}
+		}
+		Parts.Add(MoveTemp(Whole));
+	}
+	Parts.StableSort([](const FPart& A, const FPart& B) { return A.Rect.Min.Y < B.Rect.Min.Y; });
+	TMap<UMaterialExpression*, int32> PartOf;
+	TArray<FIntRect> Taken;
+	int32 Right = MIN_int32;
+	for (int32 Index = 0; Index < Parts.Num(); ++Index)
+	{
+		for (UMaterialExpression* Node : Parts[Index].Nodes)
+		{
+			PartOf.Add(Node, Index);
+		}
+		Right = FMath::Max(Right, Parts[Index].Rect.Max.X);
+		if (!Parts[Index].bNew)
+		{
+			Taken.Add(Parts[Index].Rect);
+		}
+	}
+
+	const bool bAllNew = Taken.IsEmpty();
+
+	// What a part feeds is placed before it
+	TArray<int32> Order;
+	TSet<int32> Seen;
+	const auto Visit = [&](auto& Self, int32 Index) -> void
+	{
+		bool bSeen = false;
+		Seen.Add(Index, &bSeen);
+		if (bSeen)
+		{
+			return;
+		}
+		for (UMaterialExpression* Node : Parts[Index].Nodes)
+		{
+			for (const FUser& User : Users.FindRef(Node))
+			{
+				if (const int32* Fed = PartOf.Find(User.Expression))
+				{
+					Self(Self, *Fed);
+				}
+			}
+		}
+		Order.Add(Index);
+	};
+	for (int32 Index = 0; Index < Parts.Num(); ++Index)
+	{
+		Visit(Visit, Index);
+	}
+
+	TSet<int32> Placed;
+	for (const int32 Index : Order)
+	{
+		FPart& Part = Parts[Index];
+		Placed.Add(Index);
+		if (!Part.bNew)
+		{
+			continue;
+		}
+		// Left of all it feeds, level with the first pin
+		FIntPoint At(Right - Part.Rect.Width(), bAllNew && !Taken.IsEmpty() ? Taken[0].Min.Y : Part.Rect.Min.Y);
+		bool bFeeds = false;
+		for (UMaterialExpression* Node : Part.Nodes)
+		{
+			for (const FUser& User : Users.FindRef(Node))
+			{
+				const int32* Fed = PartOf.Find(User.Expression);
+				if (User.Expression ? !Fed || *Fed == Index || !Placed.Contains(*Fed) : !Material)
+				{
+					continue;
+				}
+				const int32 Left = Fed ? Parts[*Fed].Rect.Min.X : Material->EditorX;
+				const int32 Pin = (Fed ? User.Expression->MaterialExpressionEditorY : Material->EditorY) + User.Pin * 26;
+				At = FIntPoint(bFeeds ? FMath::Min(At.X, Left - 80 - Part.Rect.Width()) : Left - 80 - Part.Rect.Width(), bFeeds ? At.Y : Pin - (Node->MaterialExpressionEditorY - Part.Rect.Min.Y));
+				bFeeds = true;
+			}
+		}
+
+		// The nearest free place above or below
+		TArray<int32> Heights = { At.Y };
+		TArray<FIntRect> Near;
+		for (const FIntRect& Other : Taken)
+		{
+			if (At.X < Other.Max.X + 30 && Other.Min.X < At.X + Part.Rect.Width() + 30)
+			{
+				Near.Add(Other);
+				Heights.Add(Other.Max.Y + 30);
+				Heights.Add(Other.Min.Y - 30 - Part.Rect.Height());
+			}
+		}
+		Heights.StableSort([&At](int32 A, int32 B) { return FMath::Abs(A - At.Y) < FMath::Abs(B - At.Y); });
+		const int32* Free = Heights.FindByPredicate([&Near, &Part](int32 Height)
+		{
+			return !Near.ContainsByPredicate([&Part, Height](const FIntRect& Other) { return Height < Other.Max.Y + 30 && Other.Min.Y < Height + Part.Rect.Height() + 30; });
+		});
+		const FIntPoint Move(At.X - Part.Rect.Min.X, (Free ? *Free : At.Y) - Part.Rect.Min.Y);
+		for (UMaterialExpression* Node : Part.Nodes)
+		{
+			Node->MaterialExpressionEditorX += Move.X;
+			Node->MaterialExpressionEditorY += Move.Y;
+		}
+		Part.Rect += Move;
+		Taken.Add(Part.Rect);
 	}
 }
 

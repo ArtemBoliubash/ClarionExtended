@@ -4,6 +4,7 @@
 #include "Tools/ClaireonTool_AssetCreate.h"
 #include "Tools/FToolSchemaBuilder.h"
 
+#include "Animation/Skeleton.h"
 #include "AssetToolsModule.h"
 #include "Components/ActorComponent.h"
 #include "Factories/DataTableFactory.h"
@@ -24,6 +25,7 @@ TSharedPtr<FJsonObject> ClaireonTool_AssetCreate::GetInputSchema() const
 	S.AddString(TEXT("asset_path"), TEXT("Path of the new asset, /Game/Folder/Name"), true);
 	S.AddString(TEXT("asset_class"), TEXT("Class name or path"), true);
 	S.AddString(TEXT("row_struct"), TEXT("Struct of the rows, name or path. Only a DataTable needs it"));
+	S.AddString(TEXT("skeleton"), TEXT("Skeleton path. Only assets of one, such as BlendSpace, BlendSpace1D, AimOffsetBlendSpace or AnimMontage, need it"));
 	return S.Build();
 }
 
@@ -68,6 +70,18 @@ IClaireonTool::FToolResult ClaireonTool_AssetCreate::Execute(const TSharedPtr<FJ
 			return MakeErrorResult(FString::Printf(TEXT("'%s' is no struct, 'row_struct' of a DataTable is written like 'GameplayTagTableRow' or '/Game/Data/S_Row'"), *Row));
 		}
 		Table->Struct = Struct;
+	}
+	const FObjectProperty* Target = Factory ? FindFProperty<FObjectProperty>(Factory->GetClass(), TEXT("TargetSkeleton")) : nullptr;
+	if (Target)
+	{
+		FString SkeletonPath;
+		Arguments->TryGetStringField(TEXT("skeleton"), SkeletonPath);
+		USkeleton* Skeleton = SkeletonPath.IsEmpty() ? nullptr : LoadObject<USkeleton>(nullptr, *SkeletonPath, nullptr, LOAD_NoWarn | LOAD_Quiet);
+		if (!Skeleton)
+		{
+			return MakeErrorResult(FString::Printf(TEXT("'%s' is no skeleton, a %s needs 'skeleton', the path of one"), *SkeletonPath, *Class->GetName()));
+		}
+		Target->SetObjectPropertyValue_InContainer(Factory, Skeleton);
 	}
 	UObject* Asset = FAssetToolsModule::GetModule().Get().CreateAsset(FPackageName::GetShortName(Path), FPackageName::GetLongPackagePath(Path), Class, Factory);
 	if (!Asset)

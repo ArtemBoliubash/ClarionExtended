@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "Tools/ClaireonSequenceScript.h"
+#include "Tools/ClaireonCurveText.h"
 #include "GenericPlatform/GenericPlatformHttp.h"
 #include "Tools/ClaireonPropertyText.h"
 #include "Tools/ClaireonPropertyUtils.h"
@@ -872,82 +873,34 @@ FString FClaireonSequenceScript::InfinityText(const FChannel& Channel)
 template <typename ValueType>
 static FString CurveText(const ValueType& Key, int32 Digits, double TicksPerSecond)
 {
-	FString Out = Key.Value == 0 ? TEXT("0") : FString::Printf(TEXT("%.*g"), Digits, static_cast<double>(Key.Value));
-	const FMovieSceneTangentData& Tangent = Key.Tangent;
-	if (Key.InterpMode != RCIM_Cubic)
-	{
-		return Out + (Key.InterpMode == RCIM_Linear ? TEXT(" linear") : Key.InterpMode == RCIM_Constant ? TEXT(" constant") : TEXT(" none"));
-	}
-	if (Key.TangentMode == RCTM_Auto)
-	{
-		Out += TEXT(" auto");
-	}
-	else if (Key.TangentMode == RCTM_User)
-	{
-		Out += FString::Printf(TEXT(" user %.7g"), Tangent.LeaveTangent * TicksPerSecond);
-	}
-	else if (Key.TangentMode == RCTM_Break)
-	{
-		Out += FString::Printf(TEXT(" break %.7g %.7g"), Tangent.ArriveTangent * TicksPerSecond, Tangent.LeaveTangent * TicksPerSecond);
-	}
-	if (Tangent.TangentWeightMode != RCTWM_WeightedNone)
-	{
-		Out += FString::Printf(TEXT(" weight %s %.7g %.7g"), Tangent.TangentWeightMode == RCTWM_WeightedArrive ? TEXT("arrive") : Tangent.TangentWeightMode == RCTWM_WeightedLeave ? TEXT("leave") : TEXT("both"), Tangent.ArriveTangentWeight, Tangent.LeaveTangentWeight);
-	}
-	return Out;
+	FRichCurveKey Rich;
+	Rich.InterpMode = Key.InterpMode;
+	Rich.TangentMode = Key.TangentMode;
+	Rich.ArriveTangent = Key.Tangent.ArriveTangent;
+	Rich.LeaveTangent = Key.Tangent.LeaveTangent;
+	Rich.TangentWeightMode = Key.Tangent.TangentWeightMode;
+	Rich.ArriveTangentWeight = Key.Tangent.ArriveTangentWeight;
+	Rich.LeaveTangentWeight = Key.Tangent.LeaveTangentWeight;
+	return FClaireonCurveText::KeyText(Key.Value == 0 ? TEXT("0") : FString::Printf(TEXT("%.*g"), Digits, static_cast<double>(Key.Value)), Rich, RCTM_SmartAuto, TicksPerSecond);
 }
 
 template <typename ValueType>
 static bool ParseCurve(const FString& Text, ValueType& Out, double TicksPerSecond, FString& OutError)
 {
-	TArray<FString> Words;
-	Text.ParseIntoArrayWS(Words);
-	if (Words.IsEmpty() || !FClaireonSequenceScript::IsNumber(Words[0]))
+	FRichCurveKey Rich;
+	double Value = 0.0;
+	if (!FClaireonCurveText::ParseKey(Text, Value, Rich, RCTM_SmartAuto, OutError, TicksPerSecond))
 	{
-		OutError = FString::Printf(TEXT("value '%s' is not a number"), *Text);
 		return false;
 	}
-	Out = ValueType(FCString::Atod(*Words[0]));
-	Out.InterpMode = RCIM_Cubic;
-	Out.TangentMode = RCTM_SmartAuto;
-	const auto Number = [&Words](int32 Index) { return Words.IsValidIndex(Index) ? FCString::Atod(*Words[Index]) : 0.0; };
-	for (int32 Word = 1; Word < Words.Num(); ++Word)
-	{
-		const FString Mode = Words[Word].ToLower();
-		if (Mode == TEXT("linear") || Mode == TEXT("constant") || Mode == TEXT("none"))
-		{
-			Out.InterpMode = Mode == TEXT("linear") ? RCIM_Linear : Mode == TEXT("constant") ? RCIM_Constant : RCIM_None;
-			Out.TangentMode = RCTM_Auto;
-		}
-		else if (Mode == TEXT("auto"))
-		{
-			Out.TangentMode = RCTM_Auto;
-		}
-		else if (Mode == TEXT("user"))
-		{
-			Out.TangentMode = RCTM_User;
-			Out.Tangent.ArriveTangent = Out.Tangent.LeaveTangent = Number(++Word) / TicksPerSecond;
-		}
-		else if (Mode == TEXT("break"))
-		{
-			Out.TangentMode = RCTM_Break;
-			Out.Tangent.ArriveTangent = Number(++Word) / TicksPerSecond;
-			Out.Tangent.LeaveTangent = Number(++Word) / TicksPerSecond;
-		}
-		else if (Mode == TEXT("weight"))
-		{
-			const FString Side = Words.IsValidIndex(Word + 1) ? Words[Word + 1].ToLower() : FString();
-			Out.Tangent.TangentWeightMode = Side == TEXT("arrive") ? RCTWM_WeightedArrive : Side == TEXT("leave") ? RCTWM_WeightedLeave : RCTWM_WeightedBoth;
-			Out.Tangent.ArriveTangentWeight = Number(Word + 2);
-			Out.Tangent.LeaveTangentWeight = Number(Word + 3);
-			Word += 3;
-		}
-		else
-		{
-			OutError = FString::Printf(TEXT("value '%s': '%s' is not one of linear, constant, auto, user <slope>, break <in> <out>"), *Text, *Words[Word]);
-			return false;
-		}
-	}
+	Out = ValueType(Value);
+	Out.InterpMode = Rich.InterpMode;
+	Out.TangentMode = Rich.TangentMode;
+	Out.Tangent.ArriveTangent = Rich.ArriveTangent;
+	Out.Tangent.LeaveTangent = Rich.LeaveTangent;
+	Out.Tangent.TangentWeightMode = Rich.TangentWeightMode;
+	Out.Tangent.ArriveTangentWeight = Rich.ArriveTangentWeight;
+	Out.Tangent.LeaveTangentWeight = Rich.LeaveTangentWeight;
 	return true;
 }
 

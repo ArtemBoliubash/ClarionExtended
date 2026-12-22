@@ -28,7 +28,7 @@ The plugin is based on [Claireon 2.2.0](https://github.com/believer-oss/claireon
 - [What changed compared to Claireon](#what-changed-compared-to-claireon)
 - [Reading a graph: JSON vs text](#reading-a-graph-json-vs-text)
 - [Editing a graph in one call](#editing-a-graph-in-one-call)
-- [Other assets as text](#other-assets-as-text): Anim Blueprints, Behavior Trees, State Trees, Level Sequences, Niagara, PCG, MetaSounds, EQS queries, Sound Cues, widgets, materials and their instances, Data Assets, Blackboards, Enhanced Input, Data Tables and String Tables
+- [Other assets as text](#other-assets-as-text): Anim Blueprints, Behavior Trees, State Trees, Level Sequences, Niagara, PCG, MetaSounds, EQS queries, Sound Cues, widgets, materials and their instances, Data Assets, Blackboards, Enhanced Input, curves, Blend Spaces, Choosers, Proxy Tables, Data Tables and String Tables
 - [Blueprint search](#blueprint-search)
 - [Console commands](#console-commands)
 - [Tests](#tests)
@@ -139,7 +139,7 @@ Internal names are kept from Claireon: module `Claireon`, Python module `claireo
 
 ### Removed from Claireon
 
-The step by step tools that a text script replaces are gone, so an agent picks from 404 tools and not from 766, and there is one way to do an edit.
+The step by step tools that a text script replaces are gone, so an agent picks from 362 tools and not from 766, and there is one way to do an edit.
 
 | Removed | Use instead |
 |---|---|
@@ -148,8 +148,9 @@ The step by step tools that a text script replaces are gone, so an agent picks f
 | Node, state, transition and variable tools of Anim Blueprints | `animbp_get_text`, `animbp_apply_delta` |
 | Widget, animation, binding and view model tools of Widget Blueprints | `widgetbp_get_text`, `widgetbp_apply_delta` |
 | Row tools of Data Tables, all tools of Blackboards, Input Actions, Input Mapping Contexts, Sound Classes, Sound Mixes, attenuation and concurrency, `audio_inspect` | `uobject_get_text`, `uobject_apply_script`, `asset_create` for a new one |
+| The key tools of curve assets, all tools of Blend Spaces, Choosers, Proxy Tables and Proxy Assets | `uobject_get_text`, `uobject_apply_script`, `asset_create` for a new one |
 | The create tools of Data Assets, curves, PCG, MetaSounds, Choosers, Proxy Tables and Camera Assets | `asset_create` |
-| The duplicate tools of all kinds but `bp_duplicate`, `blend_space_delete` | `unreal.EditorAssetLibrary` |
+| The duplicate tools of all kinds but `bp_duplicate` | `unreal.EditorAssetLibrary` |
 | `audio_set_audio_property` | `level_set_actor_property` |
 | `widgetbp_export_widgets`, `widgetbp_import_widgets` | `widgetbp_get_text`, its text can be pasted |
 | Instructions about branches, pull requests and proposals | not about Unreal |
@@ -651,6 +652,51 @@ DefaultKeyMappings.Mappings[0].Modifiers[0].bX = False
 - `Map["Key"].Member = value` sets a value of a map, `del Map["Key"]` removes it.
 - A class name as a value makes an object inside the asset, its properties follow with their path.
 
+### Curves
+
+The same two tools. A key is `time: value`, then how it goes on to the next one (nothing for an automatic curve, `linear`, `constant`, `user 2`, `break -1 2`):
+
+```
+Keys = 0: 0 | 0.5: 1 linear | 2: 0 constant
+Infinity = Constant, Cycle
+```
+
+- A color or vector curve has `Keys.R`, `Keys.X` and so on, a Curve Table has `Keys.RowName`.
+- `Keys += 1: 0.5` adds a key or changes the one at that time, `del Keys[0.5]` removes it, `del Keys.RowName` removes a row of a table.
+
+### Blend Spaces
+
+```
+BlendParameters[0] = (DisplayName="Speed",Max=600,GridNum=4)
+SampleData += (Animation=/Game/Anims/Walk.Walk,SampleValue=(X=150))
+SampleData[0].SampleValue.X = 0
+```
+
+- `asset_create` takes the `skeleton` of a new one. A sample of another skeleton or two samples at one place are an error, nothing is changed then.
+
+### Choosers and Proxy Tables
+
+Columns, rows and nested tables of a Chooser are text too, a value goes under its row:
+
+```
+OutputObjectType = /Script/Engine.AnimSequenceBase
+column Speed = FloatRange <- CharacterMovement.MaxWalkSpeed
+column bIsCrouched = Bool <- bIsCrouched
+row 0 = /Game/Anims/Walk.Walk
+  Speed = 0..300
+row 1 = table Crouched
+  bIsCrouched = true
+fallback = /Game/Anims/Idle.Idle
+table Crouched
+column Speed = FloatRange <- CharacterMovement.MaxWalkSpeed
+row 0 = /Game/Anims/CrouchWalk.CrouchWalk
+```
+
+- `row = ...` adds a row, `row at 0 = ...` puts it first, `row 3 at 0` moves one, `del row 3` removes one. Row numbers are those that were read, whatever the script did before.
+- `table Name` switches to a nested table and makes a new one, `table` alone goes back to the main one.
+- A binding is checked: the property has to be there and fit the type of the column.
+- A Proxy Table has its entries as plain values: `Entries[0].Proxy = ...`, `Entries[0].ValueStruct = /Script/Chooser.AssetChooser(Asset=...)`.
+
 ### Data Tables and String Tables
 
 The same two tools, a Data Table has its rows and a String Table its strings as text:
@@ -711,7 +757,7 @@ The parts added by Clarion Extended have their own automation tests. They take a
 claireon.test_run(testFilter="ClarionExtended.Script", immediate=True)
 ```
 
-The groups are `Script`, `Read`, `Layout`, `Tools`, `AnimBlueprint`, `BehaviorTree`, `EQS`, `Material`, `MetaSound`, `Niagara`, `PCG`, `Sequence`, `SoundCue`, `StateTree` and `Widget`. `claireon.test_run(testFilter="ClarionExtended")` runs all of them in the background, `test_poll` tells how it goes.
+The groups are `Script`, `Read`, `Layout`, `Tools`, `AnimBlueprint`, `BehaviorTree`, `BlendSpace`, `Chooser`, `Curve`, `EQS`, `Material`, `MetaSound`, `Niagara`, `PCG`, `Sequence`, `SoundCue`, `StateTree` and `Widget`. `claireon.test_run(testFilter="ClarionExtended")` runs all of them in the background, `test_poll` tells how it goes.
 
 They also show up in the Session Frontend under `ClarionExtended`.
 

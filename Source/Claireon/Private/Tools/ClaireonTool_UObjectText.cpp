@@ -3,13 +3,19 @@
 
 #include "Tools/ClaireonTool_UObjectText.h"
 #include "Tools/ClaireonAssetUtils.h"
+#include "Tools/ClaireonChooserText.h"
+#include "Tools/ClaireonCurveText.h"
 #include "Tools/ClaireonPropertyText.h"
 #include "Tools/ClaireonTableText.h"
 #include "Tools/ClaireonTool_ApplyBlueprintDelta.h"
 #include "Tools/FToolSchemaBuilder.h"
+#include "Animation/BlendSpace.h"
 #include "BehaviorTree/BlackboardData.h"
+#include "Chooser.h"
+#include "Curves/CurveBase.h"
 #include "EdGraph/EdGraph.h"
 #include "Engine/Blueprint.h"
+#include "Engine/CurveTable.h"
 #include "Internationalization/StringTable.h"
 #include "ScopedTransaction.h"
 #include "Sound/SoundClass.h"
@@ -17,8 +23,9 @@
 FString ClaireonTool_UObjectGetText::GetDescription() const
 {
 	return TEXT("Read a Data Asset or another asset without a graph (Blackboard, Input Action, Input Mapping Context, Sound Class, "
-				"Sound Mix, attenuation, concurrency) as 'Name = value' lines, only what differs from the "
-				"class defaults. A Data Table prints as 'row Name' blocks, a String Table as 'Key = \"text\"' lines. "
+				"Sound Mix, attenuation, concurrency, Blend Space, Proxy Table) as 'Name = value' lines, only what differs from the "
+				"class defaults. A Data Table prints as 'row Name' blocks, a String Table as 'Key = \"text\"' lines, "
+				"a curve or Curve Table as 'Keys.Name = time: value linear | time: value', a Chooser Table as 'column', 'row' and 'fallback' blocks. "
 				"The same lines are the script of uobject_apply_script. Stateless / read-only / non-session.");
 }
 
@@ -26,7 +33,7 @@ TSharedPtr<FJsonObject> ClaireonTool_UObjectGetText::GetInputSchema() const
 {
 	FToolSchemaBuilder S;
 	S.AddString(TEXT("asset_path"), TEXT("Asset path"), true);
-	S.AddString(TEXT("filter"), TEXT("Tables only: rows or strings that have this text"));
+	S.AddString(TEXT("filter"), TEXT("Tables only: rows, strings or curves that have this text"));
 	return S.Build();
 }
 
@@ -40,7 +47,9 @@ IClaireonTool::FToolResult ClaireonTool_UObjectGetText::Execute(const TSharedPtr
 	}
 	FString Filter;
 	Arguments->TryGetStringField(TEXT("filter"), Filter);
-	FString Text = FClaireonTableText::IsTable(Asset) ? FClaireonTableText::Write(Asset, Filter) : FClaireonPropertyText::Write(Asset, FString());
+	const UChooserTable* Chooser = Cast<UChooserTable>(Asset);
+	FString Text = FClaireonTableText::IsTable(Asset) ? FClaireonTableText::Write(Asset, Filter) : Chooser ? FClaireonChooserText::Write(Chooser, Filter) : FClaireonPropertyText::Write(Asset, FString());
+	Text += FClaireonCurveText::HasCurves(Asset) ? FClaireonCurveText::Write(Asset, Filter) : FString();
 	const UBlackboardData* Blackboard = Cast<UBlackboardData>(Asset);
 	for (const FBlackboardEntry& Key : Blackboard ? Blackboard->ParentKeys : TArray<FBlackboardEntry>())
 	{
@@ -62,6 +71,8 @@ FString ClaireonTool_UObjectApplyScript::GetDescription() const
 	return TEXT("Set many properties of a Data Asset or another asset without a graph in one call. Script lines: "
 				"'Name = value', 'Struct.Member = value', 'Items[2].Name = value' (one past the end adds an element), 'Items[2].Object = Class', 'Items += value', 'del Items[2]', '# comment'. "
 				"Data Table: 'row Name' adds or opens a row for the lines below it, 'del row Name'. String Table: 'Key = \"text\"', 'del Key'. "
+				"Curves: 'Keys.X = 0: 1 | 2: 5 linear', 'Keys.X += 3: 4', 'del Keys.X[3]', without '.X' when there is one curve. "
+				"Chooser: 'column Speed = FloatRange <- Movement.Speed', 'row = /Game/Anim' and below it 'Speed = 0..100', 'row 2 at 0', 'del row 3', 'table Name' for a nested one. "
 				"An 'asset /Game/A /Game/B' line gives the lines below it to those assets. All lines are tried on copies first, "
 				"so an error changes nothing. uobject_get_text reads the same form. Immediate, non-session.");
 }
@@ -128,7 +139,7 @@ bool ClaireonTool_UObjectApplyScript::Parse(const FString& AssetPath, const FStr
 		bool bTable = false;
 		for (int32 Part = First; Part < OutParts.Num(); ++Part)
 		{
-			bTable |= FClaireonTableText::IsTable(OutParts[Part].Asset);
+			bTable |= FClaireonTableText::IsTable(OutParts[Part].Asset) || OutParts[Part].Asset->IsA<UChooserTable>();
 		}
 		if (!bTable && !Line.StartsWith(TEXT("del ")) && !FClaireonPropertyText::IsAssignment(Line))
 		{
@@ -148,21 +159,64 @@ bool ClaireonTool_UObjectApplyScript::Parse(const FString& AssetPath, const FStr
 	return true;
 }
 
+bool ClaireonTool_UObjectApplyScript::CheckSamples(UBlendSpace* BlendSpace, FString& OutError)
+{
+	const TArray<FBlendSample> Before = BlendSpace->GetBlendSamples();
+	for (int32 Index = 0; Index < Before.Num(); ++Index)
+	{
+		const UAnimSequence* Animation = Before[Index].Animation;
+		if (Animation && !BlendSpace->GetSkeleton()->IsCompatibleForEditor(Animation->GetSkeleton()))
+		{
+			OutError = FString::Printf(TEXT("SampleData[%d]: %s is of another skeleton"), Index, *Animation->GetName());
+			return false;
+		}
+	}
+	BlendSpace->ValidateSampleData();
+	BlendSpace->ResampleData();
+	if (BlendSpace->GetBlendSamples().Num() != Before.Num())
+	{
+		OutError = TEXT("SampleData has two samples at one place");
+		return false;
+	}
+	return true;
+}
+
 bool ClaireonTool_UObjectApplyScript::RunLines(UObject* Object, const FPart& Part, const bool bCheckOnly, FString& OutError)
 {
 	if (FClaireonTableText::IsTable(Object))
 	{
 		return FClaireonTableText::Run(Object, Part.Lines, bCheckOnly, OutError);
 	}
+	if (UChooserTable* Chooser = Cast<UChooserTable>(Object))
+	{
+		return FClaireonChooserText::Run(Chooser, Part.Lines, OutError);
+	}
 	USoundClass* SoundClass = Cast<USoundClass>(Object);
+	UBlendSpace* BlendSpace = Cast<UBlendSpace>(Object);
+	const bool bCurves = FClaireonCurveText::HasCurves(Object);
 	for (const TPair<int32, FString>& Line : Part.Lines)
 	{
 		// A copy of a Sound Class that hears of a change would take the real children
-		if (!FClaireonPropertyText::Apply(Object, Line.Value, OutError, !SoundClass || !bCheckOnly))
+		const bool bOk = bCurves && FClaireonCurveText::IsCurveLine(Line.Value) ? FClaireonCurveText::Run(Object, Line.Value, OutError)
+			: FClaireonPropertyText::Apply(Object, Line.Value, OutError, !SoundClass || !bCheckOnly);
+		if (!bOk)
 		{
 			OutError = FString::Printf(TEXT("script line %d: %s: %s"), Line.Key, *Part.Asset->GetName(), *OutError);
 			return false;
 		}
+	}
+	if (bCurves)
+	{
+		Object->PostEditChange();
+		if (const UCurveTable* Table = Cast<UCurveTable>(Object))
+		{
+			const_cast<UCurveTable*>(Table)->OnCurveTableChanged().Broadcast();
+		}
+	}
+	if (BlendSpace && !CheckSamples(BlendSpace, OutError))
+	{
+		OutError = Part.Asset->GetName() + TEXT(": ") + OutError;
+		return false;
 	}
 	for (USoundClass* Child : SoundClass && !bCheckOnly ? SoundClass->ChildClasses : TArray<TObjectPtr<USoundClass>>())
 	{
@@ -241,20 +295,28 @@ IClaireonTool::FToolResult ClaireonTool_UObjectApplyScript::Execute(const TShare
 		return MakeSuccessResult(MakeShared<FJsonObject>(), TEXT("dry run ok: ") + Status);
 	}
 
-	const FScopedTransaction Transaction(NSLOCTEXT("Claireon", "ApplyScript", "[Claireon] Apply Script"));
-	for (const FPart& Part : Parts)
 	{
-		Part.Asset->Modify();
-		if (!RunLines(Part.Asset, Part, false, Error))
+		// Proxy tables build their runtime data when it ends, before the save
+		const FScopedTransaction Transaction(NSLOCTEXT("Claireon", "ApplyScript", "[Claireon] Apply Script"));
+		for (const FPart& Part : Parts)
 		{
-			return MakeErrorResult(ClaireonTool_ApplyBlueprintDelta::WithCode(Error));
+			Part.Asset->Modify();
+			if (!RunLines(Part.Asset, Part, false, Error))
+			{
+				return MakeErrorResult(ClaireonTool_ApplyBlueprintDelta::WithCode(Error));
+			}
+			Part.Asset->MarkPackageDirty();
 		}
-		Part.Asset->MarkPackageDirty();
 	}
 	Status = TEXT("set ") + Status;
 	bool bSaved = bSave;
 	for (const TPair<UObject*, UObject*>& Pair : Copies)
 	{
+		if (Pair.Key->IsA<UChooserTable>() || Pair.Key->IsA<UBlendSpace>() || FClaireonCurveText::HasCurves(Pair.Key))
+		{
+			// Their editors do not see changes made from outside
+			ClaireonAssetUtils::RefreshAssetEditorIfOpen(Pair.Key);
+		}
 		if (bSave && !ClaireonAssetUtils::SaveAsset(Pair.Key, Error))
 		{
 			bSaved = false;

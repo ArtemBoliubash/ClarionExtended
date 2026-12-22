@@ -32,6 +32,8 @@ public:
 	static bool ParseBagType(const FString& Text, FName Name, FPropertyBagPropertyDesc& Out, FString& OutError);
 
 private:
+	/** An editable member that differs from Default, every element of a fixed array on its own */
+	static void WriteMember(const FProperty* Property, const FString& Path, const void* Container, const void* Default, const UObject* Owner, const FString& Indent, FString& Out);
 	static void WriteProperty(const FProperty* Property, const FString& Path, const void* Value, const void* Default, const UObject* Owner, const FString& Indent, FString& Out);
 	/** The members of a struct value, each with its path */
 	static void WriteMembers(const FStructProperty* Property, const FString& Path, const void* Value, const void* Default, const UObject* Owner, const FString& Indent, FString& Out);
