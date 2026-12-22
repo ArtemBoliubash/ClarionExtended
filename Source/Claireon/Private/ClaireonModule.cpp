@@ -258,17 +258,6 @@
 #include "Tools/ClaireonMetaSoundTool_GetText.h"
 #include "Tools/ClaireonMetaSoundTool_ListAvailableInterfaces.h"
 #if WITH_GAMEPLAY_CAMERAS
-#include "Tools/ClaireonCameraAssetTool_Save.h"
-#include "Tools/ClaireonCameraAssetTool_Compile.h"
-#include "Tools/ClaireonCameraAssetTool_ListRigs.h"
-#include "Tools/ClaireonCameraAssetTool_AddRig.h"
-#include "Tools/ClaireonCameraAssetTool_ListNodes.h"
-#include "Tools/ClaireonCameraAssetTool_ListNodeClasses.h"
-#include "Tools/ClaireonCameraAssetTool_AddNode.h"
-#include "Tools/ClaireonCameraAssetTool_RemoveNode.h"
-#include "Tools/ClaireonCameraAssetTool_MoveNode.h"
-#include "Tools/ClaireonCameraAssetTool_GetNodeProperty.h"
-#include "Tools/ClaireonCameraAssetTool_SetNodeProperty.h"
 #endif // WITH_GAMEPLAY_CAMERAS
 #include "Tools/ClaireonTool_AssetExists.h"
 #include "Tools/ClaireonDeveloperSettingsTool_Get.h"
@@ -312,11 +301,6 @@
 #include "Tools/ClaireonAnimTools_DataOps.h"
 
 // Skeleton MCP tools
-#include "Tools/ClaireonSkeletonTools_Inspect.h"
-#include "Tools/ClaireonSkeletonTools_VirtualBones.h"
-#include "Tools/ClaireonSkeletonTools_Sockets.h"
-#include "Tools/ClaireonSkeletonTools_Metadata.h"
-#include "Tools/ClaireonSkeletonTools_BlendProfiles.h"
 
 // Session management MCP tools
 #include "Tools/ClaireonTool_ListSessions.h"
@@ -330,35 +314,11 @@
 #include "Tools/ClaireonPCGGraphTool_InspectData.h"
 
 // Landscape and foliage MCP tools
-#include "Tools/ClaireonTool_LandscapeInspect.h"
-#include "Tools/ClaireonTool_LandscapeImport.h"
-#include "Tools/ClaireonLandscapeTool_ImportHeightmap.h"
-#include "Tools/ClaireonLandscapeTool_ImportWeightmap.h"
+#include "Tools/ClaireonTool_LandscapeText.h"
 
 // Landscape editing (decomposed -- one tool per operation)
-#include "Tools/ClaireonLandscapeTool_Open.h"
-#include "Tools/ClaireonLandscapeTool_Create.h"
-#include "Tools/ClaireonLandscapeTool_Close.h"
-#include "Tools/ClaireonLandscapeTool_Status.h"
-#include "Tools/ClaireonLandscapeTool_Sculpt.h"
-#include "Tools/ClaireonLandscapeTool_PaintLayer.h"
-#include "Tools/ClaireonLandscapeTool_PunchHole.h"
-#include "Tools/ClaireonLandscapeTool_SetMaterial.h"
-#include "Tools/ClaireonLandscapeTool_AddLayer.h"
-#include "Tools/ClaireonLandscapeTool_Save.h"
 
 // Landscape spline editing (decomposed -- one tool per operation)
-#include "Tools/ClaireonLandscapeSplineTool_Open.h"
-#include "Tools/ClaireonLandscapeSplineTool_Close.h"
-#include "Tools/ClaireonLandscapeSplineTool_Status.h"
-#include "Tools/ClaireonLandscapeSplineTool_AddControlPoint.h"
-#include "Tools/ClaireonLandscapeSplineTool_RemoveControlPoint.h"
-#include "Tools/ClaireonLandscapeSplineTool_SetControlPoint.h"
-#include "Tools/ClaireonLandscapeSplineTool_AddSegment.h"
-#include "Tools/ClaireonLandscapeSplineTool_RemoveSegment.h"
-#include "Tools/ClaireonLandscapeSplineTool_SetSegmentProperty.h"
-#include "Tools/ClaireonLandscapeSplineTool_ApplyToLandscape.h"
-#include "Tools/ClaireonLandscapeSplineTool_Save.h"
 
 // Foliage editing (decomposed -- one tool per operation)
 #include "Tools/ClaireonFoliageTool_Open.h"
@@ -1139,32 +1099,6 @@ TArray<TSharedPtr<IClaireonTool>> FClaireonBuiltinToolProvider::GetTools() const
 	Tools.Add(MakeShared<ClaireonAnimTool_SetProperty>());
 	// Blend Space / Aim Offset tools
 	// Skeleton MCP tools (stateless; operate on USkeleton assets)
-	Tools.Add(MakeShared<ClaireonSkeletonTool_Inspect>());
-	Tools.Add(MakeShared<ClaireonSkeletonTool_AddVirtualBone>());
-	Tools.Add(MakeShared<ClaireonSkeletonTool_RemoveVirtualBones>());
-	Tools.Add(MakeShared<ClaireonSkeletonTool_RenameVirtualBone>());
-	Tools.Add(MakeShared<ClaireonSkeletonTool_AddSocket>());
-	Tools.Add(MakeShared<ClaireonSkeletonTool_RemoveSocket>());
-	Tools.Add(MakeShared<ClaireonSkeletonTool_RenameSocket>());
-	Tools.Add(MakeShared<ClaireonSkeletonTool_ModifySocket>());
-	Tools.Add(MakeShared<ClaireonSkeletonTool_AddAnimationNotify>());
-	Tools.Add(MakeShared<ClaireonSkeletonTool_RemoveAnimationNotify>());
-	Tools.Add(MakeShared<ClaireonSkeletonTool_RenameAnimationNotify>());
-	Tools.Add(MakeShared<ClaireonSkeletonTool_AddCurveMetadata>());
-	Tools.Add(MakeShared<ClaireonSkeletonTool_RemoveCurveMetadata>());
-	Tools.Add(MakeShared<ClaireonSkeletonTool_RenameCurveMetadata>());
-	Tools.Add(MakeShared<ClaireonSkeletonTool_SetCurveMetadataFlags>());
-	Tools.Add(MakeShared<ClaireonSkeletonTool_AddBlendProfile>());
-	Tools.Add(MakeShared<ClaireonSkeletonTool_RemoveBlendProfile>());
-	Tools.Add(MakeShared<ClaireonSkeletonTool_RenameBlendProfile>());
-	Tools.Add(MakeShared<ClaireonSkeletonTool_SetBlendProfileMode>());
-	Tools.Add(MakeShared<ClaireonSkeletonTool_SetBlendProfileBoneScale>());
-	Tools.Add(MakeShared<ClaireonSkeletonTool_ClearBlendProfileBoneScale>());
-	Tools.Add(MakeShared<ClaireonSkeletonTool_AddBlendMask>());
-	Tools.Add(MakeShared<ClaireonSkeletonTool_RenameBlendMask>());
-	Tools.Add(MakeShared<ClaireonSkeletonTool_SetBlendMaskBoneWeight>());
-	Tools.Add(MakeShared<ClaireonSkeletonTool_ClearBlendMaskBoneWeight>());
-	Tools.Add(MakeShared<ClaireonSkeletonTool_RemoveBlendMask>()); // Intentional stub — always errors (engine bug)
 	Tools.Add(MakeShared<ClaireonTool_BlueprintCompileBatch>());
 	Tools.Add(MakeShared<ClaireonTool_BlueprintDuplicate>());
 	Tools.Add(MakeShared<ClaireonTool_BlueprintGetGeneratedClass>());
@@ -1248,17 +1182,6 @@ TArray<TSharedPtr<IClaireonTool>> FClaireonBuiltinToolProvider::GetTools() const
 	// Stateless discoverability + session-recovery tools
 	Tools.Add(MakeShared<FClaireonMetaSoundTool_ListAvailableInterfaces>());
 #if WITH_GAMEPLAY_CAMERAS
-	Tools.Add(MakeShared<FClaireonCameraAssetTool_Save>());
-	Tools.Add(MakeShared<FClaireonCameraAssetTool_Compile>());
-	Tools.Add(MakeShared<FClaireonCameraAssetTool_ListRigs>());
-	Tools.Add(MakeShared<FClaireonCameraAssetTool_AddRig>());
-	Tools.Add(MakeShared<FClaireonCameraAssetTool_ListNodes>());
-	Tools.Add(MakeShared<FClaireonCameraAssetTool_ListNodeClasses>());
-	Tools.Add(MakeShared<FClaireonCameraAssetTool_AddNode>());
-	Tools.Add(MakeShared<FClaireonCameraAssetTool_RemoveNode>());
-	Tools.Add(MakeShared<FClaireonCameraAssetTool_MoveNode>());
-	Tools.Add(MakeShared<FClaireonCameraAssetTool_GetNodeProperty>());
-	Tools.Add(MakeShared<FClaireonCameraAssetTool_SetNodeProperty>());
 #endif // WITH_GAMEPLAY_CAMERAS
 	Tools.Add(MakeShared<ClaireonTool_AssetExists>());
 	Tools.Add(MakeShared<FClaireonDeveloperSettingsTool_Get>());
@@ -1270,35 +1193,12 @@ TArray<TSharedPtr<IClaireonTool>> FClaireonBuiltinToolProvider::GetTools() const
 	Tools.Add(MakeShared<ClaireonPCGGraphTool_InspectData>());
 
 	// Landscape and foliage MCP tools
-	Tools.Add(MakeShared<ClaireonTool_LandscapeInspect>());
-	Tools.Add(MakeShared<ClaireonTool_LandscapeImport>()); // DEPRECATED: dispatch stub, see per-type tools below
-	Tools.Add(MakeShared<ClaireonLandscapeTool_ImportHeightmap>());
-	Tools.Add(MakeShared<ClaireonLandscapeTool_ImportWeightmap>());
+	Tools.Add(MakeShared<ClaireonTool_LandscapeGetText>());
+	Tools.Add(MakeShared<ClaireonTool_LandscapeApplyScript>());
 
 	// Landscape editing (decomposed -- one tool per operation)
-	Tools.Add(MakeShared<ClaireonLandscapeTool_Open>());
-	Tools.Add(MakeShared<ClaireonLandscapeTool_Create>());
-	Tools.Add(MakeShared<ClaireonLandscapeTool_Close>());
-	Tools.Add(MakeShared<ClaireonLandscapeTool_Status>());
-	Tools.Add(MakeShared<ClaireonLandscapeTool_Sculpt>());
-	Tools.Add(MakeShared<ClaireonLandscapeTool_PaintLayer>());
-	Tools.Add(MakeShared<ClaireonLandscapeTool_PunchHole>());
-	Tools.Add(MakeShared<ClaireonLandscapeTool_SetMaterial>());
-	Tools.Add(MakeShared<ClaireonLandscapeTool_AddLayer>());
-	Tools.Add(MakeShared<ClaireonLandscapeTool_Save>());
 
 	// Landscape spline editing (decomposed -- one tool per operation)
-	Tools.Add(MakeShared<ClaireonLandscapeSplineTool_Open>());
-	Tools.Add(MakeShared<ClaireonLandscapeSplineTool_Close>());
-	Tools.Add(MakeShared<ClaireonLandscapeSplineTool_Status>());
-	Tools.Add(MakeShared<ClaireonLandscapeSplineTool_AddControlPoint>());
-	Tools.Add(MakeShared<ClaireonLandscapeSplineTool_RemoveControlPoint>());
-	Tools.Add(MakeShared<ClaireonLandscapeSplineTool_SetControlPoint>());
-	Tools.Add(MakeShared<ClaireonLandscapeSplineTool_AddSegment>());
-	Tools.Add(MakeShared<ClaireonLandscapeSplineTool_RemoveSegment>());
-	Tools.Add(MakeShared<ClaireonLandscapeSplineTool_SetSegmentProperty>());
-	Tools.Add(MakeShared<ClaireonLandscapeSplineTool_ApplyToLandscape>());
-	Tools.Add(MakeShared<ClaireonLandscapeSplineTool_Save>());
 
 	// Foliage editing (decomposed -- one tool per operation)
 	Tools.Add(MakeShared<ClaireonFoliageTool_Open>());

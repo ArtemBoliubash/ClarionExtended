@@ -3,7 +3,6 @@
 
 #include "Tools/ClaireonFoliageTool_Open.h"
 #include "Tools/FToolSchemaBuilder.h"
-#include "Tools/ClaireonLandscapeHelpers.h"
 #include "ClaireonSessionManager.h"
 #include "ClaireonLog.h"
 #include "Editor.h"
@@ -41,11 +40,10 @@ FToolResult ClaireonFoliageTool_Open::Execute(const TSharedPtr<FJsonObject>& Arg
 
 	EnsureDelegateRegistered();
 
-	FString Error;
-	AInstancedFoliageActor* IFA = ClaireonLandscapeHelpers::GetOrCreateFoliageActor(World, Error);
+	AInstancedFoliageActor* IFA = AInstancedFoliageActor::Get(World, true);
 	if (!IsValid(IFA))
 	{
-		return MakeErrorResult(Error);
+		return MakeErrorResult(TEXT("Failed to create the foliage actor"));
 	}
 
 	const FString LevelPath = World->PersistentLevel->GetPathName();

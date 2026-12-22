@@ -3,20 +3,25 @@
 
 #include "Tools/ClaireonTool_UObjectText.h"
 #include "Tools/ClaireonAssetUtils.h"
+#include "Tools/ClaireonCameraText.h"
 #include "Tools/ClaireonChooserText.h"
 #include "Tools/ClaireonCurveText.h"
 #include "Tools/ClaireonPropertyText.h"
+#include "Tools/ClaireonSkeletonText.h"
 #include "Tools/ClaireonTableText.h"
 #include "Tools/ClaireonTool_ApplyBlueprintDelta.h"
 #include "Tools/FToolSchemaBuilder.h"
 #include "Animation/BlendSpace.h"
+#include "Animation/Skeleton.h"
 #include "BehaviorTree/BlackboardData.h"
 #include "Chooser.h"
 #include "Curves/CurveBase.h"
 #include "EdGraph/EdGraph.h"
 #include "Engine/Blueprint.h"
 #include "Engine/CurveTable.h"
+#include "Editor.h"
 #include "Internationalization/StringTable.h"
+#include "Misc/ScopeExit.h"
 #include "ScopedTransaction.h"
 #include "Sound/SoundClass.h"
 
@@ -25,7 +30,9 @@ FString ClaireonTool_UObjectGetText::GetDescription() const
 	return TEXT("Read a Data Asset or another asset without a graph (Blackboard, Input Action, Input Mapping Context, Sound Class, "
 				"Sound Mix, attenuation, concurrency, Blend Space, Proxy Table) as 'Name = value' lines, only what differs from the "
 				"class defaults. A Data Table prints as 'row Name' blocks, a String Table as 'Key = \"text\"' lines, "
-				"a curve or Curve Table as 'Keys.Name = time: value linear | time: value', a Chooser Table as 'column', 'row' and 'fallback' blocks. "
+				"a curve or Curve Table as 'Keys.Name = time: value linear | time: value', a Chooser Table as 'column', 'row' and 'fallback' blocks, "
+				"a Skeleton as 'socket', 'virtual bone', 'curve', 'notify', 'slot', 'profile' and 'retarget' lines, "
+				"a Camera Rig as 'RootNode.Children[0] = BoomArmCameraNode' and 'param' lines. "
 				"The same lines are the script of uobject_apply_script. Stateless / read-only / non-session.");
 }
 
@@ -33,7 +40,7 @@ TSharedPtr<FJsonObject> ClaireonTool_UObjectGetText::GetInputSchema() const
 {
 	FToolSchemaBuilder S;
 	S.AddString(TEXT("asset_path"), TEXT("Asset path"), true);
-	S.AddString(TEXT("filter"), TEXT("Tables only: rows, strings or curves that have this text"));
+	S.AddString(TEXT("filter"), TEXT("Tables and Skeletons: only rows, strings, curves or lines with this text. 'bone' lists the bones of a Skeleton"));
 	return S.Build();
 }
 
@@ -48,7 +55,12 @@ IClaireonTool::FToolResult ClaireonTool_UObjectGetText::Execute(const TSharedPtr
 	FString Filter;
 	Arguments->TryGetStringField(TEXT("filter"), Filter);
 	const UChooserTable* Chooser = Cast<UChooserTable>(Asset);
-	FString Text = FClaireonTableText::IsTable(Asset) ? FClaireonTableText::Write(Asset, Filter) : Chooser ? FClaireonChooserText::Write(Chooser, Filter) : FClaireonPropertyText::Write(Asset, FString());
+	const USkeleton* Skeleton = Cast<USkeleton>(Asset);
+	FString Text = FClaireonTableText::IsTable(Asset) ? FClaireonTableText::Write(Asset, Filter)
+		: Chooser ? FClaireonChooserText::Write(Chooser, Filter)
+		: Skeleton ? FClaireonSkeletonText::Write(Skeleton, Filter)
+		: FClaireonPropertyText::Write(Asset, FString());
+	Text += FClaireonCameraText::IsCamera(Asset) ? FClaireonCameraText::WriteParameters(Asset) : FString();
 	Text += FClaireonCurveText::HasCurves(Asset) ? FClaireonCurveText::Write(Asset, Filter) : FString();
 	const UBlackboardData* Blackboard = Cast<UBlackboardData>(Asset);
 	for (const FBlackboardEntry& Key : Blackboard ? Blackboard->ParentKeys : TArray<FBlackboardEntry>())
@@ -69,10 +81,14 @@ IClaireonTool::FToolResult ClaireonTool_UObjectGetText::Execute(const TSharedPtr
 FString ClaireonTool_UObjectApplyScript::GetDescription() const
 {
 	return TEXT("Set many properties of a Data Asset or another asset without a graph in one call. Script lines: "
-				"'Name = value', 'Struct.Member = value', 'Items[2].Name = value' (one past the end adds an element), 'Items[2].Object = Class', 'Items += value', 'del Items[2]', '# comment'. "
+				"'Name = value', 'Struct.Member = value', 'Items[2].Name = value' (one past the end adds an element), 'Items[2].Object = Class', 'Items += value', 'del Items[2]', 'move Items[2] to 0', '# comment'. "
 				"Data Table: 'row Name' adds or opens a row for the lines below it, 'del row Name'. String Table: 'Key = \"text\"', 'del Key'. "
 				"Curves: 'Keys.X = 0: 1 | 2: 5 linear', 'Keys.X += 3: 4', 'del Keys.X[3]', without '.X' when there is one curve. "
 				"Chooser: 'column Speed = FloatRange <- Movement.Speed', 'row = /Game/Anim' and below it 'Speed = 0..100', 'row 2 at 0', 'del row 3', 'table Name' for a nested one. "
+				"Skeleton: 'socket Name = bone' and below it 'RelativeLocation = (X=1,Y=0,Z=0)', 'virtual bone VB a = source -> target', "
+				"'curve Name = morph, material, lod 2, bone jaw', 'notify Name', 'slot Name = Group', 'retarget pelvis = Skeleton children', "
+				"'profile Name = WeightFactor' and below it 'spine_01 = 0.5 children', 'rename socket A = B', 'del curve Name'. "
+				"Camera Rig: 'RootNode = ArrayCameraNode', 'RootNode.Children += OffsetCameraNode', 'param Name = RootNode.Children[0].Property'. "
 				"An 'asset /Game/A /Game/B' line gives the lines below it to those assets. All lines are tried on copies first, "
 				"so an error changes nothing. uobject_get_text reads the same form. Immediate, non-session.");
 }
@@ -139,9 +155,9 @@ bool ClaireonTool_UObjectApplyScript::Parse(const FString& AssetPath, const FStr
 		bool bTable = false;
 		for (int32 Part = First; Part < OutParts.Num(); ++Part)
 		{
-			bTable |= FClaireonTableText::IsTable(OutParts[Part].Asset) || OutParts[Part].Asset->IsA<UChooserTable>();
+			bTable |= FClaireonTableText::IsTable(OutParts[Part].Asset) || OutParts[Part].Asset->IsA<UChooserTable>() || OutParts[Part].Asset->IsA<USkeleton>();
 		}
-		if (!bTable && !Line.StartsWith(TEXT("del ")) && !FClaireonPropertyText::IsAssignment(Line))
+		if (!bTable && !Line.StartsWith(TEXT("del ")) && !Line.StartsWith(TEXT("move ")) && !FClaireonPropertyText::IsAssignment(Line))
 		{
 			OutError = FString::Printf(TEXT("script line %d: '%s' is not 'Name = value', 'Items += value' or 'del Items[2]'"), Index + 1, *Line);
 			return false;
@@ -191,6 +207,12 @@ bool ClaireonTool_UObjectApplyScript::RunLines(UObject* Object, const FPart& Par
 	{
 		return FClaireonChooserText::Run(Chooser, Part.Lines, OutError);
 	}
+	if (USkeleton* Skeleton = Cast<USkeleton>(Object))
+	{
+		return FClaireonSkeletonText::Run(Skeleton, Part.Lines, OutError);
+	}
+	const bool bCamera = FClaireonCameraText::IsCamera(Object);
+	const TMap<UObject*, FString> Nodes = bCamera ? FClaireonCameraText::Collect(Object) : TMap<UObject*, FString>();
 	USoundClass* SoundClass = Cast<USoundClass>(Object);
 	UBlendSpace* BlendSpace = Cast<UBlendSpace>(Object);
 	const bool bCurves = FClaireonCurveText::HasCurves(Object);
@@ -198,6 +220,7 @@ bool ClaireonTool_UObjectApplyScript::RunLines(UObject* Object, const FPart& Par
 	{
 		// A copy of a Sound Class that hears of a change would take the real children
 		const bool bOk = bCurves && FClaireonCurveText::IsCurveLine(Line.Value) ? FClaireonCurveText::Run(Object, Line.Value, OutError)
+			: bCamera && FClaireonCameraText::IsParameterLine(Line.Value) ? FClaireonCameraText::RunParameterLine(Object, Line.Value, OutError)
 			: FClaireonPropertyText::Apply(Object, Line.Value, OutError, !SoundClass || !bCheckOnly);
 		if (!bOk)
 		{
@@ -212,6 +235,10 @@ bool ClaireonTool_UObjectApplyScript::RunLines(UObject* Object, const FPart& Par
 		{
 			const_cast<UCurveTable*>(Table)->OnCurveTableChanged().Broadcast();
 		}
+	}
+	if (bCamera)
+	{
+		FClaireonCameraText::UpdateGraphs(Object, Nodes);
 	}
 	if (BlendSpace && !CheckSamples(BlendSpace, OutError))
 	{
@@ -269,25 +296,36 @@ IClaireonTool::FToolResult ClaireonTool_UObjectApplyScript::Execute(const TShare
 	// A second part of the same asset can need what the first one makes, so copies are kept
 	TMap<UObject*, UObject*> Copies;
 	int32 Count = 0;
-	for (const FPart& Part : Parts)
 	{
-		UObject*& Copy = Copies.FindOrAdd(Part.Asset);
-		if (!Copy)
+		// The engine starts undo steps in some calls, those of the copies go away with this one
+		const TUniquePtr<FScopedTransaction> Check = GEditor->IsTransactionActive() ? nullptr : MakeUnique<FScopedTransaction>(NSLOCTEXT("Claireon", "CheckScript", "[Claireon] Check Script"));
+		ON_SCOPE_EXIT
 		{
-			// A String Table checks its lines without a copy
-			Copy = Part.Asset;
-			if (!Part.Asset->IsA<UStringTable>())
+			if (Check)
 			{
-				// The copy leaves no undo steps and goes away with the next garbage collection
-				Copy = DuplicateObject<UObject>(Part.Asset, GetTransientPackage());
-				Copy->ClearFlags(RF_Public | RF_Standalone | RF_Transactional);
+				Check->Cancel();
 			}
-		}
-		if (!RunLines(Copy, Part, true, Error))
+		};
+		for (const FPart& Part : Parts)
 		{
-			return MakeErrorResult(ClaireonTool_ApplyBlueprintDelta::WithCode(Error + TEXT(" (no asset was changed)")));
+			UObject*& Copy = Copies.FindOrAdd(Part.Asset);
+			if (!Copy)
+			{
+				// A String Table checks its lines without a copy
+				Copy = Part.Asset;
+				if (!Part.Asset->IsA<UStringTable>())
+				{
+					// The copy leaves no undo steps and goes away with the next garbage collection
+					Copy = DuplicateObject<UObject>(Part.Asset, GetTransientPackage());
+					Copy->ClearFlags(RF_Public | RF_Standalone | RF_Transactional);
+				}
+			}
+			if (!RunLines(Copy, Part, true, Error))
+			{
+				return MakeErrorResult(ClaireonTool_ApplyBlueprintDelta::WithCode(Error + TEXT(" (no asset was changed)")));
+			}
+			Count += Part.Lines.Num();
 		}
-		Count += Part.Lines.Num();
 	}
 	FString Status = FString::Printf(TEXT("%d value(s) in %d asset(s)"), Count, Copies.Num());
 	if (bDryRun)
@@ -307,12 +345,16 @@ IClaireonTool::FToolResult ClaireonTool_UObjectApplyScript::Execute(const TShare
 			}
 			Part.Asset->MarkPackageDirty();
 		}
+		for (const TPair<UObject*, UObject*>& Pair : Copies)
+		{
+			Status += FClaireonCameraText::IsCamera(Pair.Key) ? FClaireonCameraText::Build(Pair.Key) : FString();
+		}
 	}
 	Status = TEXT("set ") + Status;
 	bool bSaved = bSave;
 	for (const TPair<UObject*, UObject*>& Pair : Copies)
 	{
-		if (Pair.Key->IsA<UChooserTable>() || Pair.Key->IsA<UBlendSpace>() || FClaireonCurveText::HasCurves(Pair.Key))
+		if (Pair.Key->IsA<UChooserTable>() || Pair.Key->IsA<UBlendSpace>() || Pair.Key->IsA<USkeleton>() || FClaireonCameraText::IsCamera(Pair.Key) || FClaireonCurveText::HasCurves(Pair.Key))
 		{
 			// Their editors do not see changes made from outside
 			ClaireonAssetUtils::RefreshAssetEditorIfOpen(Pair.Key);

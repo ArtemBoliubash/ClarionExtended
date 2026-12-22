@@ -17,12 +17,19 @@ The MCP transport stays JSON-RPC. Everything an agent reads and writes moves to 
 
 | Issue | Workaround | Status |
 |---|---|---|
-| Skeletons, camera assets and landscapes are edited step by step, their inspect tools print `name: value` lines | Use their own tools, `uobject_apply_script` sets plain values | Planned |
 | The Anim Blueprint script makes no blend space sample graphs and anim layers | Make them in the editor, their graphs are read and edited as text | Planned |
 | The widget script has no custom resolvers of view models (MVVM) | Make them in the View Bindings window | Planned |
 | The Level Sequence script makes no new parameters of material layers | Make them in Sequencer | Planned |
 | The MetaSound script does not change the description of an input and edits only the default page of a graph | Make them in the editor | Planned |
 | The Niagara script makes no scratch modules and custom default graphs, text with them cannot be pasted into another system | Copy the scratch modules in the editor first | Planned |
+
+## Looking at assets and making textures
+
+| Issue | Workaround | Status |
+|---|---|---|
+| An agent cannot look at a material, an effect, a mesh or a texture it made | Send it a screenshot | In progress |
+| Textures cannot be made from noise, shapes and other textures | Import a file | In progress |
+| Textures cannot be made from a description by a local image model | Import a file | Planned |
 
 ## Fab release
 

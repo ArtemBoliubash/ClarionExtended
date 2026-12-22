@@ -19,7 +19,7 @@ public:
 	static void WriteValue(const FProperty* Property, const FString& Path, const void* Value, const UObject* Owner, const FString& Indent, FString& Out);
 	/** Whether a script line sets a property: 'Path = value' or 'Path += value' */
 	static bool IsAssignment(const FString& Line);
-	/** Runs 'Path = value', 'Path += value' (adds an array element) or 'del Path[2]'. 'Path[N].Member = value' with N one past the end adds the element, 'Path["Key"]' is a value of a map */
+	/** Runs 'Path = value', 'Path += value' (adds an array element), 'del Path[2]' or 'move Path[2] to 0'. 'Path[N].Member = value' with N one past the end adds the element, 'Path["Key"]' is a value of a map */
 	static bool Apply(UObject* Object, const FString& Line, FString& OutError, bool bNotify = true);
 	/** Cuts a '#' comment, quotes and brackets keep theirs */
 	static FString CleanLine(const FString& Line);
@@ -32,6 +32,10 @@ public:
 	static bool ParseBagType(const FString& Text, FName Name, FPropertyBagPropertyDesc& Out, FString& OutError);
 
 private:
+	/** Whether the lines have the property: those of the details panel and the objects that camera graphs show */
+	static bool IsShown(const FProperty* Property);
+	/** Value with an optional variable that drives it */
+	static bool IsCameraParameter(const FStructProperty* Property);
 	/** An editable member that differs from Default, every element of a fixed array on its own */
 	static void WriteMember(const FProperty* Property, const FString& Path, const void* Container, const void* Default, const UObject* Owner, const FString& Indent, FString& Out);
 	static void WriteProperty(const FProperty* Property, const FString& Path, const void* Value, const void* Default, const UObject* Owner, const FString& Indent, FString& Out);

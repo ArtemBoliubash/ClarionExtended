@@ -55,7 +55,7 @@ void FClaireonPropertyText::WriteValue(const FProperty* Property, const FString&
 
 void FClaireonPropertyText::WriteMember(const FProperty* Property, const FString& Path, const void* Container, const void* Default, const UObject* Owner, const FString& Indent, FString& Out)
 {
-	if (!Property->HasAnyPropertyFlags(CPF_Edit) || Property->HasAnyPropertyFlags(CPF_Transient | CPF_Deprecated))
+	if (!IsShown(Property))
 	{
 		return;
 	}
@@ -68,6 +68,40 @@ void FClaireonPropertyText::WriteMember(const FProperty* Property, const FString
 	}
 }
 
+bool FClaireonPropertyText::IsShown(const FProperty* Property)
+{
+	if (Property->HasAnyPropertyFlags(CPF_Transient | CPF_Deprecated))
+	{
+		return false;
+	}
+	if (Property->HasAnyPropertyFlags(CPF_Edit))
+	{
+		return true;
+	}
+	const FArrayProperty* Array = CastField<FArrayProperty>(Property);
+	const FObjectProperty* Object = CastField<FObjectProperty>(Array ? Array->Inner : Property);
+	if (!Object || !Object->HasAnyPropertyFlags(CPF_InstancedReference) || Property->HasMetaData(TEXT("ObjectTreeGraphHidden")))
+	{
+		return false;
+	}
+	for (const UClass* Class = Property->GetOwnerClass(); Class; Class = Class->GetSuperClass())
+	{
+		for (const FImplementedInterface& Interface : Class->Interfaces)
+		{
+			if (Interface.Class && Interface.Class->GetFName() == TEXT("ObjectTreeGraphObject"))
+			{
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+bool FClaireonPropertyText::IsCameraParameter(const FStructProperty* Property)
+{
+	return Property && Property->Struct->FindPropertyByName(TEXT("VariableID")) && Property->Struct->FindPropertyByName(TEXT("Variable"));
+}
+
 void FClaireonPropertyText::WriteProperty(const FProperty* Property, const FString& Path, const void* Value, const void* Default, const UObject* Owner, const FString& Indent, FString& Out)
 {
 	const FObjectProperty* ObjectProperty = CastField<FObjectProperty>(Property);
@@ -75,7 +109,9 @@ void FClaireonPropertyText::WriteProperty(const FProperty* Property, const FStri
 	{
 		// An object that lives inside this one, its own properties follow with their path
 		const UObject* Inner = ObjectProperty->GetObjectPropertyValue(Value);
-		Out += FString::Printf(TEXT("%s%s = %s\n"), *Indent, *Path, Inner ? *Inner->GetClass()->GetPathName() : TEXT("None"));
+		const UClass* Class = Inner ? Inner->GetClass() : nullptr;
+		const bool bShort = Class && Class->HasAnyClassFlags(CLASS_Native) && FindFirstObject<UClass>(*Class->GetName(), EFindFirstObjectOptions::NativeFirst) == Class;
+		Out += FString::Printf(TEXT("%s%s = %s\n"), *Indent, *Path, bShort ? *Class->GetName() : Class ? *Class->GetPathName() : TEXT("None"));
 		for (TFieldIterator<FProperty> It(Inner ? Inner->GetClass() : nullptr); Inner && It; ++It)
 		{
 			WriteMember(*It, Path + TEXT(".") + It->GetName(), Inner, Inner->GetArchetype(), Inner, Indent, Out);
@@ -90,6 +126,21 @@ void FClaireonPropertyText::WriteProperty(const FProperty* Property, const FStri
 		if (!Default || Key != static_cast<const FBlackboardKeySelector*>(Default)->SelectedKeyName)
 		{
 			Out += FString::Printf(TEXT("%s%s = %s\n"), *Indent, *Path, *Key.ToString());
+		}
+		return;
+	}
+
+	if (IsCameraParameter(StructProperty))
+	{
+		// The build of the camera fills the other members
+		for (const TCHAR* Name : {TEXT("Value"), TEXT("Variable")})
+		{
+			const FProperty* Member = StructProperty->Struct->FindPropertyByName(Name);
+			const void* MemberDefault = Member && Default ? Member->ContainerPtrToValuePtr<void>(Default) : nullptr;
+			if (Member && !Member->Identical(Member->ContainerPtrToValuePtr<void>(Value), MemberDefault))
+			{
+				WriteProperty(Member, Member->IsA<FObjectProperty>() ? Path + TEXT(".Variable") : Path, Member->ContainerPtrToValuePtr<void>(Value), MemberDefault, Owner, Indent, Out);
+			}
 		}
 		return;
 	}
@@ -428,7 +479,7 @@ FString FClaireonPropertyText::CleanLine(const FString& Line)
 
 bool FClaireonPropertyText::Apply(UObject* Object, const FString& Line, FString& OutError, bool bNotify)
 {
-	const FString Path = Line.StartsWith(TEXT("del ")) ? Line.Mid(4).TrimStart() : Line;
+	const FString Path = Line.StartsWith(TEXT("del ")) ? Line.Mid(4).TrimStart() : Line.StartsWith(TEXT("move ")) ? Line.Mid(5).TrimStart() : Line;
 	int32 End = 0;
 	while (End < Path.Len() && !FString(TEXT(".[=+")).Contains(Path.Mid(End, 1)))
 	{
@@ -439,6 +490,25 @@ bool FClaireonPropertyText::Apply(UObject* Object, const FString& Line, FString&
 	if (!bNotify || !Member)
 	{
 		return Change(Object, Line, Leaf, OutError);
+	}
+	// An undo has to bring back the objects inside the asset that the path goes through too
+	for (int32 Index = End; Index <= Path.Len(); ++Index)
+	{
+		const bool bEnd = Index == Path.Len() || FString(TEXT("=+")).Contains(Path.Mid(Index, 1));
+		if (bEnd || Path[Index] == TEXT('.') || Path[Index] == TEXT('['))
+		{
+			UObject* Inner = nullptr;
+			void* Container = nullptr;
+			FString Ignored;
+			if (ClaireonPropertyUtils::ResolvePropertyByPath(Object, Path.Left(Index).TrimEnd(), Container, Ignored, &Inner) && Inner && Inner != Object)
+			{
+				Inner->Modify();
+			}
+		}
+		if (bEnd)
+		{
+			break;
+		}
 	}
 	// As the details panel does it, the second call always follows the first one
 	Object->PreEditChange(Member);
@@ -466,6 +536,30 @@ bool FClaireonPropertyText::Change(UObject* Object, const FString& Line, const F
 			return ClaireonPropertyUtils::SetMapKey(Object, Path.Left(Open), Path.Mid(Open + 1).LeftChop(1), /*bAdd=*/false, OutError);
 		}
 		return ClaireonPropertyUtils::RemoveArrayElement(Object, Path.Left(Open), FCString::Atoi(*Path.Mid(Open + 1)), OutError);
+	}
+
+	FString From;
+	FString To;
+	if (Line.StartsWith(TEXT("move ")) && Line.Mid(5).Split(TEXT("] to "), &From, &To))
+	{
+		void* Holder = nullptr;
+		int32 Open = INDEX_NONE;
+		From.FindLastChar(TEXT('['), Open);
+		const FArrayProperty* Array = Open > 0 ? CastField<FArrayProperty>(ClaireonPropertyUtils::ResolvePropertyByPath(Object, From.Left(Open).TrimStart(), Holder, OutError)) : nullptr;
+		const int32 Old = Open > 0 ? FCString::Atoi(*From.Mid(Open + 1)) : INDEX_NONE;
+		const int32 New = FCString::Atoi(*To);
+		if (!Array || !FScriptArrayHelper(Array, Array->ContainerPtrToValuePtr<void>(Holder)).IsValidIndex(FMath::Max(Old, New)) || FMath::Min(Old, New) < 0)
+		{
+			OutError = FString::Printf(TEXT("'%s' is not 'move Items[2] to 0' with places that the array has"), *Line);
+			return false;
+		}
+		FScriptArrayHelper Values(Array, Array->ContainerPtrToValuePtr<void>(Holder));
+		for (int32 Index = Old; Index != New; Index += New > Old ? 1 : -1)
+		{
+			Values.SwapValues(Index, Index + (New > Old ? 1 : -1));
+		}
+		OutLeaf = Array;
+		return true;
 	}
 
 	const int32 Operator = FindOperator(Line);
@@ -590,6 +684,10 @@ bool FClaireonPropertyText::Change(UObject* Object, const FString& Line, const F
 		return true;
 	}
 	const FStructProperty* StructProperty = CastField<FStructProperty>(Leaf);
+	if (!bAdd && IsCameraParameter(StructProperty) && !Value.StartsWith(TEXT("(Val")) && !Value.StartsWith(TEXT("(Var")))
+	{
+		return ClaireonPropertyUtils::WritePropertyByPath(Object, Path + TEXT(".Value"), Value, OutError, /*bNotify=*/false);
+	}
 	if (StructProperty && !Value.StartsWith(TEXT("(")))
 	{
 		if (StructProperty->Struct == FBlackboardKeySelector::StaticStruct())

@@ -667,7 +667,7 @@ TSharedPtr<FJsonObject> FClaireonServer::HandleInitialize(const FMCPRequestConte
 			"compile=true checks the result, save=true also checks the file out and saves it, dry_run=true only checks the script. graph_name picks the graph on every bp tool. "
 			"bp_search with plain text finds nodes in about a second, assets_only=true lists only the Blueprints. Other assets as text: <kind>_get_text reads, <kind>_apply_delta takes the same text as 'script', kinds are "
 			"animbp, behaviortree, widgetbp, material (material instances too), statetree, level_sequence, niagara, pcg, metasound, eqs and soundcue; uobject_get_text and uobject_apply_script do it for "
-			"Data Assets, Data Tables, String Tables, Blackboards, Enhanced Input, Sound Classes, Sound Mixes, curves, Blend Spaces, Choosers, Proxy Tables and other assets without a graph. Edit tools answer with "
+			"Data Assets, Data Tables, String Tables, Blackboards, Enhanced Input, Sound Classes, Sound Mixes, curves, Blend Spaces, Choosers, Proxy Tables, Skeletons, Camera Assets and other assets without a graph, landscape_get_text and landscape_apply_script for landscapes. Edit tools answer with "
 			"a short status, response_mode='changed' or 'full' adds the graph state."));
 
 	UE_LOG(LogClaireon, Display, TEXT("[MCP] Initialize handshake completed"));

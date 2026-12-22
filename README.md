@@ -28,7 +28,7 @@ The plugin is based on [Claireon 2.2.0](https://github.com/believer-oss/claireon
 - [What changed compared to Claireon](#what-changed-compared-to-claireon)
 - [Reading a graph: JSON vs text](#reading-a-graph-json-vs-text)
 - [Editing a graph in one call](#editing-a-graph-in-one-call)
-- [Other assets as text](#other-assets-as-text): Anim Blueprints, Behavior Trees, State Trees, Level Sequences, Niagara, PCG, MetaSounds, EQS queries, Sound Cues, widgets, materials and their instances, Data Assets, Blackboards, Enhanced Input, curves, Blend Spaces, Choosers, Proxy Tables, Data Tables and String Tables
+- [Other assets as text](#other-assets-as-text): Anim Blueprints, Behavior Trees, State Trees, Level Sequences, Niagara, PCG, MetaSounds, EQS queries, Sound Cues, widgets, materials and their instances, Data Assets, Blackboards, Enhanced Input, curves, Blend Spaces, Choosers, Proxy Tables, Skeletons, Camera Assets, Landscapes, Data Tables and String Tables
 - [Blueprint search](#blueprint-search)
 - [Console commands](#console-commands)
 - [Tests](#tests)
@@ -139,7 +139,7 @@ Internal names are kept from Claireon: module `Claireon`, Python module `claireo
 
 ### Removed from Claireon
 
-The step by step tools that a text script replaces are gone, so an agent picks from 362 tools and not from 766, and there is one way to do an edit.
+The step by step tools that a text script replaces are gone, so an agent picks from 302 tools and not from 766, and there is one way to do an edit.
 
 | Removed | Use instead |
 |---|---|
@@ -149,6 +149,9 @@ The step by step tools that a text script replaces are gone, so an agent picks f
 | Widget, animation, binding and view model tools of Widget Blueprints | `widgetbp_get_text`, `widgetbp_apply_delta` |
 | Row tools of Data Tables, all tools of Blackboards, Input Actions, Input Mapping Contexts, Sound Classes, Sound Mixes, attenuation and concurrency, `audio_inspect` | `uobject_get_text`, `uobject_apply_script`, `asset_create` for a new one |
 | The key tools of curve assets, all tools of Blend Spaces, Choosers, Proxy Tables and Proxy Assets | `uobject_get_text`, `uobject_apply_script`, `asset_create` for a new one |
+| All tools of Skeletons: sockets, virtual bones, notifies, curves, blend profiles and masks | `uobject_get_text`, `uobject_apply_script` |
+| All tools of Camera Assets | `uobject_get_text`, `uobject_apply_script`, `asset_create` for a new one |
+| The sculpt, paint, layer, import and spline tools of landscapes | `landscape_get_text`, `landscape_apply_script` |
 | The create tools of Data Assets, curves, PCG, MetaSounds, Choosers, Proxy Tables and Camera Assets | `asset_create` |
 | The duplicate tools of all kinds but `bp_duplicate` | `unreal.EditorAssetLibrary` |
 | `audio_set_audio_property` | `level_set_actor_property` |
@@ -697,6 +700,64 @@ row 0 = /Game/Anims/CrouchWalk.CrouchWalk
 - A binding is checked: the property has to be there and fit the type of the column.
 - A Proxy Table has its entries as plain values: `Entries[0].Proxy = ...`, `Entries[0].ValueStruct = /Script/Chooser.AssetChooser(Asset=...)`.
 
+### Skeletons
+
+```
+retarget pelvis = Skeleton children
+virtual bone VB hand = hand_r -> hand_l
+slot UpperBody = Body
+notify Step, Land
+curve Smile, Frown = morph
+socket Grip = hand_r
+    RelativeLocation = (X=1,Y=2,Z=3)
+profile UpperMask = BlendMask
+    spine_02 = 1 children
+```
+
+- `children` after a value takes the bones below too.
+- `rename socket Grip = Hold` renames, `del curve Smile, Frown` removes. The bones are listed with `filter="bone"`.
+
+### Camera Assets
+
+Camera rigs, camera assets and camera shakes. A node is made by its class name:
+
+```
+RootNode = ArrayCameraNode
+RootNode.Children[0] = AttachToPlayerPawnCameraNode
+RootNode.Children[1] = BoomArmCameraNode
+RootNode.Children[1].BoomOffset = (X=-300,Y=40,Z=60)
+EnterTransitions[0] = CameraRigTransition
+EnterTransitions[0].Blend = SmoothBlendCameraNode
+param Boom = RootNode.Children[1].BoomOffset
+```
+
+- `param Name = Path` exposes a value of a node, `preblended` can follow. It stays with its node when that one moves.
+- `move RootNode.Children[2] to 0` changes the order, `del RootNode.Children[1]` removes a node.
+- The rig is built after the script, its errors are in the reply.
+
+### Landscapes
+
+`landscape_apply_script` works in the open level, everything is in world units:
+
+```
+create Ground size 505 at (0, 0, 0)
+raise (1000, 0) radius 800 by 500
+flatten (-2000, 0) radius 800 to 350 falloff 0.2
+smooth (0, 0) radius 1500
+layer Grass = /Game/Landscape/Grass_LayerInfo
+paint Grass (0, 0) radius 1000 strength 0.5
+edit layer Road = splines
+point 0 = (-5000, -4000)
+point 1 = (0, -4500, 400)
+    Width = 600
+segment 0 = 0 -> 1
+```
+
+- `lower`, `erase`, `hole` and `fill` are the other brushes. `all` in place of `(X, Y) radius R` is the whole landscape.
+- `import height "C:/Height.png"` and `import Grass "C:/Grass.png"` take a file.
+- Lines below `edit layer Name` work in this layer. `apply splines` presses the splines into the ground once.
+- An error takes the whole script back, `dry_run=True` only tries it. A hole needs a material with a Landscape Visibility Mask, without it the script says so.
+
 ### Data Tables and String Tables
 
 The same two tools, a Data Table has its rows and a String Table its strings as text:
@@ -757,7 +818,7 @@ The parts added by Clarion Extended have their own automation tests. They take a
 claireon.test_run(testFilter="ClarionExtended.Script", immediate=True)
 ```
 
-The groups are `Script`, `Read`, `Layout`, `Tools`, `AnimBlueprint`, `BehaviorTree`, `BlendSpace`, `Chooser`, `Curve`, `EQS`, `Material`, `MetaSound`, `Niagara`, `PCG`, `Sequence`, `SoundCue`, `StateTree` and `Widget`. `claireon.test_run(testFilter="ClarionExtended")` runs all of them in the background, `test_poll` tells how it goes.
+The groups are `Script`, `Read`, `Layout`, `Tools`, `AnimBlueprint`, `BehaviorTree`, `BlendSpace`, `Camera`, `Chooser`, `Curve`, `EQS`, `Landscape`, `Material`, `MetaSound`, `Niagara`, `PCG`, `Sequence`, `Skeleton`, `SoundCue`, `StateTree` and `Widget`. `claireon.test_run(testFilter="ClarionExtended")` runs all of them in the background, `test_poll` tells how it goes.
 
 They also show up in the Session Frontend under `ClarionExtended`.
 

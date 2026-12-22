@@ -107,6 +107,16 @@
 #include "Internationalization/StringTable.h"
 #include "Internationalization/StringTableCore.h"
 #include "WidgetBlueprintFactory.h"
+#include "Animation/BlendProfile.h"
+#include "Animation/Skeleton.h"
+#if WITH_GAMEPLAY_CAMERAS
+#include "Core/CameraRigAsset.h"
+#endif
+#include "Editor/Transactor.h"
+#include "Engine/SkeletalMeshSocket.h"
+#include "EngineUtils.h"
+#include "Landscape.h"
+#include "LandscapeInfo.h"
 
 /** Base of the Clarion Extended tests, works on Blueprints that never reach the disk */
 class FClarionExtendedTestBase : public FAutomationTestBase
@@ -1609,11 +1619,15 @@ bool FClarionAssetScriptTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("Script: ") + Set.ErrorMessage, Set.bIsError);
 	const FString Text = Read();
 	TestTrue(TEXT("Values in the text: ") + Text, Text.Contains(TEXT("ValueType = Axis2D\n")) && Text.Contains(TEXT("bConsumeInput = False\n")));
-	TestTrue(TEXT("Object inside the asset"), Text.Contains(TEXT("Triggers[0].HoldTimeThreshold = 2.5")) && Text.Contains(TEXT("Triggers[1] = /Script/EnhancedInput.InputTriggerPressed")));
+	TestTrue(TEXT("Object inside the asset"), Text.Contains(TEXT("Triggers[0].HoldTimeThreshold = 2.5")) && Text.Contains(TEXT("Triggers[1] = InputTriggerPressed")));
 
 	const IClaireonTool::FToolResult Wrong = Run(TEXT("asset /Game/__MCPTests/Auto/IA_Script\nbConsumeInput = true\nNoSuchThing = 1\n"));
 	TestTrue(TEXT("Error: ") + Wrong.ErrorMessage, Wrong.bIsError && Wrong.ErrorMessage.StartsWith(TEXT("[bad-default] script line 3")));
 	TestEqual(TEXT("Text after a mistake"), Read(), Text);
+
+	TestFalse(TEXT("Object inside again"), Run(TEXT("asset /Game/__MCPTests/Auto/IA_Script\nTriggers[0].HoldTimeThreshold = 9\n")).bIsError);
+	GEditor->UndoTransaction();
+	TestEqual(TEXT("Undo of an object inside"), Read(), Text);
 
 	// The text rebuilds the asset from nothing
 	const IClaireonTool::FToolResult Emptied = Run(TEXT("asset /Game/__MCPTests/Auto/IA_Script\ndel Triggers[1]\ndel Triggers[0]\nValueType = Boolean\nbConsumeInput = true\n"));
@@ -3368,6 +3382,194 @@ bool FClarionChooserScriptTest::RunTest(const FString& Parameters)
 		"Entries[0].ValueStruct = /Script/Chooser.AssetChooser(Asset=/Engine/BasicShapes/Cube.Cube)\n"));
 	TestFalse(TEXT("Entry: ") + Entry.ErrorMessage, Entry.bIsError);
 	TestTrue(TEXT("Runtime data of the proxy table"), Table->RuntimeValues.Num() == 1 && Table->RuntimeValues[0].ProxyAsset == Proxy && Table->Keys.Num() == 1);
+	return true;
+}
+
+IMPLEMENT_CUSTOM_SIMPLE_AUTOMATION_TEST(FClarionSkeletonScriptTest, FClarionExtendedTestBase, "ClarionExtended.Skeleton.Script",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FClarionSkeletonScriptTest::RunTest(const FString& Parameters)
+{
+	ON_SCOPE_EXIT { Cleanup(); };
+	const TCHAR* Apply = TEXT("uobject_apply_script");
+	const TCHAR* Get = TEXT("uobject_get_text");
+	const USkeleton* Source = LoadObject<USkeleton>(nullptr, TEXT("/Engine/Tutorial/SubEditors/TutorialAssets/Character/TutorialTPP_Skeleton.TutorialTPP_Skeleton"));
+	if (!TestNotNull(TEXT("Engine skeleton"), Source))
+	{
+		return false;
+	}
+	AssetPath = TEXT("/Game/__MCPTests/Auto/SKEL_Script");
+	Cleanup();
+	USkeleton* Skeleton = DuplicateObject<USkeleton>(Source, CreatePackage(*AssetPath), TEXT("SKEL_Script"));
+	Skeleton->SetFlags(RF_Public | RF_Standalone | RF_Transactional);
+	const FString Before = ReadScript(Get);
+	const FString Script = TEXT(
+		"retarget pelvis = Skeleton children\n"
+		"retarget thigh_l = AnimationScaled\n"
+		"virtual bone VB hand = hand_r -> hand_l\n"
+		"slot Upper = Body\n"
+		"slot group Spare\n"
+		"notify Step, Land\n"
+		"curve Smile, Frown = morph, material\n"
+		"curve Jaw = lod 2, bone head\n"
+		"socket Grip = hand_r\n"
+		"    RelativeLocation = (X=1,Y=2,Z=3)\n"
+		"profile Fast = WeightFactor\n"
+		"    spine_01 = 0.5 children\n"
+		"    head = 2\n"
+		"profile UpperMask = BlendMask\n"
+		"    spine_02 = 1 children\n");
+	TestFalse(TEXT("Dry run"), RunScript(Apply, Script, true).bIsError);
+	TestEqual(TEXT("Dry run changed nothing"), ReadScript(Get), Before);
+	const IClaireonTool::FToolResult Made = RunScript(Apply, Script);
+	TestFalse(TEXT("Script: ") + Made.ErrorMessage, Made.bIsError);
+	const FString Text = ReadScript(Get);
+	const USkeletalMeshSocket* Socket = Skeleton->FindSocket(TEXT("Grip"));
+	TestTrue(TEXT("Socket"), Socket && Socket->BoneName == TEXT("hand_r") && Socket->RelativeLocation == FVector(1, 2, 3));
+	TestTrue(TEXT("Virtual bone"), Skeleton->GetReferenceSkeleton().FindBoneIndex(TEXT("VB hand")) != INDEX_NONE);
+	TestTrue(TEXT("Retargeting"), Skeleton->GetBoneTranslationRetargetingMode(Skeleton->GetReferenceSkeleton().FindBoneIndex(TEXT("thigh_l"))) == EBoneTranslationRetargetingMode::AnimationScaled);
+	const UBlendProfile* Mask = Skeleton->GetBlendProfile(TEXT("UpperMask"));
+	TestTrue(TEXT("Mask takes the children"), Mask && Mask->GetBoneBlendScale(TEXT("hand_r")) == 1.0f && Mask->GetBoneBlendScale(TEXT("pelvis")) == 0.0f);
+	for (const TCHAR* Line : { TEXT("curve Frown, Smile = "), TEXT("curve Jaw = "), TEXT("notify Step, Land"), TEXT("slot Upper = Body"), TEXT("slot group Spare"), TEXT("virtual bone VB hand = hand_r -> hand_l"), TEXT("    spine_02 = 1 children") })
+	{
+		TestTrue(FString::Printf(TEXT("Text has: %s"), Line), Text.Contains(Line));
+	}
+	for (const TCHAR* Wrong : { TEXT("socket A = NoBone"), TEXT("virtual bone VB x = hand_r -> NoBone"), TEXT("del curve Nope"), TEXT("rename socket Nope = A"), TEXT("profile P = Wavy"), TEXT("retarget pelvis = Nope"), TEXT("what is this") })
+	{
+		TestTrue(FString::Printf(TEXT("Refused: %s"), Wrong), RunScript(Apply, FString(TEXT("notify Extra\n")) + Wrong).bIsError);
+	}
+	TestEqual(TEXT("After mistakes"), ReadScript(Get), Text);
+	TestFalse(TEXT("Edit"), RunScript(Apply, TEXT("rename socket Grip = Hold\ndel profile Fast\ndel curve Smile, Frown\ndel virtual bone VB hand\n")).bIsError);
+	const FString Edited = ReadScript(Get);
+	TestTrue(TEXT("Renamed and deleted"), Edited.Contains(TEXT("socket Hold = hand_r")) && !Edited.Contains(TEXT("Smile")) && !Edited.Contains(TEXT("profile Fast")) && !Edited.Contains(TEXT("VB hand")));
+	TestTrue(TEXT("The mask outlives another profile"), Edited.Contains(TEXT("profile UpperMask = BlendMask\n    spine_02 = 1 children")));
+	GEditor->UndoTransaction();
+	TestEqual(TEXT("Undo"), ReadScript(Get), Text);
+	return true;
+}
+
+#if WITH_GAMEPLAY_CAMERAS
+IMPLEMENT_CUSTOM_SIMPLE_AUTOMATION_TEST(FClarionCameraScriptTest, FClarionExtendedTestBase, "ClarionExtended.Camera.Script",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FClarionCameraScriptTest::RunTest(const FString& Parameters)
+{
+	ON_SCOPE_EXIT { Cleanup(); };
+	const TCHAR* Apply = TEXT("uobject_apply_script");
+	const TCHAR* Get = TEXT("uobject_get_text");
+	const UCameraRigAsset* Rig = MakeAsset<UCameraRigAsset>(TEXT("/Game/__MCPTests/Auto/CR_Script"));
+	const auto CountNodes = [Rig]()
+	{
+		const FArrayProperty* Nodes = FindFProperty<FArrayProperty>(Rig->GetClass(), TEXT("AllNodeTreeObjects"));
+		return FScriptArrayHelper(Nodes, Nodes->ContainerPtrToValuePtr<void>(Rig)).Num();
+	};
+	const FString Text = TEXT(
+		"RootNode = ArrayCameraNode\n"
+		"RootNode.Children[0] = AttachToPlayerPawnCameraNode\n"
+		"RootNode.Children[1] = BoomArmCameraNode\n"
+		"RootNode.Children[1].BoomOffset = (X=-300,Y=40,Z=60)\n"
+		"RootNode.Children[2] = FieldOfViewCameraNode\n"
+		"RootNode.Children[2].FieldOfView = 75\n"
+		"EnterTransitions[0] = CameraRigTransition\n"
+		"EnterTransitions[0].Blend = SmoothBlendCameraNode\n"
+		"EnterTransitions[0].Blend.BlendTime = 0.7\n"
+		"InitialOrientation = ContextYawPitch\n"
+		"param Boom = RootNode.Children[1].BoomOffset preblended\n"
+		"param Fov = RootNode.Children[2].FieldOfView\n");
+	const IClaireonTool::FToolResult Made = RunScript(Apply, Text);
+	TestFalse(TEXT("Script: ") + Made.ErrorMessage, Made.bIsError);
+	TestEqual(TEXT("Text of the rig"), ReadScript(Get), Text);
+	TestTrue(TEXT("The rig builds: ") + Made.Summary, Rig->BuildStatus == ECameraBuildStatus::Clean);
+	TestEqual(TEXT("Nodes of the graph"), CountNodes(), 4);
+	for (const TCHAR* Wrong : { TEXT("RootNode.Children[9] = BoomArmCameraNode"), TEXT("RootNode.Children += NoSuchNode"), TEXT("param X = RootNode.Nope"), TEXT("move RootNode.Children[7] to 1"), TEXT("del param Nope") })
+	{
+		TestTrue(FString::Printf(TEXT("Refused: %s"), Wrong), RunScript(Apply, FString(TEXT("RootNode.Children[2].FieldOfView = 10\n")) + Wrong).bIsError);
+	}
+	TestEqual(TEXT("After mistakes"), ReadScript(Get), Text);
+	TestFalse(TEXT("Edit"), RunScript(Apply, TEXT("move RootNode.Children[2] to 0\ndel RootNode.Children[1]\ndel param Boom\n")).bIsError);
+	const FString Edited = ReadScript(Get);
+	TestTrue(TEXT("The parameter follows its node: ") + Edited, Edited.Contains(TEXT("RootNode.Children[0].FieldOfView = 75")) && Edited.Contains(TEXT("param Fov = RootNode.Children[0].FieldOfView")) && !Edited.Contains(TEXT("Boom = ")));
+	TestEqual(TEXT("A deleted node leaves the graph"), CountNodes(), 3);
+	GEditor->UndoTransaction();
+	TestEqual(TEXT("Undo"), ReadScript(Get), Text);
+	return true;
+}
+#endif
+
+IMPLEMENT_CUSTOM_SIMPLE_AUTOMATION_TEST(FClarionLandscapeScriptTest, FClarionExtendedTestBase, "ClarionExtended.Landscape.Script",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FClarionLandscapeScriptTest::RunTest(const FString& Parameters)
+{
+	// The level that is open stays as it is, the tools get another world
+	FWorldContext& Context = GEditor->GetEditorWorldContext();
+	UWorld* const OpenWorld = Context.World();
+	UWorld* const World = UWorld::CreateWorld(EWorldType::Editor, false, TEXT("ClarionLandscape"));
+	Context.SetCurrentWorld(World);
+	GWorld = World;
+	const FGuid Before = GEditor->Trans->GetUndoContext(false).TransactionId;
+	ON_SCOPE_EXIT
+	{
+		// No undo step may keep something of that world
+		for (int32 Step = 0; Step < 20 && GEditor->Trans->GetUndoContext(false).TransactionId != Before; ++Step)
+		{
+			GEditor->UndoTransaction(false);
+		}
+		Context.SetCurrentWorld(OpenWorld);
+		GWorld = OpenWorld;
+		World->DestroyWorld(false);
+	};
+	const auto Run = [this](const FString& Script, const bool bDryRun = false)
+	{
+		const TSharedRef<FJsonObject> Args = MakeShared<FJsonObject>();
+		Args->SetStringField(TEXT("script"), Script);
+		Args->SetBoolField(TEXT("dry_run"), bDryRun);
+		return Call(TEXT("landscape_apply_script"), Args);
+	};
+	const auto Read = [this]()
+	{
+		const IClaireonTool::FToolResult Result = Call(TEXT("landscape_get_text"), MakeShared<FJsonObject>());
+		return Result.bIsError ? Result.ErrorMessage : Result.Data->GetStringField(TEXT("text"));
+	};
+	TestTrue(TEXT("No landscape yet"), Run(TEXT("raise all by 5")).bIsError);
+	const IClaireonTool::FToolResult Made = Run(TEXT("create Ground size 127 at (0, 0, 100)"));
+	TActorIterator<ALandscape> Found(World);
+	if (!TestFalse(TEXT("Create: ") + Made.ErrorMessage, Made.bIsError) || !TestTrue(TEXT("Landscape"), static_cast<bool>(Found)))
+	{
+		return false;
+	}
+	ALandscape* Landscape = *Found;
+	const auto Height = [Landscape](const double X, const double Y)
+	{
+		return FMath::RoundToInt(Landscape->GetHeightAtLocation(FVector(X, Y, 0.0), EHeightfieldSource::Editor).Get(-99999.0f));
+	};
+	TestEqual(TEXT("Height of a new one"), Height(0, 0), 100);
+	TestFalse(TEXT("Raise"), Run(TEXT("raise (1000, 0) radius 1000 by 500")).bIsError);
+	TestTrue(TEXT("The brush fades out"), Height(1000, 0) == 600 && Height(1700, 0) > 200 && Height(1700, 0) < 580 && Height(2100, 0) == 100);
+	TestFalse(TEXT("Flatten"), Run(TEXT("flatten (-2000, 0) radius 800 to 350 falloff 0\nlower (-2000, 0) radius 300 by 50 falloff 0")).bIsError);
+	TestTrue(TEXT("World heights"), Height(-2000, 0) == 300 && Height(-2600, 0) == 350 && Height(-2900, 0) == 100);
+
+	const IClaireonTool::FToolResult Layers = Run(TEXT("edit layer Extra\nraise (1000, 0) radius 500 by 100\nflatten (3000, 3000) radius 500 to 250 falloff 0"));
+	TestFalse(TEXT("Second edit layer: ") + Layers.ErrorMessage, Layers.bIsError);
+	TestTrue(TEXT("Both layers count"), Height(1000, 0) == 700 && Height(3000, 3000) == 250);
+	TestFalse(TEXT("Remove the edit layer"), Run(TEXT("del edit layer Extra")).bIsError);
+	TestTrue(TEXT("The first layer stays"), Height(1000, 0) == 600 && Height(3000, 3000) == 100);
+
+	const IClaireonTool::FToolResult Road = Run(TEXT("point 0 = (-5000, -4000)\npoint 1 = (0, -4500, 400)\n    Width = 600\npoint 2 = (5000, -4000)\nsegment 0 = 0 -> 1\nsegment 1 = 1 -> 2\napply splines"));
+	TestFalse(TEXT("Road: ") + Road.ErrorMessage, Road.bIsError);
+	TestTrue(TEXT("The road has no slot at its point"), FMath::Abs(Height(0, -4500) - 400) <= 2 && FMath::Abs(Height(-100, -4500) - 400) <= 5 && FMath::Abs(Height(100, -4500) - 400) <= 5);
+	const FString Text = Read();
+	TestTrue(TEXT("Text of the road: ") + Text, Text.Contains(TEXT("    Width = 600\n")) && Text.Contains(TEXT("segment 1 = 1 -> 2\n")));
+
+	for (const TCHAR* Wrong : { TEXT("bogus"), TEXT("raise (90000, 0) radius 5 by 1"), TEXT("raise (0, 0) radius 500"), TEXT("lower all by 5 foo 3"), TEXT("paint Nope all"), TEXT("del point 9"), TEXT("segment = 0 -> 1"), TEXT("layer A"),
+		TEXT("import height \"C:/no such file.png\""), TEXT("hole (0, 0) radius 300"), TEXT("NoProperty = 3") })
+	{
+		TestTrue(FString::Printf(TEXT("Refused: %s"), Wrong), Run(FString(TEXT("raise (1000, 0) radius 500 by 100\npoint = (0, 0)\n")) + Wrong).bIsError);
+		TestEqual(FString::Printf(TEXT("Taken back: %s"), Wrong), Height(1000, 0), 600);
+	}
+	TestFalse(TEXT("Dry run"), Run(TEXT("raise all by 50\ndel point 1"), true).bIsError);
+	TestTrue(TEXT("Dry run changed nothing"), Read() == Text && Height(1000, 0) == 600);
+	TestFalse(TEXT("Remove a point"), Run(TEXT("del point 1")).bIsError);
+	TestTrue(TEXT("Its segments go too"), !Read().Contains(TEXT("segment")));
+	GEditor->UndoTransaction();
+	TestEqual(TEXT("Undo"), Read(), Text);
 	return true;
 }
 
