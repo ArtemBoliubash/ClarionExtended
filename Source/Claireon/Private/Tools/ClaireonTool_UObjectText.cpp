@@ -4,22 +4,26 @@
 #include "Tools/ClaireonTool_UObjectText.h"
 #include "Tools/ClaireonAssetUtils.h"
 #include "Tools/ClaireonPropertyText.h"
+#include "Tools/ClaireonTableText.h"
 #include "Tools/ClaireonTool_ApplyBlueprintDelta.h"
 #include "Tools/FToolSchemaBuilder.h"
 #include "EdGraph/EdGraph.h"
 #include "Engine/Blueprint.h"
+#include "Internationalization/StringTable.h"
 #include "ScopedTransaction.h"
 
 FString ClaireonTool_UObjectGetText::GetDescription() const
 {
 	return TEXT("Read a Data Asset (or another asset without a graph) as 'Name = value' lines, only what differs from the "
-				"class defaults. The same lines are the script of uobject_apply_script. Stateless / read-only / non-session.");
+				"class defaults. A Data Table prints as 'row Name' blocks, a String Table as 'Key = \"text\"' lines. "
+				"The same lines are the script of uobject_apply_script. Stateless / read-only / non-session.");
 }
 
 TSharedPtr<FJsonObject> ClaireonTool_UObjectGetText::GetInputSchema() const
 {
 	FToolSchemaBuilder S;
 	S.AddString(TEXT("asset_path"), TEXT("Asset path"), true);
+	S.AddString(TEXT("filter"), TEXT("Tables only: rows or strings that have this text"));
 	return S.Build();
 }
 
@@ -31,9 +35,11 @@ IClaireonTool::FToolResult ClaireonTool_UObjectGetText::Execute(const TSharedPtr
 	{
 		return MakeErrorResult(FString::Printf(TEXT("[unknown-asset] failed to load '%s'"), *Path));
 	}
+	FString Filter;
+	Arguments->TryGetStringField(TEXT("filter"), Filter);
 	const TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
 	Data->SetStringField(TEXT("class"), Asset->GetClass()->GetPathName());
-	Data->SetStringField(TEXT("text"), FClaireonPropertyText::Write(Asset, FString()));
+	Data->SetStringField(TEXT("text"), FClaireonTableText::IsTable(Asset) ? FClaireonTableText::Write(Asset, Filter) : FClaireonPropertyText::Write(Asset, FString()));
 	return MakeSuccessResult(Data, FString::Printf(TEXT("Read %s"), *Asset->GetName()));
 }
 
@@ -41,6 +47,7 @@ FString ClaireonTool_UObjectApplyScript::GetDescription() const
 {
 	return TEXT("Set many properties of a Data Asset (or another asset without a graph) in one call. Script lines: "
 				"'Name = value', 'Struct.Member = value', 'Items[2].Name = value', 'Items += value', 'del Items[2]', '# comment'. "
+				"Data Table: 'row Name' adds or opens a row for the lines below it, 'del row Name'. String Table: 'Key = \"text\"', 'del Key'. "
 				"An 'asset /Game/A /Game/B' line gives the lines below it to those assets. All lines are tried on copies first, "
 				"so an error changes nothing. uobject_get_text reads the same form. Immediate, non-session.");
 }
@@ -104,7 +111,12 @@ bool ClaireonTool_UObjectApplyScript::Parse(const FString& AssetPath, const FStr
 			}
 			continue;
 		}
-		if (!Line.StartsWith(TEXT("del ")) && !FClaireonPropertyText::IsAssignment(Line))
+		bool bTable = false;
+		for (int32 Part = First; Part < OutParts.Num(); ++Part)
+		{
+			bTable |= FClaireonTableText::IsTable(OutParts[Part].Asset);
+		}
+		if (!bTable && !Line.StartsWith(TEXT("del ")) && !FClaireonPropertyText::IsAssignment(Line))
 		{
 			OutError = FString::Printf(TEXT("script line %d: '%s' is not 'Name = value', 'Items += value' or 'del Items[2]'"), Index + 1, *Line);
 			return false;
@@ -122,8 +134,12 @@ bool ClaireonTool_UObjectApplyScript::Parse(const FString& AssetPath, const FStr
 	return true;
 }
 
-bool ClaireonTool_UObjectApplyScript::RunLines(UObject* Object, const FPart& Part, FString& OutError)
+bool ClaireonTool_UObjectApplyScript::RunLines(UObject* Object, const FPart& Part, const bool bCheckOnly, FString& OutError)
 {
+	if (FClaireonTableText::IsTable(Object))
+	{
+		return FClaireonTableText::Run(Object, Part.Lines, bCheckOnly, OutError);
+	}
 	for (const TPair<int32, FString>& Line : Part.Lines)
 	{
 		if (!FClaireonPropertyText::Apply(Object, Line.Value, OutError))
@@ -161,9 +177,16 @@ IClaireonTool::FToolResult ClaireonTool_UObjectApplyScript::Execute(const TShare
 		UObject*& Copy = Copies.FindOrAdd(Part.Asset);
 		if (!Copy)
 		{
-			Copy = DuplicateObject<UObject>(Part.Asset, GetTransientPackage());
+			// A String Table checks its lines without a copy
+			Copy = Part.Asset;
+			if (!Part.Asset->IsA<UStringTable>())
+			{
+				// The copy leaves no undo steps and goes away with the next garbage collection
+				Copy = DuplicateObject<UObject>(Part.Asset, GetTransientPackage());
+				Copy->ClearFlags(RF_Public | RF_Standalone | RF_Transactional);
+			}
 		}
-		if (!RunLines(Copy, Part, Error))
+		if (!RunLines(Copy, Part, true, Error))
 		{
 			return MakeErrorResult(ClaireonTool_ApplyBlueprintDelta::WithCode(Error + TEXT(" (no asset was changed)")));
 		}
@@ -179,7 +202,7 @@ IClaireonTool::FToolResult ClaireonTool_UObjectApplyScript::Execute(const TShare
 	for (const FPart& Part : Parts)
 	{
 		Part.Asset->Modify();
-		if (!RunLines(Part.Asset, Part, Error))
+		if (!RunLines(Part.Asset, Part, false, Error))
 		{
 			return MakeErrorResult(ClaireonTool_ApplyBlueprintDelta::WithCode(Error));
 		}

@@ -156,6 +156,8 @@ public class Claireon : ModuleRules
 			"AudioEditor",       // Editor-only SoundCueGraph / USoundCueGraphNode support (D1 keeps EdGraph in sync)
 			"MetasoundEngine",   // UMetaSoundSource, UMetaSoundSourceBuilder, IMetaSoundDocumentInterface
 			"MetasoundFrontend", // FMetaSoundFrontendDocumentBuilder + Metasound::Frontend graph handle API
+			"MetasoundGraphCore", // Literals and data types of the frontend
+			"MetasoundEditor",   // UMetaSoundEditorSubsystem, refreshes an open MetaSound editor
 
 		});
 

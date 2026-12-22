@@ -71,6 +71,7 @@
 #include "Tools/ClaireonNiagaraTool_GetText.h"
 #include "Tools/ClaireonPCGTool_ApplyDelta.h"
 #include "Tools/ClaireonPCGTool_GetText.h"
+#include "Tools/ClaireonTool_AssetCreate.h"
 #include "Tools/ClaireonStateTreeTool_ApplyDelta.h"
 #include "Tools/ClaireonStateTreeTool_GetText.h"
 #include "Tools/ClaireonLevelSequenceTool_GetText.h"
@@ -509,7 +510,9 @@
 #include "Tools/ClaireonMetaSoundTool_AddNode.h"
 #include "Tools/ClaireonMetaSoundTool_SetDefault.h"
 #include "Tools/ClaireonMetaSoundTool_ConnectPins.h"
+#include "Tools/ClaireonMetaSoundTool_ApplyDelta.h"
 #include "Tools/ClaireonMetaSoundTool_Create.h"
+#include "Tools/ClaireonMetaSoundTool_GetText.h"
 #include "Tools/ClaireonMetaSoundTool_ApplySpec.h"
 #include "Tools/ClaireonMetaSoundTool_ListActiveSessions.h"
 #include "Tools/ClaireonMetaSoundTool_ListAvailableInterfaces.h"
@@ -1337,6 +1340,7 @@ TArray<TSharedPtr<IClaireonTool>> FClaireonBuiltinToolProvider::GetTools() const
 	Tools.Add(MakeShared<ClaireonNiagaraTool_GetText>());
 	Tools.Add(MakeShared<FClaireonPCGTool_ApplyDelta>());
 	Tools.Add(MakeShared<ClaireonPCGTool_GetText>());
+	Tools.Add(MakeShared<ClaireonTool_AssetCreate>());
 	Tools.Add(MakeShared<FClaireonStateTreeTool_ApplyDelta>());
 	Tools.Add(MakeShared<ClaireonStateTreeTool_GetText>());
 	Tools.Add(MakeShared<ClaireonLevelSequenceTool_GetText>());
@@ -1901,6 +1905,8 @@ TArray<TSharedPtr<IClaireonTool>> FClaireonBuiltinToolProvider::GetTools() const
 	Tools.Add(MakeShared<FClaireonMetaSoundTool_SetDefault>());
 	Tools.Add(MakeShared<FClaireonMetaSoundTool_ConnectPins>());
 	Tools.Add(MakeShared<FClaireonMetaSoundTool_Create>());
+	Tools.Add(MakeShared<ClaireonMetaSoundTool_GetText>());
+	Tools.Add(MakeShared<ClaireonMetaSoundTool_ApplyDelta>());
 	Tools.Add(MakeShared<FClaireonMetaSoundTool_ApplySpec>());
 	// Stateless discoverability + session-recovery tools
 	Tools.Add(MakeShared<FClaireonMetaSoundTool_ListActiveSessions>());

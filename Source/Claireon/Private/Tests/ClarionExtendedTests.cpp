@@ -59,6 +59,8 @@
 #include "Components/StateTreeComponentSchema.h"
 #include "Engine/PointLight.h"
 #include "LevelSequence.h"
+#include "MetasoundDocumentInterface.h"
+#include "MetasoundFrontendDocument.h"
 #include "PCGGraph.h"
 #include "PCGNode.h"
 #include "NiagaraSystem.h"
@@ -76,6 +78,10 @@
 #include "StateTreeState.h"
 #include "UObject/StrongObjectPtr.h"
 #include "WidgetBlueprint.h"
+#include "Engine/DataTable.h"
+#include "GameplayTagsManager.h"
+#include "Internationalization/StringTable.h"
+#include "Internationalization/StringTableCore.h"
 #include "WidgetBlueprintFactory.h"
 
 /** Base of the Clarion Extended tests, works on Blueprints that never reach the disk */
@@ -1370,6 +1376,77 @@ bool FClarionAssetScriptTest::RunTest(const FString& Parameters)
 	return TestNotNull(TEXT("Asset"), Asset);
 }
 
+IMPLEMENT_CUSTOM_SIMPLE_AUTOMATION_TEST(FClarionTableScriptTest, FClarionExtendedTestBase, "ClarionExtended.Tools.TableScript",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FClarionTableScriptTest::RunTest(const FString& Parameters)
+{
+	AssetPath = TEXT("/Game/__MCPTests/Auto/DT_Script");
+	Cleanup();
+	ON_SCOPE_EXIT { Cleanup(); };
+	const auto Run = [&](const FString& Script, bool bDryRun = false)
+	{
+		const TSharedRef<FJsonObject> Args = MakeShared<FJsonObject>();
+		Args->SetStringField(TEXT("asset_path"), AssetPath);
+		Args->SetStringField(TEXT("script"), Script);
+		Args->SetBoolField(TEXT("dry_run"), bDryRun);
+		return Call(TEXT("uobject_apply_script"), Args);
+	};
+	const auto Read = [&](const TCHAR* Filter = TEXT(""))
+	{
+		const TSharedRef<FJsonObject> Args = MakeShared<FJsonObject>();
+		Args->SetStringField(TEXT("asset_path"), AssetPath);
+		Args->SetStringField(TEXT("filter"), Filter);
+		const IClaireonTool::FToolResult Result = Call(TEXT("uobject_get_text"), Args);
+		return Result.bIsError ? Result.ErrorMessage : Result.Data->GetStringField(TEXT("text"));
+	};
+
+	UDataTable* Table = NewObject<UDataTable>(CreatePackage(*AssetPath), TEXT("DT_Script"), RF_Public | RF_Standalone | RF_Transactional);
+	Table->RowStruct = FGameplayTagTableRow::StaticStruct();
+	const FString Rows = TEXT("row First\n  Tag = Test.One\n  DevComment = \"One # two\"\nrow Second\n  Tag = Test.Two\nrow Third\n");
+	const IClaireonTool::FToolResult Dry = Run(Rows, /*bDryRun=*/true);
+	TestFalse(TEXT("Dry run: ") + Dry.ErrorMessage, Dry.bIsError);
+	TestEqual(TEXT("Rows after a dry run"), Table->GetRowMap().Num(), 0);
+	const IClaireonTool::FToolResult Made = Run(Rows);
+	TestFalse(TEXT("Rows: ") + Made.ErrorMessage, Made.bIsError);
+	TestEqual(TEXT("Rows made"), Table->GetRowMap().Num(), 3);
+	const FString Text = Read();
+	TestTrue(TEXT("Text: ") + Text, Text.EndsWith(Rows));
+	TestTrue(TEXT("Filter: ") + Read(TEXT("Test.Two")), Read(TEXT("Test.Two")).EndsWith(TEXT("row Second\n  Tag = Test.Two\n")) && !Read(TEXT("Test.Two")).Contains(TEXT("row First")));
+
+	const IClaireonTool::FToolResult Wrong = Run(TEXT("row First\n  Tag = Test.Other\n  NoSuchColumn = 1\n"));
+	TestTrue(TEXT("Unknown column: ") + Wrong.ErrorMessage, Wrong.bIsError && Wrong.ErrorMessage.Contains(TEXT("script line 3")) && Wrong.ErrorMessage.Contains(TEXT("DevComment: FString")));
+	TestTrue(TEXT("Unknown row"), Run(TEXT("del row Nobody\n")).bIsError);
+	TestTrue(TEXT("Row struct"), Run(TEXT("RowStruct = /Script/Engine.TableRowBase\n")).bIsError);
+	TestEqual(TEXT("Text after mistakes"), Read(), Text);
+
+	const IClaireonTool::FToolResult Edited = Run(TEXT("del row Third\nrow First\n  DevComment = \"New\"\n"));
+	TestFalse(TEXT("Edit: ") + Edited.ErrorMessage, Edited.bIsError);
+	TestTrue(TEXT("Edited: ") + Read(), Read().EndsWith(TEXT("row First\n  Tag = Test.One\n  DevComment = \"New\"\nrow Second\n  Tag = Test.Two\n")));
+
+	// The rows keep their order when all of them are made again
+	TestFalse(TEXT("Delete rows"), Run(TEXT("del row First\ndel row Second\n")).bIsError);
+	TestFalse(TEXT("Rows again"), Run(Rows).bIsError);
+	TestEqual(TEXT("Rebuilt text"), Read(), Text);
+
+	Cleanup();
+	AssetPath = TEXT("/Game/__MCPTests/Auto/ST_Script");
+	UStringTable* Strings = NewObject<UStringTable>(CreatePackage(*AssetPath), TEXT("ST_Script"), RF_Public | RF_Standalone | RF_Transactional);
+	const FString Lines = TEXT("Hello = \"Hi, \"you\"\\nthere\"\n\"a = b\" = \"Equals\"\nLast = \"\"\n");
+	TestFalse(TEXT("Strings dry run"), Run(Lines, /*bDryRun=*/true).bIsError);
+	TestTrue(TEXT("Strings after a dry run"), Read().StartsWith(TEXT("# 0 of 0")));
+	const IClaireonTool::FToolResult Added = Run(Lines);
+	TestFalse(TEXT("Strings: ") + Added.ErrorMessage, Added.bIsError);
+	TestTrue(TEXT("Strings text: ") + Read(), Read().EndsWith(Lines));
+	FString Source;
+	TestTrue(TEXT("Source string"), Strings->GetStringTable()->GetSourceString(TEXT("Hello"), Source) && Source == TEXT("Hi, \"you\"\nthere"));
+	TestTrue(TEXT("Missing quotes"), Run(TEXT("Last = text\ndel Hello\n")).bIsError);
+	TestTrue(TEXT("Deleted twice"), Run(TEXT("del Last\ndel Last\n")).bIsError);
+	TestTrue(TEXT("Strings after mistakes"), Read().EndsWith(Lines));
+	TestFalse(TEXT("Delete strings"), Run(TEXT("del \"a = b\"\ndel Last\n")).bIsError);
+	TestTrue(TEXT("Strings left: ") + Read(), Read().StartsWith(TEXT("# 1 of 1")));
+	return true;
+}
+
 IMPLEMENT_CUSTOM_SIMPLE_AUTOMATION_TEST(FClarionWidgetScriptTest, FClarionExtendedTestBase, "ClarionExtended.Widget.Script",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 bool FClarionWidgetScriptTest::RunTest(const FString& Parameters)
@@ -1862,6 +1939,129 @@ bool FClarionNiagaraScriptTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Event and stage are read: ") + WithParts, WithParts.Contains(TEXT("SpawnNumber = 3\n")) && WithParts.Contains(TEXT("SimulationStage #")));
 	TestFalse(TEXT("Remove"), Run(TEXT("del #Sparks\ndel User.Tint\ndel User.Rate")).bIsError);
 	TestEqual(TEXT("Text after the way back"), Read(), Empty);
+	return true;
+}
+
+IMPLEMENT_CUSTOM_SIMPLE_AUTOMATION_TEST(FClarionMetaSoundScriptTest, FClarionExtendedTestBase, "ClarionExtended.MetaSound.Script",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FClarionMetaSoundScriptTest::RunTest(const FString& Parameters)
+{
+	const FString Path = TEXT("/Game/__MCPTests/Auto/MS_Script");
+	const FString PresetPath = TEXT("/Game/__MCPTests/Auto/MS_Preset");
+	const auto CleanupAll = [&]
+	{
+		for (const FString& Each : { PresetPath, Path })
+		{
+			AssetPath = Each;
+			Cleanup();
+		}
+	};
+	CleanupAll();
+	ON_SCOPE_EXIT { CleanupAll(); };
+	const auto Tool = [&](const TCHAR* Name, const FString& Target, const FString& Script = FString(), bool bDryRun = false)
+	{
+		const TSharedRef<FJsonObject> Args = MakeShared<FJsonObject>();
+		Args->SetStringField(TEXT("asset_path"), Target);
+		if (!Script.IsEmpty())
+		{
+			Args->SetStringField(TEXT("script"), Script);
+			Args->SetBoolField(TEXT("dry_run"), bDryRun);
+		}
+		return Call(Name, Args);
+	};
+	const auto Run = [&](const FString& Script) { return Tool(TEXT("metasound_apply_delta"), Path, Script); };
+	const auto Read = [&](const FString& Target)
+	{
+		const IClaireonTool::FToolResult Result = Tool(TEXT("metasound_get_text"), Target);
+		return Result.bIsError ? Result.ErrorMessage : Result.Data->GetStringField(TEXT("text"));
+	};
+
+	for (const FString& Each : { Path, PresetPath })
+	{
+		const IClaireonTool::FToolResult Created = Tool(TEXT("metasound_create"), Each);
+		if (!TestFalse(TEXT("Create: ") + Created.ErrorMessage, Created.bIsError))
+		{
+			return false;
+		}
+	}
+	const FString Empty = Read(Path);
+	const FString Script = TEXT("Inputs.Gain:Float = 0.5\nInputs.Loop Sound:Bool constructor = true\nVariables.Last:Float = 2\n")
+		TEXT("Sine.Audio as Tone\n  Frequency = 220\nMultiply.Audio_by_Float as Volume\n  PrimaryOperand <- #Tone.Audio\n  AdditionalOperands <- Inputs.Gain\n  NodeComment = \"Loudness\"\n")
+		TEXT("Multiply.Float as Twice\n  PrimaryOperand <- Variables.Last.Delayed\nVariables.Last <- #Twice.Out\nOutputs.Level:Float <- #Twice.Out\nOutputs.UE.OutputFormat.Mono.Audio:0 <- #Volume.Out\n");
+	const IClaireonTool::FToolResult Dry = Tool(TEXT("metasound_apply_delta"), Path, Script, /*bDryRun=*/true);
+	TestFalse(TEXT("Dry run: ") + Dry.ErrorMessage, Dry.bIsError);
+	TestEqual(TEXT("Text after a dry run"), Read(Path), Empty);
+	const IClaireonTool::FToolResult Made = Run(Script);
+	TestFalse(TEXT("Script: ") + Made.ErrorMessage, Made.bIsError);
+	const FString Text = Read(Path);
+	for (const TCHAR* Part : { TEXT("Inputs.Gain:Float = 0.5\n"), TEXT("Inputs.Loop Sound:Bool constructor = True\n"), TEXT("Variables.Last:Float = 2\n"), TEXT("  Frequency = 220\n"), TEXT("  AdditionalOperands <- Inputs.Gain\n"),
+		TEXT("  NodeComment = \"Loudness\"\n"), TEXT("  PrimaryOperand <- Variables.Last.Delayed\n"), TEXT("Variables.Last <- #"), TEXT("Outputs.Level:Float <- #"), TEXT("Outputs.UE.OutputFormat.Mono.Audio:0 <- #") })
+	{
+		TestTrue(FString::Printf(TEXT("Text has '%s': %s"), Part, *Text), Text.Contains(Part));
+	}
+	TestFalse(TEXT("Text as a script"), Run(Text).bIsError);
+	TestEqual(TEXT("Text after its own script"), Read(Path), Text);
+
+	// Nodes of one sound do not lie on each other
+	const IMetaSoundDocumentInterface* Sound = Cast<IMetaSoundDocumentInterface>(LoadObject<UObject>(nullptr, *Path));
+	if (!TestNotNull(TEXT("Sound"), Sound))
+	{
+		return false;
+	}
+	TMap<FString, FVector2D> Places;
+	for (const FMetasoundFrontendNode& Node : Sound->GetConstDocument().RootGraph.GetConstDefaultGraph().Nodes)
+	{
+		const FMetasoundFrontendClass* Class = Sound->GetConstDocument().Dependencies.FindByPredicate([&Node](const FMetasoundFrontendClass& Each) { return Each.ID == Node.ClassID; });
+		if (!Class || Class->Metadata.GetType() == EMetasoundFrontendClassType::Input || Class->Metadata.GetType() == EMetasoundFrontendClassType::Variable)
+		{
+			continue;
+		}
+		TestEqual(FString::Printf(TEXT("Places of '%s'"), *Node.Name.ToString()), Node.Style.Display.Locations.Num(), 1);
+		for (const TPair<FGuid, FVector2D>& Location : Node.Style.Display.Locations)
+		{
+			for (const TPair<FString, FVector2D>& Other : Places)
+			{
+				TestFalse(FString::Printf(TEXT("'%s' lies on '%s'"), *Node.Name.ToString(), *Other.Key), FMath::Abs(Other.Value.X - Location.Value.X) < 100 && FMath::Abs(Other.Value.Y - Location.Value.Y) < 40);
+			}
+			Places.Add(Node.Name.ToString() + Node.GetID().ToString(), Location.Value);
+		}
+	}
+
+	FString Tone;
+	Text.Split(TEXT("Sine.Audio #"), nullptr, &Tone);
+	Tone = Tone.Left(8);
+	const TPair<const TCHAR*, const TCHAR*> Mistakes[] = {
+		{ TEXT("Sine.Audoi as A\n"), TEXT("Sine.Audio") },
+		{ TEXT("#%s\n  Frequncy = 1\n"), TEXT("Frequency:Float") },
+		{ TEXT("#%s\n  Frequency <- #%s.Audio\n"), TEXT("loop") },
+		{ TEXT("Multiply.Float as B\n  PrimaryOperand <- #%s.Audio\n"), TEXT("cannot connect") },
+		{ TEXT("#%s\n  Frequency = loud\n"), TEXT("no value of the type 'Float'") },
+		{ TEXT("Inputs.New = 1\n"), TEXT("needs a type") },
+		{ TEXT("Inputs.Gain:Int32 = 1\n"), TEXT("is Float") },
+		{ TEXT("del Outputs.UE.OutputFormat.Mono.Audio:0\n"), TEXT("interface") },
+	};
+	for (const TPair<const TCHAR*, const TCHAR*>& Mistake : Mistakes)
+	{
+		const IClaireonTool::FToolResult Wrong = Run(FString(Mistake.Key).Replace(TEXT("%s"), *Tone));
+		TestTrue(FString::Printf(TEXT("'%s' says '%s': %s"), Mistake.Key, Mistake.Value, *Wrong.ErrorMessage), Wrong.bIsError && Wrong.ErrorMessage.Contains(Mistake.Value) && Wrong.ErrorMessage.Contains(TEXT("script line")));
+	}
+	TestEqual(TEXT("Text after mistakes"), Read(Path), Text);
+
+	const IClaireonTool::FToolResult Edited = Run(FString::Printf(TEXT("#%s\n  del Frequency\ndel Inputs.Loop Sound\nOutputs.Level <- Inputs.Gain\nVariables.Last <- None\nOutputFormat = Stereo\n"), *Tone));
+	TestFalse(TEXT("Edit: ") + Edited.ErrorMessage, Edited.bIsError);
+	const FString After = Read(Path);
+	TestTrue(TEXT("Edited: ") + After, !After.Contains(TEXT("Frequency")) && !After.Contains(TEXT("Loop Sound")) && !After.Contains(TEXT("Variables.Last <-"))
+		&& After.Contains(TEXT("Outputs.Level:Float <- Inputs.Gain\n")) && After.Contains(TEXT("OutputFormat = Stereo\n")));
+
+	const auto RunPreset = [&](const FString& Lines) { return Tool(TEXT("metasound_apply_delta"), PresetPath, Lines); };
+	const IClaireonTool::FToolResult Preset = RunPreset(FString::Printf(TEXT("Preset = %s\nInputs.Gain = 0.25\n"), *Path));
+	TestFalse(TEXT("Preset: ") + Preset.ErrorMessage, Preset.bIsError);
+	TestTrue(TEXT("Preset text: ") + Read(PresetPath), Read(PresetPath).Contains(FString::Printf(TEXT("Preset = %s\n"), *Path)) && Read(PresetPath).Contains(TEXT("Inputs.Gain:Float = 0.25\n")));
+	TestTrue(TEXT("Node in a preset"), RunPreset(TEXT("Sine.Audio as A\n")).bIsError);
+	TestFalse(TEXT("Inherit"), RunPreset(TEXT("del Inputs.Gain\n")).bIsError);
+	TestTrue(TEXT("Inherited: ") + Read(PresetPath), Read(PresetPath).Contains(TEXT("# inherited: Gain:Float")));
+	TestFalse(TEXT("From preset"), RunPreset(TEXT("Preset = None\n")).bIsError);
+	TestFalse(TEXT("No preset: ") + Read(PresetPath), Read(PresetPath).Contains(TEXT("Preset =")));
 	return true;
 }
 

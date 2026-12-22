@@ -25,6 +25,8 @@ public:
 	static FString CleanLine(const FString& Line);
 	/** 7.500000 becomes 7.5 */
 	static FString ShortNumbers(const FString& Text);
+	/** Name of a member as the editor shows it, without the id that user structs add */
+	static FString MemberName(const FProperty* Property);
 	/** Type of a property bag member: 'float', 'Actor', 'class Actor', any with '[]' */
 	static FString BagTypeText(const FPropertyBagPropertyDesc& Desc);
 	static bool ParseBagType(const FString& Text, FName Name, FPropertyBagPropertyDesc& Out, FString& OutError);
@@ -32,4 +34,6 @@ public:
 private:
 	static void WriteProperty(const FProperty* Property, const FString& Path, const void* Value, const void* Default, const UObject* Owner, const FString& Indent, FString& Out);
 	static int32 FindOperator(const FString& Line);
+	/** Internal names of user struct members inside of the property and the names the editor shows */
+	static void CollectMemberNames(const FProperty* Property, TSet<const UStruct*>& Visited, TMap<FString, FString>& Out);
 };

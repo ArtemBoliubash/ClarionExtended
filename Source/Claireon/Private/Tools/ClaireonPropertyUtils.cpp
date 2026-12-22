@@ -172,6 +172,8 @@ bool ResolvePath(
 		const bool bIsLast = (i == Segments.Num() - 1);
 
 		FProperty* Prop = CurrentStruct->FindPropertyByName(FName(*Seg.Name));
+		// Members of user structs are written with the name the editor shows
+		Prop = Prop ? Prop : CurrentStruct->CustomFindProperty(FName(*Seg.Name));
 		if (!Prop)
 		{
 			OutError = FString::Printf(TEXT("Property '%s' not found on '%s'"), *Seg.Name, *CurrentStruct->GetName());

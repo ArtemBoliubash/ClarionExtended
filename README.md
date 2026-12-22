@@ -28,7 +28,7 @@ The plugin is based on [Claireon 2.2.0](https://github.com/believer-oss/claireon
 - [What changed compared to Claireon](#what-changed-compared-to-claireon)
 - [Reading a graph: JSON vs text](#reading-a-graph-json-vs-text)
 - [Editing a graph in one call](#editing-a-graph-in-one-call)
-- [Other assets as text](#other-assets-as-text): Anim Blueprints, Behavior Trees, State Trees, Level Sequences, Niagara, PCG, widgets, materials and their instances, Data Assets
+- [Other assets as text](#other-assets-as-text): Anim Blueprints, Behavior Trees, State Trees, Level Sequences, Niagara, PCG, MetaSounds, widgets, materials and their instances, Data Assets, Data Tables and String Tables
 - [Blueprint search](#blueprint-search)
 - [Console commands](#console-commands)
 - [Tests](#tests)
@@ -388,6 +388,33 @@ Output
 - `Settings = /Game/...` makes a node use a settings asset. A named reroute is read with `Declaration <- #id`.
 - `#id` names a node that is in the graph already, `del #id` removes it. New nodes are laid out.
 
+### MetaSounds
+
+`metasound_get_text` and `metasound_apply_delta`, for Sources and Patches:
+
+```
+OutputFormat = Stereo
+Inputs.Sounds:WaveAsset:Array = (/Game/Audio/Step_01,/Game/Audio/Step_02)
+Inputs.Gain:Float = 0.5
+Variables.Last:Float = 0
+Array.Random_Get.WaveAsset:Array as Pick
+  Next <- Inputs.UE.Source.OnPlay
+  In Array <- Inputs.Sounds
+Wave_Player.Stereo as Player
+  Play <- #Pick.On Next
+  Wave Asset <- #Pick.Value
+Multiply.Audio_by_Float as Volume
+  PrimaryOperand <- #Player.Out Left
+  AdditionalOperands <- Inputs.Gain
+Outputs.UE.OutputFormat.Stereo.Audio:0 <- #Volume.Out
+```
+
+- A node is written by its class name, another MetaSound by its asset path. An unknown class gets similar names in the error.
+- `Inputs.Name:Type = value`, `Outputs.Name:Type <- #id.Pin` and `Variables.Name:Type = value` make members of the graph, `Inputs.Name:Type constructor = value` one that is read only at the start.
+- `Variables.Name <- #id.Pin` sets a variable, `<- Variables.Name.Delayed` reads its value from the block before.
+- `Preset = /Game/Audio/MS_Base` makes a preset, its text is the parent and the inputs it overrides. `del Inputs.Name` takes the value of the parent again.
+- 1,285 real MetaSounds, most of them presets, are read in 5 seconds.
+
 ### Anim Blueprints
 
 `animbp_get_text` reads all anim graphs and state machines of an Anim Blueprint, or one of them with `graph=`. `animbp_apply_delta` takes the same text:
@@ -533,6 +560,24 @@ Loot += (Item="Gold",Count=5)
 Loot[0].Count = 3
 del Tags[2]
 ```
+
+### Data Tables and String Tables
+
+The same two tools, a Data Table has its rows and a String Table its strings as text:
+
+```
+row Goblin
+  Health = 50
+  Loot = (Item="Gold",Count=5)
+del row Orc
+```
+
+```
+Menu.Start = "Start game"
+del Menu.Old
+```
+
+- A row that is not there is made, only the columns that differ from the default are listed. `filter="Goblin"` reads only the rows that contain the text.
 
 ## Blueprint search
 

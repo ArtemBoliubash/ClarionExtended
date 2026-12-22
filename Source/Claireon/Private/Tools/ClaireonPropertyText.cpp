@@ -40,7 +40,7 @@ FString FClaireonPropertyText::WriteStruct(const UScriptStruct* Struct, const vo
 		if (It->HasAnyPropertyFlags(CPF_Edit) && !It->HasAnyPropertyFlags(CPF_Transient | CPF_Deprecated) && !Skip.Contains(It->GetFName()) && !It->Identical_InContainer(Data, Defaults.GetStructMemory(), 0, PPF_DeepComparison))
 		{
 			const bool bShadowed = Shadow && Shadow->FindPropertyByName(It->GetFName());
-			WriteProperty(*It, (bShadowed ? ShadowPrefix : FString()) + It->GetName(), It->ContainerPtrToValuePtr<void>(Data), It->ContainerPtrToValuePtr<void>(Defaults.GetStructMemory()), Owner, Indent, Out);
+			WriteProperty(*It, (bShadowed ? ShadowPrefix : FString()) + MemberName(*It), It->ContainerPtrToValuePtr<void>(Data), It->ContainerPtrToValuePtr<void>(Defaults.GetStructMemory()), Owner, Indent, Out);
 		}
 	}
 	return Out;
@@ -100,6 +100,27 @@ void FClaireonPropertyText::WriteProperty(const FProperty* Property, const FStri
 	const FArrayProperty* ArrayProperty = CastField<FArrayProperty>(Property);
 	// Elements compare with their own defaults, not with the default array
 	Property->ExportTextItem_Direct(Text, Value, ArrayProperty || Property->IsA<FMapProperty>() || Property->IsA<FSetProperty>() ? nullptr : Default, const_cast<UObject*>(Owner), PPF_None);
+	// 'Name_2_<32 hex digits>=' is a member of a user struct
+	bool bIds = false;
+	for (int32 Index = 33; Index < Text.Len() && !bIds; ++Index)
+	{
+		int32 First = Text[Index] == TEXT('=') ? Index - 1 : INDEX_NONE;
+		while (First > Index - 33 && FChar::IsHexDigit(Text[First]))
+		{
+			--First;
+		}
+		bIds = First == Index - 33 && Text[First] == TEXT('_');
+	}
+	if (bIds)
+	{
+		TMap<FString, FString> Names;
+		TSet<const UStruct*> Visited;
+		CollectMemberNames(Property, Visited, Names);
+		for (const TPair<FString, FString>& Name : Names)
+		{
+			Text.ReplaceInline(*(Name.Key + TEXT("=")), *(Name.Value + TEXT("=")), ESearchCase::CaseSensitive);
+		}
+	}
 	if (ArrayProperty && (Text.Len() > 160 || ArrayProperty->Inner->HasAnyPropertyFlags(CPF_InstancedReference)))
 	{
 		const FStructProperty* InnerStruct = CastField<FStructProperty>(ArrayProperty->Inner);
@@ -131,6 +152,55 @@ void FClaireonPropertyText::WriteProperty(const FProperty* Property, const FStri
 	}
 	const bool bNumbers = Property->IsA<FFloatProperty>() || Property->IsA<FDoubleProperty>() || (StructProperty && !Text.Contains(TEXT("\"")) && !Text.Contains(TEXT("/")));
 	Out += FString::Printf(TEXT("%s%s = %s\n"), *Indent, *Path, bNumbers ? *ShortNumbers(Text) : *Text);
+}
+
+FString FClaireonPropertyText::MemberName(const FProperty* Property)
+{
+	const FString Name = Property->GetAuthoredName();
+	for (const TCHAR Char : Name)
+	{
+		// Other signs would break a path
+		if (!FChar::IsAlnum(Char) && Char != TEXT('_') && Char != TEXT(' '))
+		{
+			return Property->GetName();
+		}
+	}
+	return Name.IsEmpty() ? Property->GetName() : Name;
+}
+
+void FClaireonPropertyText::CollectMemberNames(const FProperty* Property, TSet<const UStruct*>& Visited, TMap<FString, FString>& Out)
+{
+	if (const FArrayProperty* Array = CastField<FArrayProperty>(Property))
+	{
+		CollectMemberNames(Array->Inner, Visited, Out);
+	}
+	else if (const FSetProperty* Set = CastField<FSetProperty>(Property))
+	{
+		CollectMemberNames(Set->ElementProp, Visited, Out);
+	}
+	else if (const FMapProperty* Map = CastField<FMapProperty>(Property))
+	{
+		CollectMemberNames(Map->KeyProp, Visited, Out);
+		CollectMemberNames(Map->ValueProp, Visited, Out);
+	}
+	else if (const FStructProperty* Struct = CastField<FStructProperty>(Property))
+	{
+		bool bKnown = false;
+		Visited.Add(Struct->Struct, &bKnown);
+		if (bKnown)
+		{
+			return;
+		}
+		for (TFieldIterator<FProperty> It(Struct->Struct); It; ++It)
+		{
+			const FString Name = MemberName(*It);
+			if (Name != It->GetName())
+			{
+				Out.Add(It->GetName(), Name);
+			}
+			CollectMemberNames(*It, Visited, Out);
+		}
+	}
 }
 
 FString FClaireonPropertyText::ShortNumbers(const FString& Text)

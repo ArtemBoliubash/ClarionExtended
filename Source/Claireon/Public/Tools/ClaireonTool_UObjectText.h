@@ -5,7 +5,7 @@
 
 #include "Tools/IClaireonTool.h"
 
-/** Data Asset or another plain asset as 'Name = value' lines */
+/** Data Asset, table or another plain asset as 'Name = value' lines */
 class CLAIREON_API ClaireonTool_UObjectGetText : public IClaireonTool
 {
 public:
@@ -35,5 +35,6 @@ private:
 		TArray<TPair<int32, FString>> Lines;
 	};
 	static bool Parse(const FString& AssetPath, const FString& Script, TArray<FPart>& OutParts, FString& OutError);
-	static bool RunLines(UObject* Object, const FPart& Part, FString& OutError);
+	/** With bCheckOnly nothing but copies is changed */
+	static bool RunLines(UObject* Object, const FPart& Part, bool bCheckOnly, FString& OutError);
 };

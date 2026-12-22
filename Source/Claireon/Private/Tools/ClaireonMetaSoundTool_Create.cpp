@@ -11,6 +11,7 @@
 #include "Dom/JsonObject.h"
 
 #if __has_include("MetasoundSource.h")
+#include "Metasound.h"
 #include "MetasoundSource.h"
 #endif
 
@@ -27,7 +28,8 @@ FString FClaireonMetaSoundTool_Create::GetDescription() const
 TSharedPtr<FJsonObject> FClaireonMetaSoundTool_Create::GetInputSchema() const
 {
 	FToolSchemaBuilder S;
-	S.AddString(TEXT("asset_path"), TEXT("Destination path for the new UMetaSoundSource (must start with /Game/)"), true);
+	S.AddString(TEXT("asset_path"), TEXT("Destination path for the new MetaSound (must start with /Game/)"), true);
+	S.AddBoolean(TEXT("patch"), TEXT("Make a MetaSound Patch, a graph that other MetaSounds use as a node"));
 	return S.Build();
 }
 
@@ -55,7 +57,9 @@ IClaireonTool::FToolResult FClaireonMetaSoundTool_Create::Execute(const TSharedP
 	}
 
 	UPackage* Package = CreatePackage(*Canon);
-	UObject* NewAsset = NewObject<UObject>(Package, UMetaSoundSource::StaticClass(), *ObjectName,
+	bool bPatch = false;
+	Arguments->TryGetBoolField(TEXT("patch"), bPatch);
+	UObject* NewAsset = NewObject<UObject>(Package, bPatch ? UMetaSoundPatch::StaticClass() : UMetaSoundSource::StaticClass(), *ObjectName,
 		RF_Public | RF_Standalone | RF_Transactional | RF_LoadCompleted);
 	if (!NewAsset) return MakeErrorResult(TEXT("NewObject failed"));
 	FAssetRegistryModule::AssetCreated(NewAsset);
@@ -63,7 +67,7 @@ IClaireonTool::FToolResult FClaireonMetaSoundTool_Create::Execute(const TSharedP
 
 	TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
 	Data->SetStringField(TEXT("asset_path"), NewAsset->GetPathName());
-	Data->SetStringField(TEXT("kind"), TEXT("metasound_source"));
-	return MakeSuccessResult(Data, FString::Printf(TEXT("Created MetaSoundSource at %s"), *NewAsset->GetPathName()));
+	Data->SetStringField(TEXT("kind"), bPatch ? TEXT("metasound_patch") : TEXT("metasound_source"));
+	return MakeSuccessResult(Data, FString::Printf(TEXT("Created %s at %s"), *NewAsset->GetClass()->GetName(), *NewAsset->GetPathName()));
 #endif
 }
