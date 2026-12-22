@@ -220,39 +220,4 @@ public:
 	 */
 	static FString BuildSemanticDocString(const TSharedPtr<IClaireonTool>& Tool);
 
-#if WITH_UNTESTED
-	/**
-	 * Returns the raw in-memory database pointer for low-level test assertions.
-	 * Only available in test builds (WITH_UNTESTED).  Caller must call EnsureBuilt()
-	 * first; returns nullptr if the database is not open.
-	 */
-	static FSQLiteDatabase* GetDatabaseForTest();
-
-	/**
-	 * Test-only RRF tuning hook. Overrides the RRF dampening constant K and the
-	 * lexical/semantic fusion weights that FindNearestHybrid reads at call time.
-	 * The near-exact boost is recomputed as 1.0/K at use, so tuning K also rescales
-	 * the boost consistently. Defaults are 60 / 1.0 / 1.0 (the fixed production
-	 * values); in a non-test build these are never mutated. Single-threaded harness
-	 * use only -- no synchronization. Always pair with ResetRrfParamsForTest() so
-	 * subsequent tests see the production defaults.
-	 */
-	static void SetRrfParamsForTest(float K, float LexW, float SemW);
-
-	/** Restore the production RRF defaults (60 / 1.0 / 1.0). Test-only. */
-	static void ResetRrfParamsForTest();
-
-	/**
-	 * Test-only probe for the query-domain category signal used by the
-	 * FindNearest / FindNearestHybrid domain boost: true when Query names
-	 * Category as its domain. Tokenizes Query exactly as the retrieval paths do.
-	 */
-	static bool CategoryMatchesQueryDomainForTest(const FString& Category, const FString& Query);
-
-	/**
-	 * Test-only probe for the operation-coverage signal: fraction of
-	 * Operation's tokens present verbatim in Query, in [0, 1].
-	 */
-	static double OperationTokenCoverageForTest(const FString& Operation, const FString& Query);
-#endif
 };

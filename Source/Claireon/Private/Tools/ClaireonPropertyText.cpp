@@ -7,13 +7,14 @@
 #include "BehaviorTree/BehaviorTreeTypes.h"
 #include "Internationalization/TextNamespaceUtil.h"
 #include "Internationalization/TextPackageNamespaceUtil.h"
+#include "StructUtils/PropertyBag.h"
 #include "UObject/StructOnScope.h"
 #include "UObject/UnrealType.h"
 
-FString FClaireonPropertyText::Write(const UObject* Object, const FString& Indent, const TSet<FName>& Skip)
+FString FClaireonPropertyText::Write(const UObject* Object, const FString& Indent, const TSet<FName>& Skip, const UObject* Defaults)
 {
 	FString Out;
-	const UObject* Defaults = Object->GetArchetype();
+	Defaults = Defaults ? Defaults : Object->GetArchetype();
 	for (TFieldIterator<FProperty> It(Object->GetClass()); It; ++It)
 	{
 		if (!It->HasAnyPropertyFlags(CPF_Edit) || It->HasAnyPropertyFlags(CPF_Transient | CPF_Deprecated) || Skip.Contains(It->GetFName()) || It->Identical_InContainer(Object, Defaults, 0, PPF_DeepComparison))
@@ -326,4 +327,65 @@ bool FClaireonPropertyText::Apply(UObject* Object, const FString& Line, FString&
 		}
 	}
 	return bAdd ? ClaireonPropertyUtils::AddArrayElement(Object, Path, Value, OutError) : ClaireonPropertyUtils::WritePropertyByPath(Object, Path, Value, OutError);
+}
+
+FString FClaireonPropertyText::BagTypeText(const FPropertyBagPropertyDesc& Desc)
+{
+	const UObject* Type = Desc.ValueTypeObject;
+	FString Out = StaticEnum<EPropertyBagPropertyType>()->GetNameStringByValue(static_cast<int64>(Desc.ValueType)).ToLower();
+	const bool bNamed = Desc.ValueType == EPropertyBagPropertyType::Enum || Desc.ValueType == EPropertyBagPropertyType::Struct || Desc.ValueType == EPropertyBagPropertyType::Object;
+	if (Type)
+	{
+		const FString Name = Type->GetPathName().StartsWith(TEXT("/Script/")) ? Type->GetName() : Type->GetPathName();
+		Out = bNamed ? Name : Out + TEXT(" ") + Name;
+	}
+	const EPropertyBagContainerType Container = Desc.ContainerTypes.GetFirstContainerType();
+	return Out + (Container == EPropertyBagContainerType::Array ? TEXT("[]") : Container == EPropertyBagContainerType::Set ? TEXT("{}") : TEXT(""));
+}
+
+bool FClaireonPropertyText::ParseBagType(const FString& Text, FName Name, FPropertyBagPropertyDesc& Out, FString& OutError)
+{
+	FString Type = Text.TrimStartAndEnd();
+	const EPropertyBagContainerType Container = Type.RemoveFromEnd(TEXT("[]")) ? EPropertyBagContainerType::Array : Type.RemoveFromEnd(TEXT("{}")) ? EPropertyBagContainerType::Set : EPropertyBagContainerType::None;
+	const UEnum* Kinds = StaticEnum<EPropertyBagPropertyType>();
+	FString Kind;
+	FString Object;
+	if (!Type.Split(TEXT(" "), &Kind, &Object))
+	{
+		Kind = Type;
+	}
+	Kind = Kind.Equals(TEXT("int"), ESearchCase::IgnoreCase) ? TEXT("int32") : *Kind;
+	const int64 Value = Kinds->GetValueByNameString(Kind);
+	if (Value != INDEX_NONE && Object.IsEmpty() && Value != static_cast<int64>(EPropertyBagPropertyType::None))
+	{
+		Out = FPropertyBagPropertyDesc(Name, Container, static_cast<EPropertyBagPropertyType>(Value));
+		return true;
+	}
+
+	const FString ObjectName = Object.IsEmpty() ? Type : Object.TrimStart();
+	const UObject* Found = nullptr;
+	if (ObjectName.StartsWith(TEXT("/")))
+	{
+		Found = LoadObject<UObject>(nullptr, *ObjectName);
+	}
+	if (!Found && Object.IsEmpty())
+	{
+		Found = FindFirstObject<UScriptStruct>(*ObjectName, EFindFirstObjectOptions::NativeFirst);
+		Found = Found ? Found : FindFirstObject<UEnum>(*ObjectName, EFindFirstObjectOptions::NativeFirst);
+	}
+	if (!Found)
+	{
+		ClaireonNameResolver::FNameResolveResult Result;
+		Found = ClaireonNameResolver::ResolveClassName(ObjectName, UObject::StaticClass(), Result);
+	}
+	if (!Found || (!Object.IsEmpty() && Value == INDEX_NONE))
+	{
+		OutError = FString::Printf(TEXT("type '%s' not found, use bool, int32, float, name, string, a struct, an enum, a class, 'class Actor', or any of them with []"), *Type);
+		return false;
+	}
+	const EPropertyBagPropertyType Resolved = !Object.IsEmpty() ? static_cast<EPropertyBagPropertyType>(Value)
+		: Found->IsA<UScriptStruct>() ? EPropertyBagPropertyType::Struct
+		: Found->IsA<UEnum>() ? EPropertyBagPropertyType::Enum : EPropertyBagPropertyType::Object;
+	Out = FPropertyBagPropertyDesc(Name, Container, Resolved, Found);
+	return true;
 }

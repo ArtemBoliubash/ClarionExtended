@@ -11,8 +11,6 @@
 
 namespace ClaireonPIEWorldResolverInternal
 {
-	TWeakObjectPtr<UWorld> GClaireonPIEWorldResolver_TestOverrideWorld;
-
 	FString ClaireonPIEWorldResolver_DescribeCandidates(TArrayView<const ClaireonPIEWorldResolver::FPIEContextCandidate> Candidates)
 	{
 		TArray<FString> Parts;
@@ -152,11 +150,6 @@ int32 SelectPIEContextIndex(TArrayView<const FPIEContextCandidate> Candidates, c
 
 UWorld* ResolvePIEWorld(const TSharedPtr<FJsonObject>& Arguments, FString& OutError)
 {
-	if (UWorld* OverrideWorld = GClaireonPIEWorldResolver_TestOverrideWorld.Get(); IsValid(OverrideWorld))
-	{
-		return OverrideWorld;
-	}
-
 	FPIEWorldRequest Request;
 	if (!ParseRequest(Arguments, Request, OutError))
 	{
@@ -232,11 +225,6 @@ void AddSchemaParams(const TSharedPtr<FJsonObject>& Properties)
 	NetModeEnum.Add(MakeShared<FJsonValueString>(TEXT("client")));
 	NetModeProp->SetArrayField(TEXT("enum"), NetModeEnum);
 	Properties->SetObjectField(TEXT("net_mode"), NetModeProp);
-}
-
-void SetPIEWorldOverrideForTesting(UWorld* World)
-{
-	GClaireonPIEWorldResolver_TestOverrideWorld = World;
 }
 
 } // namespace ClaireonPIEWorldResolver

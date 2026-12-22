@@ -75,6 +75,26 @@ UStateTree* FClaireonStateTreeScript::MakeCopy(const UStateTree* Original)
 			Node.ExecutionRuntimeDataObject = Node.ExecutionRuntimeDataObject ? DuplicateObject<UObject>(Node.ExecutionRuntimeDataObject, To) : nullptr;
 		}
 	}
+	// Since 5.9 a state is not inside the state above it, so a copy of the root still has the original children
+	const auto CopyChildren = [To](auto& Self, UStateTreeState* State) -> void
+	{
+		for (TObjectPtr<UStateTreeState>& Child : State->Children)
+		{
+			if (Child)
+			{
+				Child = Child->IsIn(To) ? Child.Get() : DuplicateObject<UStateTreeState>(Child, To);
+				Child->Parent = State;
+				Self(Self, Child);
+			}
+		}
+	};
+	for (UStateTreeState* Root : To->SubTrees)
+	{
+		if (Root)
+		{
+			CopyChildren(CopyChildren, Root);
+		}
+	}
 	To->EditorBindings.SetBindingsOwner(To);
 	return Copy;
 }
@@ -418,20 +438,6 @@ FString FClaireonStateTreeScript::LinkText(const FStateTreeStateLink& Link) cons
 	return Find(Link.ID, Place) ? TEXT("#") + ShortId(Link.ID) : FString::Printf(TEXT("None # the state '%s' was removed"), *Link.Name.ToString());
 }
 
-FString FClaireonStateTreeScript::TypeText(const FPropertyBagPropertyDesc& Desc)
-{
-	const UObject* Type = Desc.ValueTypeObject;
-	FString Out = StaticEnum<EPropertyBagPropertyType>()->GetNameStringByValue(static_cast<int64>(Desc.ValueType)).ToLower();
-	const bool bNamed = Desc.ValueType == EPropertyBagPropertyType::Enum || Desc.ValueType == EPropertyBagPropertyType::Struct || Desc.ValueType == EPropertyBagPropertyType::Object;
-	if (Type)
-	{
-		const FString Name = Type->GetPathName().StartsWith(TEXT("/Script/")) ? Type->GetName() : Type->GetPathName();
-		Out = bNamed ? Name : Out + TEXT(" ") + Name;
-	}
-	const EPropertyBagContainerType Container = Desc.ContainerTypes.GetFirstContainerType();
-	return Out + (Container == EPropertyBagContainerType::Array ? TEXT("[]") : Container == EPropertyBagContainerType::Set ? TEXT("{}") : TEXT(""));
-}
-
 void FClaireonStateTreeScript::WriteParameters(const FInstancedPropertyBag& Bag, const UObject* Owner, const FString& Indent, FString& Out) const
 {
 	const UPropertyBag* Type = Bag.GetPropertyBagStruct();
@@ -443,7 +449,7 @@ void FClaireonStateTreeScript::WriteParameters(const FInstancedPropertyBag& Bag,
 	{
 		if (Desc.CachedProperty)
 		{
-			FClaireonPropertyText::WriteValue(Desc.CachedProperty, FString::Printf(TEXT("Parameters.%s:%s"), *Desc.Name.ToString(), *TypeText(Desc)), Desc.CachedProperty->ContainerPtrToValuePtr<void>(Bag.GetValue().GetMemory()), Owner, Indent, Out);
+			FClaireonPropertyText::WriteValue(Desc.CachedProperty, FString::Printf(TEXT("Parameters.%s:%s"), *Desc.Name.ToString(), *FClaireonPropertyText::BagTypeText(Desc)), Desc.CachedProperty->ContainerPtrToValuePtr<void>(Bag.GetValue().GetMemory()), Owner, Indent, Out);
 		}
 	}
 }
@@ -463,6 +469,12 @@ bool FClaireonStateTreeScript::Run(const FString& Script, FString& OutError)
 		}
 	});
 	const FGuid Root;
+	bFromOther = FClaireonTreeText::IsFromOther(Script, [this](const FString& Id)
+		{
+			FGuid Found;
+			FString Error;
+			return FindId(Id, Found, Error);
+		});
 	const bool bOk = FClaireonTreeText::Run<FGuid>(Script,
 		[this](const FClaireonTreeText::FNodeLine& Line, const FGuid* Above, FGuid& OutId, FString& Error)
 		{
@@ -516,7 +528,8 @@ bool FClaireonStateTreeScript::RunNodeLine(const FClaireonTreeText::FNodeLine& L
 		OutError = TEXT("the node above was removed");
 		return false;
 	}
-	if (!Line.Id.IsEmpty())
+	const bool bNew = bFromOther && !Line.Class.IsEmpty() && !Names.Contains(Line.Id);
+	if (!Line.Id.IsEmpty() && !bNew)
 	{
 		FPlace Place;
 		if (!FindId(Line.Id, OutId, OutError) || !Find(OutId, Place))
@@ -538,7 +551,7 @@ bool FClaireonStateTreeScript::RunNodeLine(const FClaireonTreeText::FNodeLine& L
 		const FGuid Old = Place.IsState() ? (Place.State->Parent ? Place.State->Parent->ID : FGuid()) : Place.Node && Place.Transition ? Place.Transition->ID : Place.State ? Place.State->ID : FGuid();
 		return (Line.Index == INDEX_NONE && (!Above || *Above == Old)) || Move(Place, Above ? Above : Old.IsValid() ? &Old : nullptr, Line.Index, OutError);
 	}
-	if (!Line.Name.IsEmpty() && Names.Contains(Line.Name))
+	if (!bNew && !Line.Name.IsEmpty() && Names.Contains(Line.Name))
 	{
 		OutError = FString::Printf(TEXT("the name '%s' is taken by another new node"), *Line.Name);
 		return false;
@@ -552,6 +565,14 @@ bool FClaireonStateTreeScript::RunNodeLine(const FClaireonTreeText::FNodeLine& L
 			return false;
 		}
 		const FName Name = Line.Name.IsEmpty() ? FName(TEXT("New State")) : FName(*Line.Name);
+		// A new tree has a root already
+		const TObjectPtr<UStateTreeState>* Same = bNew && !Above ? Data->SubTrees.FindByPredicate([&](const UStateTreeState* State) { return State && State->Name == Name && !NewIds.Contains(State->ID); }) : nullptr;
+		if (Same)
+		{
+			OutId = (*Same)->ID;
+			Names.Add(Line.Id, OutId);
+			return true;
+		}
 		UStateTreeState& State = Above ? AbovePlace.State->AddChildState(Name) : Data->AddSubTree(Name);
 		OutId = State.ID;
 		if (Line.Index != INDEX_NONE && !MoveState(&State, State.Parent, Line.Index, OutError))
@@ -586,9 +607,13 @@ bool FClaireonStateTreeScript::RunNodeLine(const FClaireonTreeText::FNodeLine& L
 		}
 	}
 	NewIds.Add(OutId);
-	if (!Line.Name.IsEmpty())
+	if (!Line.Name.IsEmpty() && !Names.Contains(Line.Name))
 	{
 		Names.Add(Line.Name, OutId);
+	}
+	if (bNew)
+	{
+		Names.Add(Line.Id, OutId);
 	}
 	return true;
 }
@@ -725,7 +750,11 @@ bool FClaireonStateTreeScript::MoveState(UStateTreeState* State, UStateTreeState
 		}
 	}
 	(State->Parent ? State->Parent->Children : Data->SubTrees).Remove(State);
+#if ENGINE_MAJOR_VERSION == 5 && ENGINE_MINOR_VERSION >= 9
+	UObject* Outer = Data;
+#else
 	UObject* Outer = NewParent ? static_cast<UObject*>(NewParent) : Data;
+#endif
 	if (State->GetOuter() != Outer)
 	{
 		State->Rename(nullptr, Outer, REN_DontCreateRedirectors);
@@ -923,53 +952,6 @@ bool FClaireonStateTreeScript::RunValue(const FGuid& Id, const FString& Line, FS
 	return FClaireonPropertyText::Apply(OwnerOf(Place), (bDelete ? TEXT("del ") : TEXT("")) + Path + Rest, OutError);
 }
 
-bool FClaireonStateTreeScript::ParseType(const FString& Text, FName Name, FPropertyBagPropertyDesc& Out, FString& OutError)
-{
-	FString Type = Text.TrimStartAndEnd();
-	const EPropertyBagContainerType Container = Type.RemoveFromEnd(TEXT("[]")) ? EPropertyBagContainerType::Array : Type.RemoveFromEnd(TEXT("{}")) ? EPropertyBagContainerType::Set : EPropertyBagContainerType::None;
-	const UEnum* Kinds = StaticEnum<EPropertyBagPropertyType>();
-	FString Kind;
-	FString Object;
-	if (!Type.Split(TEXT(" "), &Kind, &Object))
-	{
-		Kind = Type;
-	}
-	Kind = Kind.Equals(TEXT("int"), ESearchCase::IgnoreCase) ? TEXT("int32") : *Kind;
-	const int64 Value = Kinds->GetValueByNameString(Kind);
-	if (Value != INDEX_NONE && Object.IsEmpty() && Value != static_cast<int64>(EPropertyBagPropertyType::None))
-	{
-		Out = FPropertyBagPropertyDesc(Name, Container, static_cast<EPropertyBagPropertyType>(Value));
-		return true;
-	}
-
-	const FString ObjectName = Object.IsEmpty() ? Type : Object.TrimStart();
-	const UObject* Found = nullptr;
-	if (ObjectName.StartsWith(TEXT("/")))
-	{
-		Found = LoadObject<UObject>(nullptr, *ObjectName);
-	}
-	if (!Found && Object.IsEmpty())
-	{
-		Found = FindFirstObject<UScriptStruct>(*ObjectName, EFindFirstObjectOptions::NativeFirst);
-		Found = Found ? Found : FindFirstObject<UEnum>(*ObjectName, EFindFirstObjectOptions::NativeFirst);
-	}
-	if (!Found)
-	{
-		ClaireonNameResolver::FNameResolveResult Result;
-		Found = ClaireonNameResolver::ResolveClassName(ObjectName, UObject::StaticClass(), Result);
-	}
-	if (!Found || (!Object.IsEmpty() && Value == INDEX_NONE))
-	{
-		OutError = FString::Printf(TEXT("type '%s' not found, use bool, int32, float, name, string, a struct, an enum, a class, 'class Actor', or any of them with []"), *Type);
-		return false;
-	}
-	const EPropertyBagPropertyType Resolved = !Object.IsEmpty() ? static_cast<EPropertyBagPropertyType>(Value)
-		: Found->IsA<UScriptStruct>() ? EPropertyBagPropertyType::Struct
-		: Found->IsA<UEnum>() ? EPropertyBagPropertyType::Enum : EPropertyBagPropertyType::Object;
-	Out = FPropertyBagPropertyDesc(Name, Container, Resolved, Found);
-	return true;
-}
-
 bool FClaireonStateTreeScript::RunParameter(UObject* Owner, FInstancedPropertyBag& Bag, const FString& BagPath, const FString& Line, FString& OutError)
 {
 	UStateTreeState* State = Cast<UStateTreeState>(Owner);
@@ -991,12 +973,12 @@ bool FClaireonStateTreeScript::RunParameter(UObject* Owner, FInstancedPropertyBa
 		const FName Name(*Body.Left(Colon).TrimEnd());
 		const int32 Operator = Body[Equals - 1] == TEXT('+') ? Equals - 1 : Equals;
 		FPropertyBagPropertyDesc Desc;
-		if (!ParseType(Body.Mid(Colon + 1, Operator - Colon - 1), Name, Desc, OutError))
+		if (!FClaireonPropertyText::ParseBagType(Body.Mid(Colon + 1, Operator - Colon - 1), Name, Desc, OutError))
 		{
 			return false;
 		}
 		const FPropertyBagPropertyDesc* Old = Bag.FindPropertyDescByName(Name);
-		if (!bLinked && (!Old || TypeText(*Old) != TypeText(Desc)) && Bag.AddProperties({ Desc }) != EPropertyBagAlterationResult::Success)
+		if (!bLinked && (!Old || FClaireonPropertyText::BagTypeText(*Old) != FClaireonPropertyText::BagTypeText(Desc)) && Bag.AddProperties({ Desc }) != EPropertyBagAlterationResult::Success)
 		{
 			OutError = FString::Printf(TEXT("parameter '%s' was not added"), *Name.ToString());
 			return false;

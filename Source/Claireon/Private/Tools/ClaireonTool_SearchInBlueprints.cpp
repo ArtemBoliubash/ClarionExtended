@@ -31,10 +31,9 @@
 // ---------------------------------------------------------------------------
 // ClaireonSearchWait -- testable wait/guard helpers for bp_search.
 //
-// External linkage on purpose: ClaireonSearchTimeoutContractTests.cpp
-// (Private/Tests/) and ClaireonTool_SearchInBlueprintsIndexStatus.cpp
-// re-declare these signatures instead of including a header. Keep the
-// declarations in those files in sync with the definitions here.
+// External linkage on purpose: ClaireonTool_SearchInBlueprintsIndexStatus.cpp
+// re-declares these signatures instead of including a header. Keep the
+// declarations there in sync with the definitions here.
 // ---------------------------------------------------------------------------
 namespace ClaireonSearchWait
 {
@@ -139,12 +138,6 @@ void MarkSearchCompletedThisSession()
 bool HasAnySearchCompletedThisSession()
 {
 	return GClaireonAnySearchCompletedThisSession.load();
-}
-
-/** Test seam: clears the session-completion marker. */
-void ResetSearchCompletedThisSessionForTests()
-{
-	GClaireonAnySearchCompletedThisSession.store(false);
 }
 
 /** Drops parked timed-out searches whose worker threads have since finished. */

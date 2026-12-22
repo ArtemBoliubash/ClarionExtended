@@ -89,48 +89,9 @@ struct CLAIREON_API FClaireonBlueprintEditorBinding
 	/** Revalidation alone, for callers that only need the status. */
 	EClaireonEditorBindingStatus Revalidate(UEdGraph* SessionGraph) const;
 
-#if WITH_CLAIREON_TESTS
-	/** Bind to a registered test candidate; normal editor opening reuses the existing instance. */
-	void BindToSeamInstance(UBlueprint* InBlueprint, UEdGraph* InGraph, const FGuid& InInstanceId);
-#endif
-
 	/** True when InstanceId names a seam candidate rather than a live toolkit. */
 	bool bSeamBound = false;
 };
-
-#if WITH_CLAIREON_TESTS
-/** Test candidates for editor and widget identity binding. */
-namespace ClaireonBlueprintEditorBindingSeam
-{
-	/** Register a candidate instance hosting Widget for Graph. Returns its instance id. */
-	CLAIREON_API FGuid RegisterInstance(UEdGraph* Graph, TSharedPtr<SGraphEditor> Widget);
-
-	/** Drop the whole candidate -- the editor instance closed. */
-	CLAIREON_API void CloseInstance(const FGuid& InstanceId);
-
-	/** Drop only the widget -- the graph's document tab closed, the instance lives. */
-	CLAIREON_API void CloseGraphTab(const FGuid& InstanceId);
-
-	/** The widget a candidate hosts, or null when the id is unknown or its tab is closed. */
-	CLAIREON_API TSharedPtr<SGraphEditor> FindWidget(const FGuid& InstanceId);
-
-	/** True while the id names a registered candidate, tab open or not. */
-	CLAIREON_API bool IsInstanceRegistered(const FGuid& InstanceId);
-
-	/** Forget every candidate. */
-	CLAIREON_API void Reset();
-
-	/** Reset seam candidates on scope exit. */
-	struct CLAIREON_API FScopedSeam
-	{
-		FScopedSeam() = default;
-		~FScopedSeam();
-
-		FScopedSeam(const FScopedSeam&) = delete;
-		FScopedSeam& operator=(const FScopedSeam&) = delete;
-	};
-}
-#endif // WITH_CLAIREON_TESTS
 
 /** Graph and node identity for a cursor history entry. */
 struct FGraphCursorHistoryEntry

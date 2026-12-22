@@ -291,8 +291,7 @@ void FClaireonServer::Stop()
 	// StopAllListeners() first).
 	//
 	// So the port genuinely stays bound at the OS level for the life of the process, by design
-	// of the shared module, not by an oversight here. See SmokeStopThenRestartSamePort in
-	// ClaireonDirectConnectSmoke.spec.cpp for what IS verified instead.
+	// of the shared module, not by an oversight here.
 	if (FHttpServerModule::IsAvailable())
 	{
 		TSharedPtr<IHttpRouter> Router = FHttpServerModule::Get().GetHttpRouter(BoundPort, /*bFailOnBindFailure=*/false);
@@ -666,7 +665,7 @@ TSharedPtr<FJsonObject> FClaireonServer::HandleInitialize(const FMCPRequestConte
 			"(compact text by default, comment=X for one comment block, changed_only=true for what the user edited since), make all edits in ONE "
 			"bp_apply_delta call with a 'script', it lays out what it changed itself (bp_format only for other edits), "
 			"compile=true checks the result, save=true also checks the file out and saves it, dry_run=true only checks the script. graph_name picks the graph on every bp tool. "
-			"bp_search with plain text finds nodes in about a second, assets_only=true lists only the Blueprints. Other assets as text: behaviortree_get_text, widgetbp_get_text, material_get_text, statetree_get_text and level_sequence_get_text read, "
+			"bp_search with plain text finds nodes in about a second, assets_only=true lists only the Blueprints. Other assets as text: behaviortree_get_text, widgetbp_get_text, material_get_text, statetree_get_text, level_sequence_get_text, niagara_get_text and pcg_get_text read, "
 			"their *_apply_delta take the same text as 'script'; uobject_get_text and uobject_apply_script do it for Data Assets. Edit tools answer with "
 			"a short status, response_mode='changed' or 'full' adds the graph state."));
 

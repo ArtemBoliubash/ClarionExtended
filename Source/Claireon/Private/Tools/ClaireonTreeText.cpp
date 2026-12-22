@@ -40,3 +40,26 @@ bool FClaireonTreeText::ParseNodeLine(const FString& Text, FNodeLine& Out, FStri
 	}
 	return true;
 }
+
+bool FClaireonTreeText::IsFromOther(const FString& Script, TFunctionRef<bool(const FString& Id)> Has)
+{
+	TArray<FString> Lines;
+	Script.ParseIntoArrayLines(Lines);
+	bool bAny = false;
+	for (const FString& Each : Lines)
+	{
+		const FString Text = FClaireonPropertyText::CleanLine(Each).TrimStart();
+		FNodeLine Line;
+		FString Error;
+		if (Text.IsEmpty() || Text.StartsWith(TEXT("del ")) || IsLink(Text) || FClaireonPropertyText::IsAssignment(Text) || !ParseNodeLine(Text, Line, Error) || Line.Id.IsEmpty())
+		{
+			continue;
+		}
+		if (Line.Class.IsEmpty() || Has(Line.Id))
+		{
+			return false;
+		}
+		bAny = true;
+	}
+	return bAny;
+}

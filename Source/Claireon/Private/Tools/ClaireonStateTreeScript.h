@@ -74,7 +74,6 @@ private:
 	FString StructText(const FGuid& StructId) const;
 	/** 'State', 'Transition' or the class of the node */
 	static FString KindText(const FPlace& Place);
-	static FString TypeText(const FPropertyBagPropertyDesc& Desc);
 
 	bool RunNodeLine(const FClaireonTreeText::FNodeLine& Line, const FGuid* Above, FGuid& OutId, FString& OutError);
 	bool RunValue(const FGuid& Id, const FString& Line, FString& OutError);
@@ -88,7 +87,6 @@ private:
 	bool Move(const FPlace& Place, const FGuid* Above, int32 Index, FString& OutError);
 	bool MoveState(UStateTreeState* State, UStateTreeState* NewParent, int32 Index, FString& OutError);
 	bool ParseStruct(const FString& Text, FGuid& OutStructId, FString& OutPath, FString& OutError) const;
-	static bool ParseType(const FString& Text, FName Name, FPropertyBagPropertyDesc& Out, FString& OutError);
 	/** Lets the state react as after an edit in the details panel */
 	static void Changed(UStateTreeState* State, const FString& Property);
 	/** Name in front of the first '.', '[' or operator */
@@ -98,6 +96,8 @@ private:
 	UStateTreeEditorData* Data = nullptr;
 	TMap<FString, FGuid> Names;
 	TArray<FGuid> NewIds;
+	/** The script is the text of another asset, see FClaireonTreeText::IsFromOther */
+	bool bFromOther = false;
 	TArray<FLater> StateLinks;
 	TArray<FLater> LinkedValues;
 	TArray<FLater> Bindings;

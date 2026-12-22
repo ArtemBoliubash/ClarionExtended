@@ -11,9 +11,7 @@ namespace Claireon
 	 * SHA-256 of the canonicalised lowercase realpath of the worktree root,
 	 * with the first two big-endian bytes folded into [49152, 65535]. This
 	 * MUST agree byte-for-byte with claireon_proxy.py::derive_default_mcp_port
-	 * for any given canonical path; a regression unit-test (see
-	 * Tests/ClaireonPortDerivation.spec.cpp) is the canary against the
-	 * editor and Python helpers drifting apart.
+	 * for any given canonical path.
 	 *
 	 * The editor uses this port directly in DirectConnect mode (the proxy
 	 * would otherwise own it). On EADDRINUSE the editor probes 43017 to

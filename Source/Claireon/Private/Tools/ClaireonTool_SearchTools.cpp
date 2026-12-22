@@ -276,15 +276,6 @@ bool ClaireonTool_SearchTools::RebuildSearchIndex()
 // tool names in rank order so the corpus harness can measure top-K accuracy
 // against the full ranked list (not just MaxResults entries).
 // ---------------------------------------------------------------------------
-#if WITH_UNTESTED
-static TArray<FString>* GSearchToolsExecuteRankedSink = nullptr;
-
-// static
-void ClaireonTool_SearchTools::SetExecuteRankedSink(TArray<FString>* Sink)
-{
-	GSearchToolsExecuteRankedSink = Sink;
-}
-#endif // WITH_UNTESTED
 
 // ---------------------------------------------------------------------------
 // Execute
@@ -725,17 +716,6 @@ IClaireonTool::FToolResult ClaireonTool_SearchTools::Execute(const TSharedPtr<FJ
 	}
 
 	// Test-only seam: capture the full pre-truncation ranked names in rank order.
-#if WITH_UNTESTED
-	if (GSearchToolsExecuteRankedSink != nullptr)
-	{
-		GSearchToolsExecuteRankedSink->Reset();
-		GSearchToolsExecuteRankedSink->Reserve(RankedEntries.Num());
-		for (const FRankedEntry& E : RankedEntries)
-		{
-			GSearchToolsExecuteRankedSink->Add(E.Name);
-		}
-	}
-#endif // WITH_UNTESTED
 
 	// Truncate to MaxResults after ranking. (FindNearestHybrid already caps to
 	// MaxResults and pins internally; the empty-query browse branch does not, so

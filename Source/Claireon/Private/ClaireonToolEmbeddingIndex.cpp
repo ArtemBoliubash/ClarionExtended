@@ -28,10 +28,6 @@ FClaireonEmbeddingModel     FClaireonToolEmbeddingIndex::GEmbeddingModel;
 FClaireonWordPieceTokenizer FClaireonToolEmbeddingIndex::GTokenizer;
 bool                      FClaireonToolEmbeddingIndex::bModelReady = false;
 
-#if WITH_UNTESTED
-TOptional<FClaireonEmbedderMeta> FClaireonToolEmbeddingIndex::GModelOverrideForTest;
-#endif // WITH_UNTESTED
-
 // ---------------------------------------------------------------------------
 // FClaireonToolEmbeddingIndex
 //
@@ -59,13 +55,7 @@ void FClaireonToolEmbeddingIndex::EnsureModelLoaded_NoLock()
 	// Production: always the default model. The test-only override
 	// (SetModelForTest) may install an alternative meta that takes precedence
 	// here; non-test builds never compile that branch.
-#if WITH_UNTESTED
-	const FClaireonEmbedderMeta Meta = GModelOverrideForTest.IsSet()
-		? GModelOverrideForTest.GetValue()
-		: FClaireonEmbedderMeta::Default();
-#else
 	const FClaireonEmbedderMeta Meta = FClaireonEmbedderMeta::Default();
-#endif // WITH_UNTESTED
 
 	// Resolve the vocab path the same way FClaireonEmbeddingModel::Load resolves the
 	// model path: plugin BaseDir / Resources/Models / Meta.ModelDir / Meta.VocabFile.
@@ -229,51 +219,6 @@ void FClaireonToolEmbeddingIndex::Clear()
 	GTokenizer = FClaireonWordPieceTokenizer();
 	bModelReady = false;
 }
-
-#if WITH_UNTESTED
-void FClaireonToolEmbeddingIndex::SetModelForTest(const FClaireonEmbedderMeta& Meta)
-{
-	FScopeLock Lock(&GLock);
-
-	// Install the override so the next EnsureModelLoaded_NoLock loads this model.
-	GModelOverrideForTest = Meta;
-
-	// Force the swap to take effect: tear down the currently-cached model so the
-	// cached-load short-circuit (bModelReady) is bypassed and the next
-	// RebuildFromLiveServer reloads from the override meta. Mirrors Clear()'s
-	// teardown but is duplicated inline to stay under the single GLock acquired
-	// here (Clear() takes GLock itself; re-entering FCriticalSection is avoided).
-	// The embedding cache is dropped too: vectors from another model/dim are
-	// not comparable and must not be reused after the swap.
-	GEmbeddingMatrix.Empty();
-	GToolNames.Empty();
-	GToolCategories.Empty();
-	GEmbedCache.Empty();
-	GEmbeddingDim = 0;
-	GEmbeddingModel = FClaireonEmbeddingModel();
-	GTokenizer = FClaireonWordPieceTokenizer();
-	bModelReady = false;
-}
-
-void FClaireonToolEmbeddingIndex::ResetModelForTest()
-{
-	FScopeLock Lock(&GLock);
-
-	// Drop the override so EnsureModelLoaded_NoLock reverts to Default() (the
-	// shipped bge-small-en-v1.5), and tear down the cached model so the next
-	// RebuildFromLiveServer reloads it.
-	GModelOverrideForTest.Reset();
-
-	GEmbeddingMatrix.Empty();
-	GToolNames.Empty();
-	GToolCategories.Empty();
-	GEmbedCache.Empty();
-	GEmbeddingDim = 0;
-	GEmbeddingModel = FClaireonEmbeddingModel();
-	GTokenizer = FClaireonWordPieceTokenizer();
-	bModelReady = false;
-}
-#endif // WITH_UNTESTED
 
 bool FClaireonToolEmbeddingIndex::IsReady()
 {

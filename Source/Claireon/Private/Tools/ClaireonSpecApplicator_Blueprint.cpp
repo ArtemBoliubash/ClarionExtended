@@ -488,9 +488,8 @@ bool FClaireonSpecApplicator_Blueprint::ApplyPass2_WireRelationships(const FStri
 				//
 				// NOT covered by a test: on this 5.5 engine build the K2 schema stores an
 				// unparseable float literal rather than rejecting it, so a black-box
-				// test through bp_apply_spec could not manufacture a rejection. See
-				// the note in ClaireonSilentSuccessWritePathTests.cpp; a strict pin
-				// type (enum/byte) is the lead for pinning this.
+				// test through bp_apply_spec could not manufacture a rejection. A
+				// strict pin type (enum/byte) is the lead for pinning this.
 				if (Pin->DefaultValue != PinValue && Pin->DefaultObject == nullptr && Pin->DefaultTextValue.IsEmpty())
 				{
 					AddWarning(FString::Printf(

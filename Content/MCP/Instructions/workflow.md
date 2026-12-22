@@ -736,7 +736,7 @@ gh pr create --title "<concise title>" --body "$(cat <<'EOF'
 
 ## Test plan
 - [ ] Build verification passes
-- [ ] Untested tests pass with relevant filters
+- [ ] Automation tests pass with relevant filters
 - [ ] Functional tests pass (tools exercised with real data, error paths tested, round-trip verified)
 - [ ] Blueprint compilation succeeds
 - [ ] Asset validation passes

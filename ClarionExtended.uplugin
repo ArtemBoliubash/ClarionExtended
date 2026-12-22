@@ -18,7 +18,6 @@
 		{ "Name": "LevelSequenceEditor", "Enabled": true },
 		{ "Name": "GameplayStateTree", "Enabled": true },
 		{ "Name": "Niagara", "Enabled": true },
-		{ "Name": "Untested", "Enabled": true, "Optional": true },
 		{ "Name": "BlueprintAssist", "Enabled": true, "Optional": true },
 		{ "Name": "PCG", "Enabled": true },
 		{ "Name": "ModelViewViewModel", "Enabled": true },

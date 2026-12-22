@@ -28,7 +28,7 @@ The plugin is based on [Claireon 2.2.0](https://github.com/believer-oss/claireon
 - [What changed compared to Claireon](#what-changed-compared-to-claireon)
 - [Reading a graph: JSON vs text](#reading-a-graph-json-vs-text)
 - [Editing a graph in one call](#editing-a-graph-in-one-call)
-- [Other assets as text](#other-assets-as-text): Behavior Trees, State Trees, Level Sequences, widgets, materials, Data Assets
+- [Other assets as text](#other-assets-as-text): Behavior Trees, State Trees, Level Sequences, Niagara, PCG, widgets, materials, Data Assets
 - [Blueprint search](#blueprint-search)
 - [Console commands](#console-commands)
 - [Tests](#tests)
@@ -311,6 +311,77 @@ EventTrack
 - An event with pins takes values, `30: OpenDoor(Speed=2)`. One that does not exist is made in the director Blueprint without pins and named in the reply. `bp_get_graph` and `bp_apply_delta` open that Blueprint at the path of the sequence.
 - The script runs on a copy first, a mistake leaves the sequence as it was. An open Sequencer shows the changes at once.
 - Five real sequences take 27,777 characters with all keys up to 40 per channel, `level_sequence_inspect` 55,683.
+
+### Niagara
+
+`niagara_get_text` and `niagara_apply_delta`:
+
+```
+User.Tint:color = (R=1,G=0.5,B=0.25,A=1)
+User.Rate:float = 25
+Emitter as Sparks
+  bLocalSpace = true
+  EmitterUpdate
+    EmitterState
+    SpawnRate
+      SpawnRate <- User.Rate
+  ParticleSpawn
+    InitializeParticle
+      Lifetime = 2.5
+      Color <- User.Tint
+    SetParameters
+      Particles.Heat:float = 3
+    AddVelocity
+      Velocity <- RandomRangeVector
+        Minimum = (X=-10,Y=-10,Z=50)
+  ParticleUpdate
+    ParticleState
+    ScaleColor
+      Scale Alpha <- FloatFromCurve
+        FloatCurve <- NiagaraDataInterfaceCurve
+          Curve = 0: 1 | 0.5: 0.25 linear | 1: 0
+    SolveForcesAndVelocity
+  SpriteRenderer
+    Alignment = VelocityAligned
+```
+
+- Modules are written by script name under their stack, renderers by class under the emitter, in the order they run. `EventHandler` and `SimulationStage` are stacks too.
+- `Input = value` or `Input <- source`. A source is a parameter (`User.Rate`, `Particles.Age`), a dynamic input with its own inputs below, a data interface or `hlsl "expression"`.
+- `Emitter` is an empty new emitter, the name or path of an emitter asset instead of it copies that one.
+- `#ScaleColor at 0` moves a module inside its stack, `Enabled = false` switches it off, `del Input` returns the default, `del #id` removes a node.
+- Only changed inputs are shown, `defaults=True` lists all of them.
+- `Version = 1.0` under a module keeps an older version of its script. `Default.Particles.Heat:float = 1` is the value of a parameter that nothing has set.
+- The text of one system pasted into another makes the same system there. Scratch modules are the exception, they have to be copied in the editor first.
+- The script runs on a copy first, a mistake leaves the system as it was. `compile` is on by default and lists the errors of the Niagara compiler.
+
+### PCG
+
+`pcg_get_text` and `pcg_apply_delta`:
+
+```
+Parameters.Density:double = 0.5
+SurfaceSampler as Points
+  Surface <- #Input.In
+  PointsPerSquaredMeter <- #Density.Density
+UserParameterGet as Density
+  Parameter = Density
+MetadataMaths as Half
+  Operation = Multiply
+  InB:Double = 0.5
+  InA <- #Points.Out
+Subgraph as Sub
+  Subgraph = /Game/PCG/PCG_Rocks
+  Parameters.Amount = 3
+  In <- #Half.Out
+Output
+  Out <- #Half.Out, #Sub.Out
+```
+
+- `Pin <- #a.Out, #b.Out` replaces all links of the pin, `Pin <- None` cuts them. The order of the nodes is free.
+- `Pin:Type = value` is the value of a pin without a link.
+- `Parameters.Name:type = value` makes a graph parameter. Under a subgraph node `Parameters.Name = value` overrides one of its graph.
+- `Settings = /Game/...` makes a node use a settings asset. A named reroute is read with `Declaration <- #id`.
+- `#id` names a node that is in the graph already, `del #id` removes it. New nodes are laid out.
 
 ### Widgets
 

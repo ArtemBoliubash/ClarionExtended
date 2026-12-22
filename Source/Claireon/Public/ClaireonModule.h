@@ -90,32 +90,6 @@ public:
 	/** Launch Claude Code (or the configured agent) from the project directory. */
 	static void LaunchClaudeCode();
 
-#if WITH_UNTESTED
-	/**
-	 * Test-only seam.  Ensures the tool registry is constructed and populated in
-	 * commandlet mode (where StartupModule() short-circuits on the GIsEditor guard).
-	 * If the Server pointer is already non-null this is a no-op.  Otherwise it
-	 * mirrors ONLY the registry-construction steps of StartupModule():
-	 *   1. Construct BuiltinToolProvider and register the modular feature (if needed).
-	 *   2. Construct Server, wire FClaireonBridge::SetToolRegistry, call
-	 *      CollectToolsFromProviders().
-	 * No HTTP listener, no editor UI, no proxy client, no Python-init subscription.
-	 * The production commandlet guard in StartupModule() is NOT modified.
-	 * Returns the live Server pointer (guaranteed non-null on success).
-	 */
-	FClaireonServer* EnsureServerForTest();
-
-	/**
-	 * Test-only seam.  Merges ONE provider into the registry through the exact
-	 * boot-time path (collision check included), so a test can register a second
-	 * provider without a running editor.  EnsureServerForTest() only ever wires
-	 * the builtin provider, and the OnModularFeatureRegistered subscription lives
-	 * behind StartupModule()'s commandlet guard -- so without this seam no test
-	 * can observe what happens when two providers claim the same tool name.
-	 */
-	void CollectToolsFromProviderForTest(IClaireonToolProvider* Provider) { CollectToolsFromProvider(Provider); }
-#endif // WITH_UNTESTED
-
 private:
 	/** Register toolbar button and menu entries */
 	void RegisterMenus();

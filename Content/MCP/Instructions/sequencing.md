@@ -94,7 +94,7 @@ NNN-final-validation.md  — End-to-end validation of the complete implementatio
    - **Comment-only or doc-only changes** → If the next stage also requires recompiling, skip the redundant build; instead, do a quick regex/grep check on the diffs for formatting correctness
    - **Blueprint or asset changes** → Use a Blueprint-compile pass (e.g. `UnrealEditor-Cmd <project> -run=CompileAllBlueprints`) or `Plugins\Claireon\Scripts\Utilities\Invoke-ValidateAssets.ps1`
    - **Functional behavior changes** → Run your project's automation test runner with an appropriate filter
-   - **MCP tools or externally-callable systems** → Call the tool directly via the MCP server with real project data. Exercise all operations, test error paths, verify round-trip persistence. Untested tests are insufficient here because the tool's external interface (JSON schema, error format, session lifecycle) is the contract being tested, not just internal logic.
+   - **MCP tools or externally-callable systems** → Call the tool directly via the MCP server with real project data. Exercise all operations, test error paths, verify round-trip persistence. Automation tests alone are insufficient here because the tool's external interface (JSON schema, error format, session lifecycle) is the contract being tested, not just internal logic.
    - **Full integration** → Use your project's build + PIE smoke test for end-to-end coverage
    - **Formatting** → Run clang-format in check mode on changed files
 

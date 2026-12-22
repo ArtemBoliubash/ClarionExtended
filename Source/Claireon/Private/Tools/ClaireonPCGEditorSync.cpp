@@ -134,16 +134,9 @@ namespace ClaireonPCGEditorSync_Impl
 		SynthesizedNodeBridges.Add(Key, MoveTemp(Bridge));
 	}
 
-	/** Test seam: a class name FindPCGEditorClass reports as absent. NAME_None when unset. */
-	static FName MissingEditorNodeClassForTests = NAME_None;
-
 	/** Reflected editor-node class, or null if this engine does not have it under that name. */
 	static UClass* FindPCGEditorClass(const TCHAR* ClassName)
 	{
-		if (!MissingEditorNodeClassForTests.IsNone() && MissingEditorNodeClassForTests == FName(ClassName))
-		{
-			return nullptr;
-		}
 		const FString Path = FString::Printf(TEXT("/Script/PCGEditor.%s"), ClassName);
 		return FindObject<UClass>(nullptr, *Path);
 	}
@@ -715,11 +708,6 @@ void ClaireonPCGEditorSync::ShutdownReconstructScheduler()
 const ClaireonPCGEditorSync::FReconstructStats& ClaireonPCGEditorSync::GetStats()
 {
 	return ClaireonPCGEditorSync_Impl::SyncStats;
-}
-
-void ClaireonPCGEditorSync::SetMissingEditorNodeClassForTests(FName ClassName)
-{
-	ClaireonPCGEditorSync_Impl::MissingEditorNodeClassForTests = ClassName;
 }
 
 void ClaireonPCGEditorSync::ResetStats()

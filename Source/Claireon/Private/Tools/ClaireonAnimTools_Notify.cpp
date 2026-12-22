@@ -155,9 +155,6 @@ IClaireonTool::FToolResult ClaireonAnimTool_AddNotify::Execute(const TSharedPtr<
 			{
 				return MakeErrorResult(AmbiguityError);
 			}
-			// NOTE: this exact error text is pinned by
-			// Tests/ClaireonNotifyClassResolveTests.cpp
-			// (AddNotify_GarbageName_ErrorNamesScopes). Keep them in sync.
 			return MakeErrorResult(FString::Printf(
 				TEXT("Could not resolve notify class '%s'. Attempted scopes: AnimNotify, AnimNotifyState (native classes and Blueprint asset registry). Use a class name like 'AnimNotify_PlaySound' or 'AnimNotifyState_TimedParticleEffect', a U-prefixed C++ name, or a /Script/ path."),
 				*NotifyType));

@@ -79,11 +79,4 @@ namespace ClaireonPIEWorldResolver
 	 * tool schema's "properties" object.
 	 */
 	void AddSchemaParams(const TSharedPtr<FJsonObject>& Properties);
-
-	/**
-	 * Test-only seam: while set to a non-null world, ResolvePIEWorld returns
-	 * that world unconditionally (before any parsing or enumeration). Pass
-	 * nullptr to clear. Must be balanced by the test that sets it.
-	 */
-	void SetPIEWorldOverrideForTesting(UWorld* World);
 }

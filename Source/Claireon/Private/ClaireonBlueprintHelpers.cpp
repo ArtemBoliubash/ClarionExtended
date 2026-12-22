@@ -68,7 +68,6 @@
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
 
-
 FScopedBlueprintEditor::FScopedBlueprintEditor(UBlueprint* InBlueprint, bool /*bInSilent*/, bool bInCloseOnDestroy)
 	: FClaireonScopedAssetEditor(InBlueprint, bInCloseOnDestroy)
 {
@@ -91,7 +90,6 @@ TSharedPtr<SGraphEditor> FScopedBlueprintEditor::GetGraphEditor(UEdGraph* Graph)
 	return BlueprintEditor->OpenGraphAndBringToFront(Graph, /*bSetFocus=*/false);
 }
 
-
 const TCHAR* ClaireonEditorBindingStatusToWireString(EClaireonEditorBindingStatus Status)
 {
 	switch (Status)
@@ -104,65 +102,6 @@ const TCHAR* ClaireonEditorBindingStatusToWireString(EClaireonEditorBindingStatu
 	}
 	return TEXT("unknown");
 }
-
-#if WITH_CLAIREON_TESTS
-namespace ClaireonBlueprintEditorBindingSeam
-{
-	struct FSeamCandidate
-	{
-		TWeakObjectPtr<UEdGraph>  Graph;
-		TSharedPtr<SGraphEditor>  Widget;
-	};
-
-	// Prefix seam helpers to avoid collisions in unity builds.
-	inline TMap<FGuid, FSeamCandidate>& BindingSeam_Candidates()
-	{
-		static TMap<FGuid, FSeamCandidate> Candidates;
-		return Candidates;
-	}
-
-	FGuid RegisterInstance(UEdGraph* Graph, TSharedPtr<SGraphEditor> Widget)
-	{
-		const FGuid InstanceId = FGuid::NewGuid();
-		BindingSeam_Candidates().Add(InstanceId, FSeamCandidate{ Graph, Widget });
-		return InstanceId;
-	}
-
-	void CloseInstance(const FGuid& InstanceId)
-	{
-		BindingSeam_Candidates().Remove(InstanceId);
-	}
-
-	void CloseGraphTab(const FGuid& InstanceId)
-	{
-		if (FSeamCandidate* Candidate = BindingSeam_Candidates().Find(InstanceId))
-		{
-			Candidate->Widget.Reset();
-		}
-	}
-
-	TSharedPtr<SGraphEditor> FindWidget(const FGuid& InstanceId)
-	{
-		FSeamCandidate* Candidate = BindingSeam_Candidates().Find(InstanceId);
-		return Candidate ? Candidate->Widget : nullptr;
-	}
-
-	bool IsInstanceRegistered(const FGuid& InstanceId)
-	{
-		return BindingSeam_Candidates().Contains(InstanceId);
-	}
-
-	void Reset()
-	{
-		BindingSeam_Candidates().Empty();
-	}
-
-	FScopedSeam::~FScopedSeam()
-	{
-		Reset();
-	}
-}
-#endif // WITH_CLAIREON_TESTS
 
 void FClaireonBlueprintEditorBinding::Clear()
 {
@@ -191,17 +130,6 @@ void FClaireonBlueprintEditorBinding::BindTo(UBlueprint* InBlueprint, UEdGraph* 
 	InstanceId = FGuid::NewGuid();
 }
 
-#if WITH_CLAIREON_TESTS
-void FClaireonBlueprintEditorBinding::BindToSeamInstance(UBlueprint* InBlueprint, UEdGraph* InGraph, const FGuid& InInstanceId)
-{
-	Clear();
-	Blueprint = InBlueprint;
-	BoundGraph = InGraph;
-	InstanceId = InInstanceId;
-	bSeamBound = true;
-}
-#endif
-
 EClaireonEditorBindingStatus FClaireonBlueprintEditorBinding::Revalidate(UEdGraph* SessionGraph) const
 {
 	if (!InstanceId.IsValid())
@@ -210,24 +138,6 @@ EClaireonEditorBindingStatus FClaireonBlueprintEditorBinding::Revalidate(UEdGrap
 	}
 
 	// Check instance and graph lifetime before tab state.
-#if WITH_CLAIREON_TESTS
-	if (bSeamBound)
-	{
-		if (!ClaireonBlueprintEditorBindingSeam::IsInstanceRegistered(InstanceId))
-		{
-			return EClaireonEditorBindingStatus::BoundEditorClosed;
-		}
-		if (!::IsValid(SessionGraph))
-		{
-			return EClaireonEditorBindingStatus::GraphRemoved;
-		}
-		if (!ClaireonBlueprintEditorBindingSeam::FindWidget(InstanceId).IsValid())
-		{
-			return EClaireonEditorBindingStatus::GraphTabClosed;
-		}
-		return EClaireonEditorBindingStatus::Valid;
-	}
-#endif
 
 	TSharedPtr<FBlueprintEditor> PinnedEditor = Editor.Pin();
 	UBlueprint* OwningBlueprint = Blueprint.Get();
@@ -274,13 +184,6 @@ TSharedPtr<SGraphEditor> FClaireonBlueprintEditorBinding::ResolveGraphEditor(UEd
 		return nullptr;
 	}
 
-#if WITH_CLAIREON_TESTS
-	if (bSeamBound)
-	{
-		return ClaireonBlueprintEditorBindingSeam::FindWidget(InstanceId);
-	}
-#endif
-
 	TSharedPtr<SGraphEditor> Cached = GraphEditor.Pin();
 	if (Cached.IsValid() && Cached->GetCurrentGraph() == SessionGraph)
 	{
@@ -306,7 +209,6 @@ TSharedPtr<SGraphEditor> FClaireonBlueprintEditorBinding::ResolveGraphEditor(UEd
 	GraphEditor = Resolved;
 	return Resolved;
 }
-
 
 namespace ClaireonBlueprintHelpers
 {

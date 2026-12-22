@@ -195,7 +195,7 @@ public class Claireon : ModuleRules
 		// graph path in ClaireonPCGEditorSync instead of linking private APIs.
 
 		// Camera asset tools — optional dependency. GameplayCameras is an Experimental engine
-		// plugin whose API churns across UE versions; gate it like Untested/BlueprintAssist so a
+		// plugin whose API churns across UE versions; gate it like BlueprintAssist so a
 		// future engine break (or a project that disables it) drops only the camera tools instead
 		// of failing the whole plugin build. The camera tool code is wrapped in #if WITH_GAMEPLAY_CAMERAS.
 		string GameplayCamerasUplugin = Path.Combine(EngineDirectory,
@@ -209,35 +209,6 @@ public class Claireon : ModuleRules
 		{
 			PublicDefinitions.Add("WITH_GAMEPLAY_CAMERAS=0");
 		}
-
-		// Untested dependencies (Claireon REPL unit tests) — optional
-		bool bUntestedAvailable = false;
-		if (Target.ProjectFile != null)
-		{
-			string UntestedPath = Path.Combine(Target.ProjectFile.Directory.FullName,
-				"Plugins", "Untested", "Untested.uplugin");
-			if (File.Exists(UntestedPath))
-			{
-				PrivateDependencyModuleNames.Add("Untested");
-				PublicDefinitions.Add("WITH_UNTESTED=1");
-				bUntestedAvailable = true;
-			}
-			else
-			{
-				PublicDefinitions.Add("WITH_UNTESTED=0");
-			}
-		}
-		else
-		{
-			PublicDefinitions.Add("WITH_UNTESTED=0");
-		}
-
-		// Exclude fault-injection seams from Shipping and Test configurations. Untested
-		// plugin presence alone does not exclude them; ClaireonBPSnapshot checks this guard.
-		bool bClaireonTests = bUntestedAvailable
-			&& Target.Configuration != UnrealTargetConfiguration.Shipping
-			&& Target.Configuration != UnrealTargetConfiguration.Test;
-		PublicDefinitions.Add("WITH_CLAIREON_TESTS=" + (bClaireonTests ? "1" : "0"));
 
 		// Live Coding is Windows-only (matches PLATFORM_WINDOWS guard in ClaireonTool_EditorLiveCodingReloadAsync.cpp)
 		if (Target.Platform == UnrealTargetPlatform.Win64)

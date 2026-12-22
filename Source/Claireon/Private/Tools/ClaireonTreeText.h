@@ -22,14 +22,17 @@ public:
 	static bool ParseNodeLine(const FString& Text, FNodeLine& Out, FString& OutError);
 	/** Whether a line connects an input: 'Input <- #id' */
 	static bool IsLink(const FString& Text);
+	/** Whether the script is the text of another asset, 'Class #id' lines make new nodes then. Has tells if this asset has the id */
+	static bool IsFromOther(const FString& Script, TFunctionRef<bool(const FString& Id)> Has);
 
-	/** Runs the lines one by one and stops at the first error. Above is null for a line that is not indented under a node, value lines there belong to Root when it is given */
+	/** Runs the lines one by one and stops at the first error. Above is null for a line that is not indented under a node, value lines there belong to Root when it is given. With RunLink a link line is a node too, lines can be nested under it */
 	template <typename NodeType>
 	static bool Run(const FString& Script,
 		TFunctionRef<bool(const FNodeLine& Line, const NodeType* Above, NodeType& OutNode, FString& OutError)> RunNode,
 		TFunctionRef<bool(const NodeType& Node, const FString& Line, FString& OutError)> RunValue,
 		TFunctionRef<bool(const FString& Id, FString& OutError)> RunDelete,
-		FString& OutError, const NodeType* Root = nullptr)
+		FString& OutError, const NodeType* Root = nullptr,
+		const TFunction<bool(const NodeType& Node, const FString& Line, NodeType& OutNode, FString& OutError)>& RunLink = nullptr)
 	{
 		struct FLevel
 		{
@@ -64,6 +67,13 @@ public:
 			if (Text.StartsWith(TEXT("del #")))
 			{
 				bOk = RunDelete(Text.Mid(5).TrimEnd(), Error);
+			}
+			else if (RunLink && IsLink(Text) && (Above || Root))
+			{
+				FLevel Level;
+				Level.Indent = Indent;
+				bOk = RunLink(Above ? *Above : *Root, Text, Level.Node, Error);
+				Levels.Add(Level);
 			}
 			else if (Text.StartsWith(TEXT("del ")) || IsLink(Text) || FClaireonPropertyText::IsAssignment(Text))
 			{

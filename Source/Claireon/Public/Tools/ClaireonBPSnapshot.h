@@ -431,56 +431,9 @@ namespace ClaireonBPFaultInjection
 	/** True when the fault-injection seam is compiled in; available in all configurations. */
 	constexpr bool IsCompiledIn()
 	{
-#if WITH_CLAIREON_TESTS
-		return true;
-#else
 		return false;
-#endif
 	}
 }
 
-#if WITH_CLAIREON_TESTS
-static_assert(!UE_BUILD_SHIPPING,
-	"WITH_CLAIREON_TESTS is set in a shipping build. The Blueprint fault-injection seam "
-	"must not exist in a shipping build at all -- see Claireon.Build.cs.");
-#endif
-
-#if WITH_CLAIREON_TESTS
-namespace ClaireonBPFaultInjection
-{
-	/** Arm the seam for one phase wire string. Prefer FScopedFault. */
-	CLAIREON_API void Arm(const FString& PhaseWireString);
-
-	/** Disarm. Idempotent. */
-	CLAIREON_API void Disarm();
-
-	/** The armed phase, or empty when disarmed. */
-	CLAIREON_API const FString& GetArmedPhase();
-
-	/**
-	 * True when this exact phase is armed. Called by the phase runners at the point
-	 * where the phase would otherwise have succeeded, so the failure it produces travels
-	 * the genuine failure path rather than a synthetic one.
-	 */
-	CLAIREON_API bool ShouldFail(const TCHAR* PhaseWireString);
-
-	/** RAII arming. Disarms on scope exit even when the test returns early. */
-	struct CLAIREON_API FScopedFault
-	{
-		explicit FScopedFault(const FString& PhaseWireString) { Arm(PhaseWireString); }
-		~FScopedFault() { Disarm(); }
-
-		FScopedFault(const FScopedFault&) = delete;
-		FScopedFault& operator=(const FScopedFault&) = delete;
-	};
-}
-
-/** Phase failure hook; expands to false without a seam reference when tests are disabled. */
-#define CLAIREON_BP_SHOULD_INJECT_FAILURE(PhaseWireString) \
-	(ClaireonBPFaultInjection::ShouldFail(PhaseWireString))
-
-#else
-
 #define CLAIREON_BP_SHOULD_INJECT_FAILURE(PhaseWireString) (false)
 
-#endif // WITH_CLAIREON_TESTS

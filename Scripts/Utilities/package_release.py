@@ -17,7 +17,7 @@ FILES = ("LICENSE", "README.md")
 # Tests of the inherited suite and their data need plugins a release does not have
 SKIPPED = ("Content/FuzzBaseline/", "Source/Claireon/Tests/")
 # Optional plugins that are not part of the engine
-THIRD_PARTY = ("Untested", "BlueprintAssist")
+THIRD_PARTY = ("BlueprintAssist",)
 
 
 def main():

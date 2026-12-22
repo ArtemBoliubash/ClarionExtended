@@ -301,9 +301,8 @@ public:
 	/**
 	 * Inject overrides for the two transport calls (RegisterOnce, SendHeartbeat).
 	 * When non-null, the corresponding override is invoked instead of the real
-	 * HTTP path. Pass empty TFunction() to clear an override. Used by
-	 * ClaireonRetryRegister.spec.cpp to drive the state machine deterministically
-	 * without spawning a real proxy. Production code never sets these.
+	 * HTTP path. Pass empty TFunction() to clear an override. Lets
+	 * a test drive the state machine without spawning a real proxy. Production code never sets these.
 	 */
 	void SetTransportOverrides_TestOnly(
 		TFunction<ERegisterResult()> InRegisterOverride,
@@ -466,7 +465,7 @@ private:
 	bool bIsRegistered = false;
 
 	/**
-	 * Optional transport overrides for ClaireonRetryRegister.spec.cpp.
+	 * Optional transport overrides for tests.
 	 * Production paths leave these empty and the real HTTP code runs.
 	 */
 	TFunction<ERegisterResult()> RegisterTransportOverride;

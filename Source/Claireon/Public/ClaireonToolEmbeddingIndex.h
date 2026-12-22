@@ -60,30 +60,6 @@ public:
 		int32 MaxResults,
 		const FString& CategoryFilter = {});
 
-#if WITH_UNTESTED
-	/**
-	 * Test-only override: installs an alternative embedder meta and FORCES the next
-	 * RebuildFromLiveServer() to load it instead of FClaireonEmbedderMeta::Default().
-	 * To make the swap take effect it tears down the currently-cached model state
-	 * under the lock: clears bModelReady, the ORT session/model, the
-	 * tokenizer+vocab, and the embedding matrix, so EnsureModelLoaded_NoLock
-	 * re-loads from the override.
-	 *
-	 * Non-test builds never see this symbol; the production path always uses
-	 * Default(). Always pair with ResetModelForTest so subsequent tests revert to
-	 * the production default.
-	 */
-	static void SetModelForTest(const FClaireonEmbedderMeta& Meta);
-
-	/**
-	 * Test-only: clear the override meta installed by SetModelForTest and force a
-	 * reload back to FClaireonEmbedderMeta::Default(). Tears down the cached model
-	 * state the same way so the next RebuildFromLiveServer() reloads the default
-	 * model. Safe to call even if no override is active.
-	 */
-	static void ResetModelForTest();
-#endif // WITH_UNTESTED
-
 private:
 	/**
 	 * Row-major float matrix: GEmbeddingMatrix[i * GEmbeddingDim + d] is the
@@ -150,12 +126,4 @@ private:
 	 */
 	static void EnsureModelLoaded_NoLock();
 
-#if WITH_UNTESTED
-	/**
-	 * Test-only model override installed by SetModelForTest. When set,
-	 * EnsureModelLoaded_NoLock prefers it over FClaireonEmbedderMeta::Default().
-	 * When unset (after ResetModelForTest), the production Default() path is used.
-	 */
-	static TOptional<FClaireonEmbedderMeta> GModelOverrideForTest;
-#endif // WITH_UNTESTED
 };

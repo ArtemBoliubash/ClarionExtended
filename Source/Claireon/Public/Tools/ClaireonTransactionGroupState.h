@@ -35,22 +35,3 @@ namespace ClaireonTransactionGroupState
 }
 
 // Test-only fault keys for rollback and indexed undo/redo attempts.
-#if WITH_CLAIREON_TESTS
-namespace ClaireonTransactionFaultSeam
-{
-	/** Arm to make transaction_rollback_group's UndoTransaction() report failure. */
-	inline constexpr TCHAR RollbackGroupUndo[] = TEXT("transaction_rollback_group:undo");
-
-	/** Arm to make the AttemptIndex'th (0-based) undo in transaction_undo report failure. */
-	inline FString UndoAttempt(int32 AttemptIndex)
-	{
-		return FString::Printf(TEXT("transaction_undo:%d"), AttemptIndex);
-	}
-
-	/** Arm to make the AttemptIndex'th (0-based) redo in transaction_redo report failure. */
-	inline FString RedoAttempt(int32 AttemptIndex)
-	{
-		return FString::Printf(TEXT("transaction_redo:%d"), AttemptIndex);
-	}
-}
-#endif // WITH_CLAIREON_TESTS

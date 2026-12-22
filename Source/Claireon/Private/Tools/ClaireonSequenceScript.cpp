@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "Tools/ClaireonSequenceScript.h"
+#include "GenericPlatform/GenericPlatformHttp.h"
 #include "Tools/ClaireonPropertyText.h"
 #include "Tools/ClaireonPropertyUtils.h"
 #include "Tools/ClaireonSequenceHelpers.h"
@@ -455,6 +456,8 @@ FString FClaireonSequenceScript::BoundText(const FGuid& Binding) const
 			continue;
 		}
 		Path.RemoveFromEnd(TEXT(")"));
+		// Some engine versions write the signs of the path as codes
+		Path = FGenericPlatformHttp::UrlDecode(Path);
 		FString Level;
 		FString Name;
 		if (Path.Split(TEXT(":"), &Level, &Name))
@@ -865,6 +868,12 @@ bool FClaireonSequenceScript::Run(const FString& Script, FString& OutError)
 		}
 	}
 	const FPlace Root;
+	bFromOther = FClaireonTreeText::IsFromOther(Script, [this](const FString& Id)
+		{
+			FPlace Place;
+			FString Error;
+			return Find(Id, Place, Error);
+		});
 	return FClaireonTreeText::Run<FPlace>(Script,
 		[this](const FClaireonTreeText::FNodeLine& Line, const FPlace* Above, FPlace& Out, FString& Error)
 		{
@@ -887,7 +896,8 @@ bool FClaireonSequenceScript::RunNodeLine(const FClaireonTreeText::FNodeLine& Li
 		OutError = TEXT("'at' has no meaning in a sequence, a section takes 'Row = 1'");
 		return false;
 	}
-	if (!Line.Id.IsEmpty())
+	const bool bNew = bFromOther && !Line.Class.IsEmpty() && !Names.Contains(Line.Id);
+	if (!Line.Id.IsEmpty() && !bNew)
 	{
 		if (!Find(Line.Id, Out, OutError))
 		{
@@ -931,6 +941,10 @@ bool FClaireonSequenceScript::RunNodeLine(const FClaireonTreeText::FNodeLine& Li
 			Repeated.Add(Line.Name);
 		}
 		Names.Add(Line.Name, Out);
+	}
+	if (bNew)
+	{
+		Names.Add(Line.Id, Out);
 	}
 	return true;
 }

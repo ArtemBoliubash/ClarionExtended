@@ -19,4 +19,8 @@ public:
 	virtual FToolResult Execute(const TSharedPtr<FJsonObject>& Arguments) override;
 	virtual EClaireonToolSessionMode GetSessionMode() const override { return EClaireonToolSessionMode::RequiresSession; }
 	virtual bool RequiresNoPIE() const override { return true; }
+
+private:
+	/** Checks the script on a copy, then runs it on the system */
+	FToolResult RunScript(const TSharedPtr<FJsonObject>& Arguments, const FString& Script);
 };

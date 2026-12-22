@@ -23,10 +23,6 @@
 // pattern returned 0 matches. These helpers BOM-sniff (UTF-16LE / UTF-16BE /
 // UTF-8), mirroring FFileHelper::BufferToString semantics, and fall back to
 // an alternating-NUL heuristic for BOM-less UTF-16.
-//
-// External linkage (named namespace, no statics on the two entry points) so
-// ClaireonLogSearchEncodingTests.cpp can drive them directly without a
-// header change.
 // ===========================================================================
 namespace ClaireonLogSearchEncoding
 {
@@ -140,8 +136,7 @@ FString DecodeLogBytes(const uint8* Bytes, int64 NumBytes)
 static constexpr int64 MaxLogSearchTailBytes = 64LL * 1024 * 1024; // 64 MiB
 
 // Testable core of ReadLogFileLines: same contract, but the tail bound is an explicit
-// parameter so tests can exercise truncation without writing a 64 MiB fixture. External
-// linkage (named namespace) so ClaireonLogSearchEncodingTests.cpp can drive it directly.
+// parameter so tests can exercise truncation without writing a 64 MiB fixture.
 //
 // OutTruncated is true when FilePath exceeded MaxTailBytes and the read was cut to its
 // tail. When true, the returned lines (and therefore any 1-based line numbers a caller

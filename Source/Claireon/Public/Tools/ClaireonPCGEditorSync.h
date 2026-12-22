@@ -106,11 +106,4 @@ namespace ClaireonPCGEditorSync
 
 	/** Run the pending flush synchronously instead of waiting for the next tick (tests). */
 	CLAIREON_API void FlushPendingNow();
-
-	/**
-	 * Test seam: make the named PCG editor node class resolve as absent, so the preflight
-	 * failure path of ReconstructOpenEditor can be exercised against a real editor graph.
-	 * NAME_None clears it. Never set outside a test.
-	 */
-	CLAIREON_API void SetMissingEditorNodeClassForTests(FName ClassName);
 } // namespace ClaireonPCGEditorSync

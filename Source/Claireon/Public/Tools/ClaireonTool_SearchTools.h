@@ -29,16 +29,6 @@ public:
 	// synonym/abbreviation keywords for search ranking
 	virtual TArray<FString> GetSearchKeywords() const override;
 
-#if WITH_UNTESTED
-	/**
-	 * Test-only seam.  Set Sink to a live TArray<FString>* before calling
-	 * Execute(); Execute() will fill it with the full post-sort, pre-truncation
-	 * ranked tool names so corpus tests can measure top-K accuracy.
-	 * Pass nullptr to disable.  Zero-cost and entirely absent in non-test builds.
-	 */
-	static void SetExecuteRankedSink(TArray<FString>* Sink);
-#endif // WITH_UNTESTED
-
 private:
 	/** (Re-)subscribe to OnToolsChanged and rebuild the FTS5 search index
 	 *  (FClaireonToolSearchIndex::BuildCatalog) from the current live registry.

@@ -68,7 +68,9 @@
 #include "Tools/ClaireonMaterialTool_ApplyDelta.h"
 #include "Tools/ClaireonMaterialTool_GetText.h"
 #include "Tools/ClaireonNiagaraTool_ApplyDelta.h"
+#include "Tools/ClaireonNiagaraTool_GetText.h"
 #include "Tools/ClaireonPCGTool_ApplyDelta.h"
+#include "Tools/ClaireonPCGTool_GetText.h"
 #include "Tools/ClaireonStateTreeTool_ApplyDelta.h"
 #include "Tools/ClaireonStateTreeTool_GetText.h"
 #include "Tools/ClaireonLevelSequenceTool_GetText.h"
@@ -1304,22 +1306,6 @@ namespace ClaireonLaunch
 // Test seam: exposes TransientMcpConfig_BuildJson to unit specs without
 // requiring a running editor or filesystem I/O.
 // ---------------------------------------------------------------------------
-#if WITH_UNTESTED
-FString Claireon_Test_BuildTransientMcpConfigJson(const FString& ExistingMcpJsonContent, uint32 Port)
-{
-	return ClaireonLaunch::TransientMcpConfig_BuildJson(ExistingMcpJsonContent, Port);
-}
-
-// Test seam: exercises the ResolveLivePort() fallback path (no running server,
-// no port file on disk) and returns the result. In commandlet/test mode the
-// module's IsServerRunning() returns false and FFileHelper::LoadFileToString
-// will miss any port file, so this directly exercises the DeriveDefaultMcpPort
-// fallback without requiring any real infrastructure.
-uint32 Claireon_Test_ResolveLivePortFallback()
-{
-	return ClaireonLaunch::ResolveLivePort();
-}
-#endif // WITH_UNTESTED
 
 // ---------------------------------------------------------------------------
 // FClaireonBuiltinToolProvider -- private class that provides all built-in tools
@@ -1347,7 +1333,9 @@ TArray<TSharedPtr<IClaireonTool>> FClaireonBuiltinToolProvider::GetTools() const
 	Tools.Add(MakeShared<FClaireonMaterialTool_ApplyDelta>());
 	Tools.Add(MakeShared<ClaireonMaterialTool_GetText>());
 	Tools.Add(MakeShared<FClaireonNiagaraTool_ApplyDelta>());
+	Tools.Add(MakeShared<ClaireonNiagaraTool_GetText>());
 	Tools.Add(MakeShared<FClaireonPCGTool_ApplyDelta>());
+	Tools.Add(MakeShared<ClaireonPCGTool_GetText>());
 	Tools.Add(MakeShared<FClaireonStateTreeTool_ApplyDelta>());
 	Tools.Add(MakeShared<ClaireonStateTreeTool_GetText>());
 	Tools.Add(MakeShared<ClaireonLevelSequenceTool_GetText>());
@@ -2766,31 +2754,6 @@ FClaireonModule& FClaireonModule::Get()
 {
 	ClaireonLaunch::LaunchClaudeCodeFromProjectDir();
 }
-
-#if WITH_UNTESTED
-FClaireonServer* FClaireonModule::EnsureServerForTest()
-{
-	if (Server.IsValid())
-	{
-		return Server.Get();
-	}
-
-	// Mirror only the registry-construction steps of StartupModule().
-	// No HTTP listener, no editor UI, no proxy, no Python-init subscription.
-	if (!BuiltinToolProvider.IsValid())
-	{
-		BuiltinToolProvider = MakeUnique<FClaireonBuiltinToolProvider>();
-		IModularFeatures::Get().RegisterModularFeature(
-			IClaireonToolProvider::FeatureName, BuiltinToolProvider.Get());
-	}
-
-	Server = MakeShared<FClaireonServer>();
-	FClaireonBridge::SetToolRegistry(Server.Get());
-	CollectToolsFromProviders();
-
-	return Server.Get();
-}
-#endif // WITH_UNTESTED
 
 void FClaireonModule::CollectToolsFromProviders()
 {

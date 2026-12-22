@@ -11,7 +11,7 @@
 // batch anon-namespace symbol collisions (see feedback_anon_namespace_unity_collision).
 //
 // All helpers in this namespace are called only from within this translation
-// unit. No UNTEST macros; tests live in ClaireonWordPieceTokenizerTests.cpp.
+// unit.
 // ---------------------------------------------------------------------------
 namespace Cl005Tok_Private
 {

@@ -21,9 +21,8 @@
 // ---------------------------------------------------------------------------
 //
 // Hard-coded table mirroring FClaireonSequenceHelpers::ResolveTrackClass.
-// The F3 symmetry test (ClaireonLevelSequenceTests.cpp) asserts that each
-// entry's `name` resolves via ResolveTrackClass() back to the same UClass as
-// its `uclass` path field, catching drift between this table and the helper.
+// Each `name` has to resolve via ResolveTrackClass() to the same UClass as
+// its `uclass` path field.
 //
 // If a future feature adds more track types (media, subtitle, sub-sequence,
 // control rig, etc.), extend BOTH this table AND ResolveTrackClass in the

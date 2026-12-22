@@ -37,6 +37,7 @@
 #include "K2Node_FunctionResult.h"
 #include "K2Node_VariableGet.h"
 #include "Kismet2/BlueprintEditorUtils.h"
+#include "Internationalization/Regex.h"
 #include "Misc/PackageName.h"
 #include "Misc/ScopeExit.h"
 #include "ObjectTools.h"
@@ -54,6 +55,10 @@
 #include "Components/StateTreeComponentSchema.h"
 #include "Engine/PointLight.h"
 #include "LevelSequence.h"
+#include "PCGGraph.h"
+#include "PCGNode.h"
+#include "NiagaraSystem.h"
+#include "NiagaraSystemFactoryNew.h"
 #include "MovieScene.h"
 #include "MovieSceneSection.h"
 #include "Tracks/MovieScene3DTransformTrack.h"
@@ -126,6 +131,20 @@ protected:
 		ObjectTools::ForceDeleteObjects({ Asset }, /*ShowConfirmation=*/false);
 	}
 
+	/** The text with every hex id as '#id', two assets never have the same ones */
+	static FString WithoutIds(const FString& Text)
+	{
+		FString Out;
+		FRegexMatcher Match(FRegexPattern(TEXT("#[0-9a-f]{4,}(\\.[0-9a-f]{4,})?(?!\\w)")), Text);
+		int32 From = 0;
+		while (Match.FindNext())
+		{
+			Out += Text.Mid(From, Match.GetMatchBeginning() - From) + TEXT("#id");
+			From = Match.GetMatchEnding();
+		}
+		return Out + Text.Mid(From);
+	}
+
 	IClaireonTool::FToolResult Apply(const TCHAR* Script, bool bCompile = false, bool bDryRun = false)
 	{
 		const TSharedRef<FJsonObject> Args = MakeShared<FJsonObject>();
@@ -163,6 +182,20 @@ protected:
 			if (Typed && Typed->GetNodeTitle(ENodeTitleType::ListView).ToString().Contains(Title))
 			{
 				return Typed;
+			}
+		}
+		return nullptr;
+	}
+
+	/** Titles of engine functions change between versions, their names do not */
+	UK2Node_CallFunction* FindCall(const TCHAR* Function) const
+	{
+		for (UEdGraphNode* Node : EventGraph()->Nodes)
+		{
+			UK2Node_CallFunction* CallNode = Cast<UK2Node_CallFunction>(Node);
+			if (CallNode && CallNode->FunctionReference.GetMemberName() == Function)
+			{
+				return CallNode;
 			}
 		}
 		return nullptr;
@@ -305,7 +338,7 @@ bool FClarionScriptMacroTest::RunTest(const FString& Parameters)
 	}
 	const UEdGraphNode* Loop = FindNode<UEdGraphNode>(TEXT("For Each Loop"));
 	TestTrue(TEXT("Event runs the loop"), IsLinked(FindNode<UK2Node_CustomEvent>(TEXT("Go")), TEXT("then"), Loop, TEXT("Exec")));
-	TestTrue(TEXT("Loop body runs the call"), IsLinked(Loop, TEXT("LoopBody"), FindNode<UK2Node_CallFunction>(TEXT("Print String")), TEXT("execute")));
+	TestTrue(TEXT("Loop body runs the call"), IsLinked(Loop, TEXT("LoopBody"), FindCall(TEXT("PrintString")), TEXT("execute")));
 	return true;
 }
 
@@ -434,7 +467,7 @@ bool FClarionScriptExpressionsTest::RunTest(const FString& Parameters)
 		}
 		TestEqual(TEXT("One AND node takes all four values"), Inputs, 4);
 	}
-	const UEdGraphNode* Print = FindNode<UK2Node_CallFunction>(TEXT("Print String"));
+	const UEdGraphNode* Print = FindCall(TEXT("PrintString"));
 	TestTrue(TEXT("Text and duration are wired"), Print && Print->FindPin(TEXT("InString"))->LinkedTo.Num() == 1 && Print->FindPin(TEXT("Duration"))->LinkedTo.Num() == 1);
 
 	const IClaireonTool::FToolResult Bad = Apply(TEXT("p = PrintString\np.InString <- Health +"));
@@ -857,7 +890,12 @@ bool FClarionRevisionTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("A read gives the same revision"), Read.Data->GetArrayField(TEXT("graphs"))[0]->AsObject()->GetStringField(TEXT("revision")), Old);
 
 	// Somebody changes a value by hand
-	FindNode<UK2Node_CallFunction>(TEXT("Print String"))->FindPinChecked(TEXT("InString"))->DefaultValue = TEXT("By hand");
+	const UK2Node_CallFunction* Print = FindCall(TEXT("PrintString"));
+	if (!TestNotNull(TEXT("Print node"), Print))
+	{
+		return false;
+	}
+	Print->FindPinChecked(TEXT("InString"))->DefaultValue = TEXT("By hand");
 	const IClaireonTool::FToolResult Stale = Edit(TEXT("d = Delay"), Old);
 	TestTrue(TEXT("An old revision is refused: ") + Stale.ErrorMessage, Stale.bIsError && Stale.ErrorMessage.StartsWith(TEXT("[stale-graph]")));
 	const IClaireonTool::FToolResult Fresh = Edit(TEXT("d = Delay"), ClaireonBlueprintHelpers::GraphRevision(EventGraph()));
@@ -1481,6 +1519,237 @@ bool FClarionMaterialScriptTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_CUSTOM_SIMPLE_AUTOMATION_TEST(FClarionNiagaraScriptTest, FClarionExtendedTestBase, "ClarionExtended.Niagara.Script",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FClarionNiagaraScriptTest::RunTest(const FString& Parameters)
+{
+	AssetPath = TEXT("/Game/__MCPTests/Auto/NS_Script");
+	Cleanup();
+	UNiagaraSystem* System = NewObject<UNiagaraSystem>(CreatePackage(*AssetPath), TEXT("NS_Script"), RF_Public | RF_Standalone | RF_Transactional);
+	ON_SCOPE_EXIT
+	{
+		// A compile in the background still reads the system
+		System->WaitForCompilationComplete(/*bIncludingGPUShaders=*/false, /*bShowProgress=*/false);
+		Cleanup();
+	};
+	UNiagaraSystemFactoryNew::InitializeSystem(System, true);
+	const auto Run = [&](const FString& Script, bool bDryRun = false, bool bCompile = false)
+	{
+		const TSharedRef<FJsonObject> Args = MakeShared<FJsonObject>();
+		Args->SetStringField(TEXT("asset_path"), AssetPath);
+		Args->SetStringField(TEXT("script"), Script);
+		Args->SetBoolField(TEXT("dry_run"), bDryRun);
+		Args->SetBoolField(TEXT("compile"), bCompile);
+		return Call(TEXT("niagara_apply_delta"), Args);
+	};
+	const auto Read = [&]
+	{
+		const TSharedRef<FJsonObject> Args = MakeShared<FJsonObject>();
+		Args->SetStringField(TEXT("asset_path"), AssetPath);
+		const IClaireonTool::FToolResult Result = Call(TEXT("niagara_get_text"), Args);
+		return Result.bIsError ? Result.ErrorMessage : Result.Data->GetStringField(TEXT("text"));
+	};
+	const FString Empty = Read();
+	const TCHAR* Script = TEXT(
+		"User.Tint:color = (R=1,G=0.5,B=0.25,A=1)\n"
+		"User.Rate:float = 25\n"
+		"Emitter as Sparks\n"
+		"  bLocalSpace = true\n"
+		"  EmitterUpdate\n"
+		"    EmitterState\n"
+		"    SpawnRate\n"
+		"      SpawnRate <- User.Rate\n"
+		"  ParticleSpawn\n"
+		"    InitializeParticle\n"
+		"      Lifetime = 2.5\n"
+		"      Color <- User.Tint\n"
+		"    SetParameters\n"
+		"      Particles.Heat:float = 3\n"
+		"    AddVelocity\n"
+		"      Velocity <- RandomRangeVector\n"
+		"        Minimum = (X=-10,Y=-10,Z=50)\n"
+		"  ParticleUpdate\n"
+		"    ParticleState\n"
+		"    ScaleColor\n"
+		"      Scale Alpha <- FloatFromCurve\n"
+		"        FloatCurve <- NiagaraDataInterfaceCurve\n"
+		"          Curve = 0: 1 | 0.5: 0.25 linear | 1: 0\n"
+		"    SolveForcesAndVelocity\n"
+		"  SpriteRenderer\n"
+		"    Alignment = VelocityAligned\n"
+		"    ColorBinding = Particles.Heat\n");
+	const IClaireonTool::FToolResult Dry = Run(Script, /*bDryRun=*/true);
+	TestFalse(TEXT("Dry run: ") + Dry.ErrorMessage, Dry.bIsError);
+	TestEqual(TEXT("A dry run changes nothing"), Read(), Empty);
+	const IClaireonTool::FToolResult Made = Run(Script, /*bDryRun=*/false, /*bCompile=*/true);
+	if (!TestFalse(TEXT("Make a system: ") + Made.ErrorMessage, Made.bIsError))
+	{
+		return false;
+	}
+	TestTrue(TEXT("Compiles: ") + Made.Summary, Made.Data->GetBoolField(TEXT("compiled")));
+	const FString Text = Read();
+	for (const TCHAR* Part : { TEXT("User.Rate:float = 25\n"), TEXT("SpawnRate <- User.Rate\n"), TEXT("Lifetime = 2.5\n"), TEXT("Particles.Heat:float = 3\n"), TEXT("Velocity <- RandomRangeVector #"), TEXT("Minimum = (X=-10,Y=-10,Z=50)\n"), TEXT("Curve = 0: 1 | 0.5: 0.25 linear | 1: 0\n"), TEXT("ColorBinding = Particles.Heat\n") })
+	{
+		TestTrue(FString::Printf(TEXT("Has '%s': %s"), Part, *Text), Text.Contains(Part));
+	}
+	const IClaireonTool::FToolResult Same = Run(Text);
+	TestFalse(TEXT("The text is a valid script: ") + Same.ErrorMessage, Same.bIsError);
+	TestEqual(TEXT("Text after its own script"), Read(), Text);
+	{
+		// The text makes the same in another asset
+		const TGuardValue<FString> Path(AssetPath, AssetPath + TEXT("_Paste"));
+		Cleanup();
+		UNiagaraSystem* Other = NewObject<UNiagaraSystem>(CreatePackage(*AssetPath), TEXT("NS_Script_Paste"), RF_Public | RF_Standalone | RF_Transactional);
+		UNiagaraSystemFactoryNew::InitializeSystem(Other, true);
+		const IClaireonTool::FToolResult Pasted = Run(Text);
+		TestFalse(TEXT("Paste into another asset: ") + Pasted.ErrorMessage, Pasted.bIsError);
+		TestEqual(TEXT("Text of the other asset"), WithoutIds(Read()), WithoutIds(Text));
+		Other->WaitForCompilationComplete(/*bIncludingGPUShaders=*/false, /*bShowProgress=*/false);
+		Cleanup();
+	}
+
+	for (const TCHAR* Wrong : { TEXT("Nope"), TEXT("#Nope"), TEXT("ParticleUpdate"), TEXT("#Sparks\n  Nope"), TEXT("#Sparks\n  Nope = 1"), TEXT("#Sparks\n  ParticleUpdate\n    Nope"), TEXT("#Sparks\n  ParticleUpdate\n    SpawnRate"),
+		TEXT("#SpawnRate\n  Nope = 1"), TEXT("#SpawnRate\n  SpawnRate = fast"), TEXT("#SpawnRate\n  SpawnRate <- User.Nope"), TEXT("#SpawnRate\n  SpawnRate <- User.Tint"), TEXT("#SpawnRate\n  SpawnRate <- RandomRangeVector"),
+		TEXT("#InitializeParticle\n  Lifetime Mode = Nope"), TEXT("#ScaleColor\n  Scale Alpha <- FloatFromCurve\n    FloatCurve <- NiagaraDataInterfaceCurve\n      Curve = 0"), TEXT("User.New = 1"), TEXT("User.Rate:int = 1"), TEXT("SystemUpdate\n  #SpawnRate") })
+	{
+		TestTrue(FString::Printf(TEXT("Refused: %s"), Wrong), Run(FString(TEXT("User.Extra:float = 1\n")) + Wrong).bIsError);
+	}
+	TestEqual(TEXT("Text after mistakes"), Read(), Text);
+
+	const IClaireonTool::FToolResult Edit = Run(TEXT("#Sparks\n  ParticleUpdate\n    #ScaleColor at 0\n#SpawnRate\n  SpawnRate = 40\n#AddVelocity\n  del Velocity\n#ParticleState\n  Enabled = false"));
+	TestFalse(TEXT("Edit: ") + Edit.ErrorMessage, Edit.bIsError);
+	const FString Edited = Read();
+	TestTrue(TEXT("Moved module: ") + Edited, Edited.Contains(TEXT("  ParticleUpdate\n    ScaleColor #")));
+	TestTrue(TEXT("Value instead of a link"), Edited.Contains(TEXT("      SpawnRate = 40\n")));
+	TestFalse(TEXT("The dynamic input is gone"), Edited.Contains(TEXT("RandomRangeVector")));
+	TestTrue(TEXT("Disabled module"), Edited.Contains(TEXT("      Enabled = false\n")));
+	TestTrue(TEXT("Undo"), GEditor->UndoTransaction());
+	TestEqual(TEXT("Text after undo"), Read(), Text);
+
+	const IClaireonTool::FToolResult Parts = Run(TEXT("#Sparks\n  EventHandler as Hit\n    SpawnNumber = 3\n    ScaleColor\n  SimulationStage as Pass\n    NumIterations = 2\n    SetParameters\n      Particles.Heat:float = 1"));
+	TestFalse(TEXT("Event and stage: ") + Parts.ErrorMessage, Parts.bIsError);
+	const FString WithParts = Read();
+	TestTrue(TEXT("Event and stage are read: ") + WithParts, WithParts.Contains(TEXT("SpawnNumber = 3\n")) && WithParts.Contains(TEXT("SimulationStage #")));
+	TestFalse(TEXT("Remove"), Run(TEXT("del #Sparks\ndel User.Tint\ndel User.Rate")).bIsError);
+	TestEqual(TEXT("Text after the way back"), Read(), Empty);
+	return true;
+}
+
+IMPLEMENT_CUSTOM_SIMPLE_AUTOMATION_TEST(FClarionPCGScriptTest, FClarionExtendedTestBase, "ClarionExtended.PCG.Script",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FClarionPCGScriptTest::RunTest(const FString& Parameters)
+{
+	// The graph a subgraph node runs
+	AssetPath = TEXT("/Game/__MCPTests/Auto/PCG_Inner");
+	Cleanup();
+	UPCGGraph* Inner = NewObject<UPCGGraph>(CreatePackage(*AssetPath), TEXT("PCG_Inner"), RF_Public | RF_Standalone | RF_Transactional);
+	AssetPath = TEXT("/Game/__MCPTests/Auto/PCG_Script");
+	Cleanup();
+	ON_SCOPE_EXIT
+	{
+		Cleanup();
+		AssetPath = TEXT("/Game/__MCPTests/Auto/PCG_Inner");
+		Cleanup();
+	};
+	UPCGGraph* Graph = NewObject<UPCGGraph>(CreatePackage(*AssetPath), TEXT("PCG_Script"), RF_Public | RF_Standalone | RF_Transactional);
+	const auto RunOn = [&](const UPCGGraph* Target, const FString& Script, bool bDryRun = false)
+	{
+		const TSharedRef<FJsonObject> Args = MakeShared<FJsonObject>();
+		Args->SetStringField(TEXT("asset_path"), Target->GetOutermost()->GetName());
+		Args->SetStringField(TEXT("script"), Script);
+		Args->SetBoolField(TEXT("dry_run"), bDryRun);
+		return Call(TEXT("pcg_apply_delta"), Args);
+	};
+	const auto Run = [&](const FString& Script) { return RunOn(Graph, Script); };
+	const auto Read = [&]
+	{
+		const TSharedRef<FJsonObject> Args = MakeShared<FJsonObject>();
+		Args->SetStringField(TEXT("asset_path"), AssetPath);
+		const IClaireonTool::FToolResult Result = Call(TEXT("pcg_get_text"), Args);
+		return Result.bIsError ? Result.ErrorMessage : Result.Data->GetStringField(TEXT("text"));
+	};
+	const IClaireonTool::FToolResult InnerMade = RunOn(Inner, TEXT("Parameters.Amount:float = 1\nParameters.Tag:name = Old\nOutput\n  Out <- #Input.In"));
+	TestFalse(TEXT("Inner graph: ") + InnerMade.ErrorMessage, InnerMade.bIsError);
+
+	const FString Empty = Read();
+	const TCHAR* Script = TEXT(
+		"bUseHierarchicalGeneration = true\n"
+		"Parameters.Density:double = 0.5\n"
+		"Parameters.Names:string[] = (\"a\",\"b\")\n"
+		"SurfaceSampler as Points\n"
+		"  PointsPerSquaredMeter = 0.25\n"
+		"  Surface <- #Input.In\n"
+		"  PointsPerSquaredMeter <- #Density.Density\n"
+		"UserParameterGet as Density\n"
+		"  Parameter = Density\n"
+		"MetadataMaths as Half\n"
+		"  NodeTitle = \"Half of it\"\n"
+		"  Operation = Multiply\n"
+		"  InB:Double = 0.5\n"
+		"  InA <- #Points.Out\n"
+		"Subgraph as Sub\n"
+		"  Subgraph = /Game/__MCPTests/Auto/PCG_Inner\n"
+		"  Parameters.Amount = 3\n"
+		"  In <- #Half.Out\n"
+		"Output\n"
+		"  Out <- #Half.Out, #Sub.Out\n");
+	TestFalse(TEXT("Dry run"), RunOn(Graph, Script, /*bDryRun=*/true).bIsError);
+	TestEqual(TEXT("A dry run changes nothing"), Read(), Empty);
+	const IClaireonTool::FToolResult Made = Run(Script);
+	if (!TestFalse(TEXT("Make a graph: ") + Made.ErrorMessage, Made.bIsError))
+	{
+		return false;
+	}
+	const FString Text = Read();
+	for (const TCHAR* Part : { TEXT("bUseHierarchicalGeneration = true\n"), TEXT("Parameters.Density:double = 0.5\n"), TEXT("Parameters.Names:string[] = (\"a\",\"b\")\n"), TEXT("SurfaceSampler #Points\n"), TEXT("  Parameter = Density\n"),
+		TEXT("  InB:Double = 0.5\n"), TEXT("  NodeTitle = \"Half of it\"\n"), TEXT("  Subgraph = /Game/__MCPTests/Auto/PCG_Inner.PCG_Inner\n"), TEXT("  Parameters.Amount = 3\n"), TEXT("  Out <- #Half.Out, #Sub.Out\n") })
+	{
+		TestTrue(FString::Printf(TEXT("Has '%s': %s"), Part, *Text), Text.Contains(Part));
+	}
+	TestFalse(TEXT("A parameter that is not overridden is left out"), Text.Contains(TEXT("Parameters.Tag")));
+	TestFalse(TEXT("The subgraph instance has lines of its own"), Text.Contains(TEXT("SubgraphInstance")));
+	const IClaireonTool::FToolResult Same = Run(Text);
+	TestFalse(TEXT("The text is a valid script: ") + Same.ErrorMessage, Same.bIsError);
+	TestEqual(TEXT("Text after its own script"), Read(), Text);
+
+	for (const TCHAR* Wrong : { TEXT("Nope"), TEXT("#Nope"), TEXT("#Points\n  Nope = 1"), TEXT("#Points\n  Nope <- #Half.Out"), TEXT("#Points\n  Surface <- #Nope.Out"), TEXT("#Points\n  Surface <- #Half.Nope"), TEXT("#Points\n  Surface <- #Sub.Out"),
+		TEXT("Parameters.New = 1"), TEXT("Parameters.Density:bool = true"), TEXT("del Parameters.Density"), TEXT("#Density\n  Parameter = Nope"), TEXT("#Sub\n  Parameters.Nope = 1"), TEXT("#Sub\n  Subgraph = /Game/Nope"),
+		TEXT("#Sub\n  Subgraph = /Game/__MCPTests/Auto/PCG_Script"), TEXT("#Half\n  InB:Nope = 1"), TEXT("del #Output"), TEXT("SurfaceSampler as Points"), TEXT("#Points\n  SurfaceSampler") })
+	{
+		TestTrue(FString::Printf(TEXT("Refused: %s"), Wrong), Run(FString(TEXT("Parameters.Extra:float = 1\n")) + Wrong).bIsError);
+	}
+	TestEqual(TEXT("Text after mistakes"), Read(), Text);
+
+	const IClaireonTool::FToolResult Edit = Run(TEXT("Output\n  Out <- #Sub.Out\n#Half\n  InB:Vector = (X=1,Y=2,Z=3)\n#Sub\n  del Parameters.Amount\n#Points\n  PointsPerSquaredMeter <- None\ndel #Density\ndel Parameters.Density"));
+	TestFalse(TEXT("Edit: ") + Edit.ErrorMessage, Edit.bIsError);
+	const FString Edited = Read();
+	TestTrue(TEXT("One link is left: ") + Edited, Edited.Contains(TEXT("  Out <- #Sub.Out\n")));
+	TestTrue(TEXT("Another type of a pin value"), Edited.Contains(TEXT("  InB:Vector = ")));
+	TestFalse(TEXT("The override is gone"), Edited.Contains(TEXT("Parameters.Amount")));
+	TestFalse(TEXT("The parameter is gone"), Edited.Contains(TEXT("Density")));
+	TestTrue(TEXT("Undo"), GEditor->UndoTransaction());
+	TestEqual(TEXT("Text after undo"), Read(), Text);
+
+	const IClaireonTool::FToolResult Named = Run(TEXT("NamedRerouteDeclaration as Shared\n  In <- #Points.Out\nNamedRerouteUsage as Use\n  Declaration <- #Shared\n#Half\n  InA <- #Use.Out"));
+	TestFalse(TEXT("Named reroute: ") + Named.ErrorMessage, Named.bIsError);
+	TestTrue(TEXT("Named reroute is read: ") + Read(), Read().Contains(TEXT("NamedRerouteUsage #Use\n  Declaration <- #Shared\n")));
+	const FString WithNamed = Read();
+	TestFalse(TEXT("Its text runs"), Run(WithNamed).bIsError);
+	TestEqual(TEXT("Named reroute after its own script"), Read(), WithNamed);
+
+	TArray<UPCGNode*> Nodes = Graph->GetNodes();
+	Nodes.Add(Graph->GetOutputNode());
+	for (int32 Index = 0; Index < Nodes.Num(); ++Index)
+	{
+		for (int32 Other = Index + 1; Other < Nodes.Num(); ++Other)
+		{
+			TestFalse(FString::Printf(TEXT("%s and %s do not overlap"), *Nodes[Index]->GetName(), *Nodes[Other]->GetName()),
+				FMath::Abs(Nodes[Index]->PositionX - Nodes[Other]->PositionX) < 200 && FMath::Abs(Nodes[Index]->PositionY - Nodes[Other]->PositionY) < 60);
+		}
+	}
+	return true;
+}
+
 IMPLEMENT_CUSTOM_SIMPLE_AUTOMATION_TEST(FClarionSequenceScriptTest, FClarionExtendedTestBase, "ClarionExtended.Sequence.Script",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 bool FClarionSequenceScriptTest::RunTest(const FString& Parameters)
@@ -1574,6 +1843,24 @@ bool FClarionSequenceScriptTest::RunTest(const FString& Parameters)
 	const IClaireonTool::FToolResult Same = Run(Text);
 	TestFalse(TEXT("The text is a valid script: ") + Same.ErrorMessage, Same.bIsError);
 	TestEqual(TEXT("Text after its own script"), Read(), Text);
+	{
+		// The text makes the same in another asset
+		const TGuardValue<FString> Path(AssetPath, AssetPath + TEXT("_Paste"));
+		Cleanup();
+		ULevelSequence* Other = NewObject<ULevelSequence>(CreatePackage(*AssetPath), TEXT("LS_Script_Paste"), RF_Public | RF_Standalone | RF_Transactional);
+		Other->Initialize();
+		const IClaireonTool::FToolResult Pasted = Run(Text);
+		TestFalse(TEXT("Paste into another asset: ") + Pasted.ErrorMessage, Pasted.bIsError);
+		// Bindings are sorted by their ids
+		TArray<FString> Lines;
+		TArray<FString> OtherLines;
+		WithoutIds(Text).ParseIntoArrayLines(Lines);
+		WithoutIds(Read()).ParseIntoArrayLines(OtherLines);
+		Lines.Sort();
+		OtherLines.Sort();
+		TestEqual(TEXT("Text of the other asset"), FString::Join(OtherLines, TEXT("\n")), FString::Join(Lines, TEXT("\n")));
+		Cleanup();
+	}
 
 	for (const TCHAR* Wrong : { TEXT("Nope"), TEXT("#Nope\n  Actor = None"), TEXT("#Lamp\n  Nope = 1"), TEXT("#Lamp\n  Template.Nope = 1"), TEXT("#Lamp\n  FloatTrack\n    Section"), TEXT("#Lamp\n  FloatTrack\n    Property = Nope"), TEXT("Section"), TEXT("Spawnable as X"),
 		TEXT("CameraCutTrack"), TEXT("Playback = all"), TEXT("Playback = 9..3"), TEXT("Playback = 0..9\nDisplayRate = 24"), TEXT("Possessable as X\n  Actor = NoSuchActor"), TEXT("#Lamp\n  3DTransformTrack\n    Section\n      Keys.Nope = 0: 1"), TEXT("#Lamp\n  3DTransformTrack\n    Section\n      Keys.Location.X = 0: a"),
@@ -1688,6 +1975,16 @@ bool FClarionStateTreeScriptTest::RunTest(const FString& Parameters)
 	const IClaireonTool::FToolResult Same = Run(Text);
 	TestFalse(TEXT("The text is a valid script: ") + Same.ErrorMessage, Same.bIsError);
 	TestEqual(TEXT("Text after its own script"), Read(), Text);
+	{
+		// The text makes the same in another asset
+		const TGuardValue<FString> Path(AssetPath, AssetPath + TEXT("_Paste"));
+		Cleanup();
+		FAssetToolsModule::GetModule().Get().CreateAsset(TEXT("ST_Script_Paste"), TEXT("/Game/__MCPTests/Auto"), UStateTree::StaticClass(), Factory);
+		const IClaireonTool::FToolResult Pasted = Run(Text);
+		TestFalse(TEXT("Paste into another asset: ") + Pasted.ErrorMessage, Pasted.bIsError);
+		TestEqual(TEXT("Text of the other asset"), WithoutIds(Read()), WithoutIds(Text));
+		Cleanup();
+	}
 
 	for (const TCHAR* Wrong : { TEXT("Nope"), TEXT("#Nope\n  Weight = 1"), TEXT("#Idle\n  Nope = 1"), TEXT("#Idle\n  Type = Nope"), TEXT("StateTreeCompareIntCondition"), TEXT("Transition"), TEXT("#Idle\n  Transition\n    State = #Nope"),
 		TEXT("#Idle\n  Transition\n    State = Nope"), TEXT("#Root under"), TEXT("#Chase\n  #Root"), TEXT("Parameters.New = 1"), TEXT("Parameters.New:Nope = 1"), TEXT("#Idle\n  StateTreeDelayTask\n    Duration <- Parameters.Nope"),

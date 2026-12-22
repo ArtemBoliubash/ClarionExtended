@@ -137,6 +137,8 @@ private:
 	mutable int32 KeyLimit = 0;
 	TMap<FString, FPlace> Names;
 	TArray<FPlace> New;
+	/** The script is the text of another asset, see FClaireonTreeText::IsFromOther */
+	bool bFromOther = false;
 	TArray<FString> NewEvents;
 	TArray<FString> NewParameters;
 	TSet<FString> Repeated;

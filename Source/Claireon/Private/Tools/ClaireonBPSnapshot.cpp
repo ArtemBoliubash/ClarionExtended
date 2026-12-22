@@ -893,7 +893,6 @@ void BPSnap_DiffFamilyProperties(FClaireonBPSnapshotDelta& Delta, const FClaireo
 
 } // namespace ClaireonBPSnapshotInternal
 
-
 const FClaireonBPNodeSnapshot* FClaireonBPSnapshot::FindNode(const FGuid& NodeGuid) const
 {
 	for (const TPair<FGuid, FClaireonBPGraphTopologySnapshot>& Pair : Graphs)
@@ -905,7 +904,6 @@ const FClaireonBPNodeSnapshot* FClaireonBPSnapshot::FindNode(const FGuid& NodeGu
 	}
 	return nullptr;
 }
-
 
 TArray<FClaireonBPPhaseJournalEntry> FClaireonBPPhaseJournal::EntriesForPhase(const FString& Phase) const
 {
@@ -955,7 +953,6 @@ TSharedPtr<FJsonObject> FClaireonBPPhaseJournal::ToJson() const
 	return Root;
 }
 
-
 TSharedPtr<FJsonObject> FClaireonBPSnapshotDelta::ToJson() const
 {
 	// An unavailable comparison has no entry list; do not synthesize an empty delta.
@@ -1000,7 +997,6 @@ TSharedPtr<FJsonObject> FClaireonBPSnapshotDelta::ToJson() const
 	Root->SetArrayField(TEXT("entries"), EntryValues);
 	return Root;
 }
-
 
 namespace ClaireonBPSnapshot
 {
@@ -1139,40 +1135,3 @@ FClaireonBPSnapshotDelta Diff(const FClaireonBPSnapshot& Before, const FClaireon
 
 // Test-only fault injection.
 
-#if WITH_CLAIREON_TESTS
-
-namespace ClaireonBPFaultInjectionInternal
-{
-	FString BPFault_ArmedPhase;
-}
-
-namespace ClaireonBPFaultInjection
-{
-
-void Arm(const FString& PhaseWireString)
-{
-	ClaireonBPFaultInjectionInternal::BPFault_ArmedPhase = PhaseWireString;
-}
-
-void Disarm()
-{
-	ClaireonBPFaultInjectionInternal::BPFault_ArmedPhase.Reset();
-}
-
-const FString& GetArmedPhase()
-{
-	return ClaireonBPFaultInjectionInternal::BPFault_ArmedPhase;
-}
-
-bool ShouldFail(const TCHAR* PhaseWireString)
-{
-	if (ClaireonBPFaultInjectionInternal::BPFault_ArmedPhase.IsEmpty() || PhaseWireString == nullptr)
-	{
-		return false;
-	}
-	return ClaireonBPFaultInjectionInternal::BPFault_ArmedPhase.Equals(PhaseWireString, ESearchCase::CaseSensitive);
-}
-
-} // namespace ClaireonBPFaultInjection
-
-#endif // WITH_CLAIREON_TESTS

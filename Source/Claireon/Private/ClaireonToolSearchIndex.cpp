@@ -1189,9 +1189,7 @@ namespace Cl628IdxInternal
 	// keeping the lexical top-10 complement.
 	//
 	// K and the two weights live in a file-scope struct (Cl628_RrfParams)
-	// initialized to these production defaults. ONLY the WITH_UNTESTED test setter
-	// (FClaireonToolSearchIndex::SetRrfParamsForTest) mutates them; the harness is
-	// single-threaded so no synchronization is needed. FindNearestHybrid and
+	// initialized to these production defaults. FindNearestHybrid and
 	// Cl628_AccumulateRrf read these at call time, and the near-exact boost is
 	// recomputed as 1.0/K at use (never a cached stale constant).
 	struct FCl628_RrfParams
@@ -1581,44 +1579,6 @@ void FClaireonToolSearchIndex::Clear()
 	}
 	GToolSearchDb.Reset();
 }
-
-#if WITH_UNTESTED
-FSQLiteDatabase* FClaireonToolSearchIndex::GetDatabaseForTest()
-{
-	return GToolSearchDb.Get();
-}
-
-void FClaireonToolSearchIndex::SetRrfParamsForTest(float K, float LexW, float SemW)
-{
-	// Mutates the file-scope RRF params read by FindNearestHybrid + Cl628_AccumulateRrf.
-	// Test-only; the harness is single-threaded so no lock is taken.
-	// Always Reset after sweeping so other tests see the production defaults.
-	Cl628IdxInternal::Cl628_RrfParams.K              = K;
-	Cl628IdxInternal::Cl628_RrfParams.WeightLexical  = LexW;
-	Cl628IdxInternal::Cl628_RrfParams.WeightSemantic = SemW;
-}
-
-void FClaireonToolSearchIndex::ResetRrfParamsForTest()
-{
-	Cl628IdxInternal::Cl628_RrfParams = Cl628IdxInternal::FCl628_RrfParams();
-}
-
-bool FClaireonToolSearchIndex::CategoryMatchesQueryDomainForTest(const FString& Category, const FString& Query)
-{
-	// Empty KnownCategories: the probe exercises rules (a)-(c) unrestricted;
-	// the retrieval paths pass their candidate-category sets.
-	TArray<FString> Tokens;
-	Cl628IdxInternal::Tokenise(Query, Tokens);
-	return Cl628IdxInternal::Cl628_CategoryMatchesQueryDomain(Category, Tokens, TSet<FString>());
-}
-
-double FClaireonToolSearchIndex::OperationTokenCoverageForTest(const FString& Operation, const FString& Query)
-{
-	TArray<FString> Tokens;
-	Cl628IdxInternal::Tokenise(Query, Tokens);
-	return Cl628IdxInternal::Cl628_OperationTokenCoverage(Operation, Tokens);
-}
-#endif
 
 FString FClaireonToolSearchIndex::NormalizeQueryForRetrieval(const FString& Query)
 {

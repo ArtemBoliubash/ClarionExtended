@@ -492,9 +492,6 @@ namespace ClaireonNameResolver
 		}
 		else
 		{
-			// NOTE: this exact error text is pinned by
-			// Tests/ClaireonNotifyClassResolveTests.cpp
-			// (MultiBase_GarbageNameNamesScopes). Keep them in sync.
 			OutResult.Error = FString::Printf(
 				TEXT("Class not found: '%s' (attempted scopes: %s)"),
 				*Input, *FString::Join(AttemptedScopes, TEXT(", ")));
