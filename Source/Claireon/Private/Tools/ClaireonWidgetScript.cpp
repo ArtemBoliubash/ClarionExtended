@@ -3,12 +3,17 @@
 
 #include "Tools/ClaireonWidgetScript.h"
 #include "ClaireonWidgetHelpers.h"
+#include "Tools/ClaireonSequenceScript.h"
+#include "Tools/ClaireonWidgetAnimationHandlers.h"
 
+#include "Animation/WidgetAnimation.h"
 #include "Blueprint/UserWidget.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/NamedSlotInterface.h"
 #include "Components/PanelSlot.h"
 #include "Components/PanelWidget.h"
+#include "Kismet2/Kismet2NameValidators.h"
+#include "MovieScene.h"
 #include "WidgetBlueprint.h"
 
 FClaireonWidgetScript::FClaireonWidgetScript(UWidgetBlueprint* InBlueprint, UWidgetTree* InTree)
@@ -22,7 +27,7 @@ bool FClaireonWidgetScript::IsCopy() const
 	return Blueprint->WidgetTree != Tree;
 }
 
-FString FClaireonWidgetScript::Write() const
+FString FClaireonWidgetScript::Write(int32 MaxKeys) const
 {
 	FString Out;
 	if (Tree->RootWidget)
@@ -30,6 +35,22 @@ FString FClaireonWidgetScript::Write() const
 		WriteWidget(Tree->RootWidget, FString(), Out);
 	}
 	WriteSlots(Tree, FString(), Out);
+	for (UWidgetAnimation* Animation : Blueprint->Animations)
+	{
+		if (!Animation || !Animation->GetMovieScene())
+		{
+			continue;
+		}
+		Out += FString::Printf(TEXT("Animation #%s\n"), *Animation->GetName());
+		FClaireonSequenceScript Sequence(Animation);
+		Sequence.SetWidgets(Blueprint, Tree);
+		TArray<FString> Lines;
+		Sequence.Write(MaxKeys).ParseIntoArrayLines(Lines);
+		for (const FString& Line : Lines)
+		{
+			Out += TEXT("  ") + Line + TEXT("\n");
+		}
+	}
 	return Out;
 }
 
@@ -50,6 +71,14 @@ void FClaireonWidgetScript::WriteWidget(const UWidget* Widget, const FString& In
 		if (!Line.StartsWith(Deeper + TEXT("Slot = ")))
 		{
 			Out += Line + TEXT("\n");
+		}
+	}
+	for (const FDelegateEditorBinding& Binding : Blueprint->Bindings)
+	{
+		if (Binding.ObjectName == Widget->GetName())
+		{
+			const FString Path = FString::JoinBy(Binding.SourcePath.Segments, TEXT("."), [](const FEditorPropertyPathSegment& Segment) { return Segment.GetMemberName().ToString(); });
+			Out += FString::Printf(TEXT("%s%s <- %s\n"), *Deeper, *Binding.PropertyName.ToString(), !Path.IsEmpty() ? *Path : Binding.Kind == EBindingKind::Function ? *(Binding.MemberGuid.IsValid() ? UBlueprint::GetFieldNameFromClassByGuid<UFunction>(Blueprint->SkeletonGeneratedClass, Binding.MemberGuid) : Binding.FunctionName).ToString() : *Binding.SourceProperty.ToString());
 		}
 	}
 	WriteSlots(Widget, Deeper, Out);
@@ -83,9 +112,210 @@ void FClaireonWidgetScript::WriteSlots(const UObject* Host, const FString& Inden
 	}
 }
 
+bool FClaireonWidgetScript::SplitAnimations(const FString& Script, FString& OutTree, TArray<FAnimationBlock>& OutBlocks, FString& OutError)
+{
+	TArray<FString> Lines;
+	Script.ParseIntoArrayLines(Lines, false);
+	bool bInside = false;
+	for (int32 Index = 0; Index < Lines.Num(); ++Index)
+	{
+		const FString Line = FClaireonPropertyText::CleanLine(Lines[Index]).TrimEnd();
+		const bool bIndented = Line.StartsWith(TEXT(" ")) || Line.StartsWith(TEXT("\t"));
+		if (!Line.IsEmpty() && !bIndented)
+		{
+			FString Head = Line;
+			const bool bRemove = Head.RemoveFromStart(TEXT("del "));
+			bInside = Head.StartsWith(TEXT("Animation "));
+			if (bInside)
+			{
+				FAnimationBlock& Block = OutBlocks.AddDefaulted_GetRef();
+				Block.bRemove = bRemove;
+				Block.Line = Index + 1;
+				FString Error;
+				if (!FClaireonTreeText::ParseNodeLine(Head, Block.Head, Error) || (Block.Head.Id.IsEmpty() && Block.Head.Name.IsEmpty()))
+				{
+					OutError = FString::Printf(TEXT("script line %d: %s"), Index + 1, Error.IsEmpty() ? TEXT("an animation has a name: 'Animation as FadeIn' or 'Animation #FadeIn'") : *Error);
+					return false;
+				}
+				// The numbers of the lines stay right in the errors
+				Block.Script = FString::ChrN(Index + 1, TEXT('\n'));
+				OutTree += TEXT("\n");
+				continue;
+			}
+		}
+		(bInside ? OutBlocks.Last().Script : OutTree) += Lines[Index] + TEXT("\n");
+		if (bInside)
+		{
+			OutTree += TEXT("\n");
+		}
+	}
+	return true;
+}
+
+bool FClaireonWidgetScript::RunAnimation(const FAnimationBlock& Block, FString& OutError)
+{
+	const FString Name = Block.Head.Id.IsEmpty() ? Block.Head.Name : Block.Head.Id;
+	UWidgetAnimation* Animation = Claireon::WidgetAnimation::FindWidgetAnimationByName(Blueprint, Name);
+	FString Error;
+	if (Block.bRemove)
+	{
+		OutError = FString::Printf(TEXT("script line %d: animation '%s' not found"), Block.Line, *Name);
+		bStructure = true;
+		++Removed;
+		return Animation && (IsCopy() || Claireon::WidgetAnimation::ApplyDeleteAnimation(Blueprint, Name, OutError));
+	}
+	if (Animation && Block.Head.Id.IsEmpty())
+	{
+		OutError = FString::Printf(TEXT("script line %d: there is an animation '%s' already, write 'Animation #%s' to edit it"), Block.Line, *Name, *Name);
+		return false;
+	}
+	// Widgets, variables and functions share their names with animations
+	const auto IsTaken = [this](const FString& Each)
+	{
+		return Tree->FindWidget(FName(*Each)) || StaticFindObjectFast(nullptr, Blueprint, FName(*Each)) || FKismetNameValidator(Blueprint).IsValid(Each) != EValidatorResult::Ok;
+	};
+	if (!Animation && IsTaken(Name))
+	{
+		OutError = FString::Printf(TEXT("script line %d: the name '%s' is taken or cannot be used"), Block.Line, *Name);
+		return false;
+	}
+	const FString NewName = Block.Head.Id.IsEmpty() ? FString() : Block.Head.Name;
+	if (Animation && !NewName.IsEmpty() && NewName != Name)
+	{
+		const bool bTaken = IsTaken(NewName);
+		if (bTaken || (!IsCopy() && !Claireon::WidgetAnimation::ApplyRenameAnimation(Blueprint, Name, NewName, Error)))
+		{
+			OutError = FString::Printf(TEXT("script line %d: %s"), Block.Line, bTaken ? *FString::Printf(TEXT("the name '%s' is taken or cannot be used"), *NewName) : *Error);
+			return false;
+		}
+		bStructure = true;
+	}
+
+	UMovieSceneSequence* Target = Animation;
+	const bool bNew = !Animation;
+	if (bNew && !IsCopy())
+	{
+		if (!Claireon::WidgetAnimation::ApplyCreateAnimation(Blueprint, Name, 1.0f, FString(), Animation, OutError))
+		{
+			return false;
+		}
+		Target = Animation;
+		bStructure = true;
+	}
+	else if (bNew)
+	{
+		UWidgetAnimation* Fresh = NewObject<UWidgetAnimation>(GetTransientPackage());
+		Fresh->MovieScene = NewObject<UMovieScene>(Fresh);
+		Fresh->MovieScene->SetDisplayRate(FFrameRate(20, 1));
+		Target = Fresh;
+	}
+	else if (IsCopy())
+	{
+		Target = FClaireonSequenceScript::MakeCopy(Animation);
+	}
+	// A check never makes events in the Blueprint
+	FClaireonSequenceScript Sequence(Target, IsCopy() ? (Animation ? Animation : Target) : nullptr);
+	Sequence.SetWidgets(Blueprint, Tree);
+	if (!Sequence.Run(Block.Script, OutError))
+	{
+		return false;
+	}
+	if (!IsCopy())
+	{
+		Sequence.Finish();
+		AnimationReports.Add(FString::Printf(TEXT("%s: %s"), *Animation->GetName(), *Sequence.Report()));
+	}
+	return true;
+}
+
+FDelegateProperty* FClaireonWidgetScript::BindingTarget(const UWidget* Widget, const FString& Name)
+{
+	FDelegateProperty* Value = FindFProperty<FDelegateProperty>(Widget->GetClass(), FName(*(Name + TEXT("Delegate"))));
+	return Value ? Value : FindFProperty<FDelegateProperty>(Widget->GetClass(), FName(*Name));
+}
+
+bool FClaireonWidgetScript::RunBinding(const UWidget* Widget, const FString& Name, const FString& Source, FString& OutError)
+{
+	FDelegateProperty* Target = BindingTarget(Widget, Name);
+	if (!Target)
+	{
+		TArray<FString> Known;
+		for (TFieldIterator<FDelegateProperty> It(Widget->GetClass()); It; ++It)
+		{
+			FString Each = It->GetName();
+			Each.RemoveFromEnd(TEXT("Delegate"));
+			Known.Add(Each);
+		}
+		OutError = FString::Printf(TEXT("'%s' of '%s' cannot be bound. These can: %s"), *Name, *Widget->GetName(), *FString::Join(Known, TEXT(", ")));
+		return false;
+	}
+	FDelegateEditorBinding Binding;
+	Binding.ObjectName = Widget->GetName();
+	Binding.PropertyName = FName(*Name);
+	const bool bNone = Source == TEXT("None");
+	TArray<FString> Parts;
+	Source.ParseIntoArray(Parts, TEXT("."));
+	TArray<FFieldVariant> Chain;
+	const UStruct* Owner = Blueprint->SkeletonGeneratedClass;
+	for (const FString& Part : bNone ? TArray<FString>() : Parts)
+	{
+		const UClass* Class = Cast<UClass>(Owner);
+		UFunction* Function = Class ? Class->FindFunctionByName(FName(*Part)) : nullptr;
+		FProperty* Property = Function || !Owner ? nullptr : FindFProperty<FProperty>(Owner, FName(*Part));
+		if (!Function && !Property)
+		{
+			OutError = FString::Printf(TEXT("'%s' has no function or variable '%s'"), Owner ? *Owner->GetName() : *Source, *Part);
+			return false;
+		}
+		Chain.Add(Function ? FFieldVariant(Function) : FFieldVariant(Property));
+		if (Function && Parts.Num() == 1)
+		{
+			Binding.Kind = EBindingKind::Function;
+			Binding.FunctionName = Function->GetFName();
+			UBlueprint::GetGuidFromClassByFieldName<UFunction>(Function->GetOwnerClass(), Function->GetFName(), Binding.MemberGuid);
+		}
+		const FProperty* Value = Function ? Function->GetReturnProperty() : Property;
+		const FStructProperty* Struct = CastField<FStructProperty>(Value);
+		const FObjectPropertyBase* Object = CastField<FObjectPropertyBase>(Value);
+		Owner = Struct ? static_cast<const UStruct*>(Struct->Struct) : Object ? Object->PropertyClass.Get() : nullptr;
+	}
+	if (!bNone)
+	{
+		Binding.SourcePath = FEditorPropertyPath(Chain);
+		Binding.SourceProperty = Binding.Kind == EBindingKind::Property ? FName(*Parts[0]) : NAME_None;
+		FText Reason;
+		if (Chain.IsEmpty() || !Binding.SourcePath.Validate(Target, Reason))
+		{
+			OutError = FString::Printf(TEXT("'%s' cannot take '%s': %s"), *Name, *Source, *Reason.ToString());
+			return false;
+		}
+	}
+	if (IsCopy())
+	{
+		return true;
+	}
+	if (!bNone)
+	{
+		Binding.SourcePath.Rebase(Blueprint);
+	}
+	Blueprint->Bindings.Remove(Binding);
+	if (!bNone)
+	{
+		Blueprint->Bindings.Add(Binding);
+	}
+	bStructure = true;
+	return true;
+}
+
 bool FClaireonWidgetScript::Run(const FString& Script, FString& OutError)
 {
-	return FClaireonTreeText::Run<FPlace>(Script,
+	FString TreeScript;
+	TArray<FAnimationBlock> Blocks;
+	if (!SplitAnimations(Script, TreeScript, Blocks, OutError))
+	{
+		return false;
+	}
+	const bool bOk = FClaireonTreeText::Run<FPlace>(TreeScript,
 		[this](const FClaireonTreeText::FNodeLine& Line, const FPlace* Above, FPlace& OutPlace, FString& Error)
 		{
 			return RunNode(Line, Above, OutPlace, Error);
@@ -99,6 +329,12 @@ bool FClaireonWidgetScript::Run(const FString& Script, FString& OutError)
 			}
 			FString Name;
 			FString Value;
+			if (FClaireonTreeText::IsLink(Line))
+			{
+				Line.Split(TEXT("<-"), &Name, &Value);
+				++ValuesSet;
+				return RunBinding(Place.Widget, Name.TrimStartAndEnd(), Value.TrimStartAndEnd(), Error);
+			}
 			Line.Split(TEXT("="), &Name, &Value);
 			Name.TrimEndInline();
 			if (Name == TEXT("Slot"))
@@ -121,6 +357,19 @@ bool FClaireonWidgetScript::Run(const FString& Script, FString& OutError)
 		{
 			return Remove(Id, Error);
 		}, OutError);
+	if (!bOk)
+	{
+		return false;
+	}
+	// Behind the tree, they can name new widgets
+	for (const FAnimationBlock& Block : Blocks)
+	{
+		if (!RunAnimation(Block, OutError))
+		{
+			return false;
+		}
+	}
+	return true;
 }
 
 bool FClaireonWidgetScript::RunNode(const FClaireonTreeText::FNodeLine& Line, const FPlace* Above, FPlace& OutPlace, FString& OutError)
@@ -370,6 +619,10 @@ FString FClaireonWidgetScript::Report() const
 	if (!NewWidgets.IsEmpty())
 	{
 		Out += TEXT("\nnew: ") + FString::JoinBy(NewWidgets, TEXT(", "), [](const UWidget* Widget) { return Widget->GetName(); });
+	}
+	for (const FString& Each : AnimationReports)
+	{
+		Out += TEXT("\n") + Each;
 	}
 	return Out;
 }

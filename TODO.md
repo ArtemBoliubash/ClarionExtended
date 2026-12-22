@@ -21,7 +21,7 @@ The MCP transport stays JSON-RPC. Everything an agent reads and writes moves to 
 | Assets other than Blueprints, Behavior Trees, State Trees, Level Sequences, Niagara, PCG, widgets, materials and Data Assets are read as JSON | | Planned |
 | Plan: the text form of materials (`Class #id`, `Input <- #id`) for Anim graphs | | Planned |
 | Plan: every tool returns short text and keeps structured data for Python only; `tool_search` shows a short signature and a script example instead of the JSON schema | | Planned |
-| The widget script has no bindings and animations | Use the `widgetbp_*` binding and animation tools | Planned |
+| The widget script has no view bindings (MVVM) | Use the `widgetbp_*` viewmodel tools | Planned |
 | The material script makes no comment boxes and does not reach material layers and composite nodes | Make them in the editor | Planned |
 | The State Tree script makes no property functions and output bindings | Use the `statetree_*` tools or the editor | Planned |
 | The Level Sequence script has no folders, marked frames and new parameters of material tracks | Make them in Sequencer | Planned |

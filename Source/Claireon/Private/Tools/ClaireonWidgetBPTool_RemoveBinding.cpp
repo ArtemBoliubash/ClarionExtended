@@ -74,6 +74,6 @@ FToolResult ClaireonWidgetBPTool_RemoveBinding::Execute(const TSharedPtr<FJsonOb
 	TSharedRef<TJsonWriter<>> Writer = TJsonWriterFactory<>::Create(&ResultString);
 	FJsonSerializer::Serialize(ResultObj.ToSharedRef(), Writer);
 
-	return MakeErrorResult(ResultString);
+	return MakeSuccessResult(ResultObj, ResultString);
 }
 

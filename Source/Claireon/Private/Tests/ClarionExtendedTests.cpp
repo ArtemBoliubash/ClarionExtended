@@ -1419,6 +1419,56 @@ bool FClarionWidgetScriptTest::RunTest(const FString& Parameters)
 	}
 	TestEqual(TEXT("Text after mistakes"), Read(), After);
 
+	const TSharedRef<FJsonObject> VariableArgs = MakeShared<FJsonObject>();
+	VariableArgs->SetStringField(TEXT("asset_path"), AssetPath);
+	VariableArgs->SetStringField(TEXT("script"), TEXT("var Label text\nvar Health real"));
+	const IClaireonTool::FToolResult Variables = Call(TEXT("bp_apply_delta"), VariableArgs);
+	TestFalse(TEXT("A variable to bind: ") + Variables.ErrorMessage, Variables.bIsError);
+	const IClaireonTool::FToolResult Animated = Run(TEXT(
+		"#Title\n"
+		"  Text <- Label\n"
+		"#Bar\n"
+		"  Percent <- GetRenderOpacity\n"
+		"Animation as FadeIn\n"
+		"  Playback = 0..20\n"
+		"  Possessable as Title\n"
+		"    FloatTrack\n"
+		"      Property = RenderOpacity\n"
+		"      Section\n"
+		"        Keys = 0: 0 | 10: 1 linear\n"
+		"    DoubleVectorTrack\n"
+		"      Property = RenderTransformPivot\n"
+		"      Section\n"
+		"        Keys.Vector.X = 0: 0 | 10: 1\n"
+		"  Possessable as Move\n"
+		"    Widget = Bar.Slot\n"
+		"  EventTrack\n"
+		"    Section\n"
+		"      Keys = 20: Faded\n"), /*bCompile=*/true);
+	TestTrue(TEXT("Bindings and an animation: ") + Animated.ErrorMessage + Animated.Summary, !Animated.bIsError && Animated.Summary.Contains(TEXT("compiled: 0 error(s)")));
+	TestEqual(TEXT("Bindings"), Widget->Bindings.Num(), 2);
+	TestEqual(TEXT("Animations"), Widget->Animations.Num(), 1);
+	const FString WithAnimation = Read();
+	for (const TCHAR* Part : { TEXT("  Text <- Label\n"), TEXT("  Percent <- GetRenderOpacity\n"), TEXT("Animation #FadeIn\n"), TEXT("  Playback = 0..20\n"), TEXT("Possessable:TextBlock as Title #"), TEXT("Widget = Bar.Slot\n"), TEXT("Keys = 0: 0 | 10: 1 linear\n"), TEXT("Keys = 20: Faded\n"), TEXT("Property = RenderTransformPivot\n"), TEXT("Keys.Vector.X = 0: 0 | 10: 1") })
+	{
+		TestTrue(FString::Printf(TEXT("Has '%s': %s"), Part, *WithAnimation), WithAnimation.Contains(Part));
+	}
+	const IClaireonTool::FToolResult Again = Run(WithAnimation);
+	TestFalse(TEXT("Its text runs: ") + Again.ErrorMessage, Again.bIsError);
+	TestEqual(TEXT("Animation after its own script"), Read(), WithAnimation);
+	for (const TCHAR* Wrong : { TEXT("#Title\n  Nope <- Label"), TEXT("#Title\n  Text <- Nope"), TEXT("#Title\n  Text <- Health.Nope"), TEXT("#Bar\n  Percent <- Label"), TEXT("Animation as FadeIn"), TEXT("Animation as Title"), TEXT("Animation"), TEXT("del Animation #Nope"),
+		TEXT("Animation as Label"), TEXT("Animation as Other\n  Possessable as Title\n    DoubleVectorTrack\n      Section"), TEXT("Animation as Other\n  Possessable as Nope"), TEXT("Animation as Other\n  Spawnable:PointLight as X"), TEXT("Animation #FadeIn\n  Possessable as Title\n    FloatTrack\n      Section"), TEXT("Animation as Other\n  EventTrack\n    Section\n      Keys = 0: NewOne\n  Nope = 1") })
+	{
+		TestTrue(FString::Printf(TEXT("Refused: %s"), Wrong), Run(FString(TEXT("#Column\n  Image as Extra\n")) + Wrong).bIsError);
+	}
+	TestEqual(TEXT("Animation after mistakes"), Read(), WithAnimation);
+	const IClaireonTool::FToolResult Renamed = Run(TEXT("#Title\n  Text <- None\nAnimation #FadeIn as FadeOut\n  Playback = 0..40\n"), /*bCompile=*/true);
+	TestTrue(TEXT("Rename and unbind: ") + Renamed.ErrorMessage + Renamed.Summary, !Renamed.bIsError && Renamed.Summary.Contains(TEXT("compiled: 0 error(s)")));
+	TestTrue(TEXT("New name: ") + Read(), Read().Contains(TEXT("Animation #FadeOut\n")) && Read().Contains(TEXT("Playback = 0..40\n")) && Widget->Bindings.Num() == 1);
+	TestFalse(TEXT("Remove the animation"), Run(TEXT("del Animation #FadeOut")).bIsError);
+	TestEqual(TEXT("No animations"), Widget->Animations.Num(), 0);
+
+	TestTrue(TEXT("An empty script changes nothing: "), Run(FString()).Summary.Contains(TEXT("0 widget")));
 	TestFalse(TEXT("Remove"), Run(TEXT("del #Column")).bIsError);
 	TestNull(TEXT("A removed panel takes its widgets along"), Widget->WidgetTree->FindWidget(TEXT("Bar")));
 	return true;

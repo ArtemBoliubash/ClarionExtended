@@ -47,7 +47,7 @@ TSharedPtr<FJsonObject> FClaireonBehaviorTreeTool_ApplyDelta::GetInputSchema() c
 IClaireonTool::FToolResult FClaireonBehaviorTreeTool_ApplyDelta::Execute(const TSharedPtr<FJsonObject>& Arguments)
 {
 	FString Script;
-	if (Arguments->TryGetStringField(TEXT("script"), Script) && !Script.IsEmpty())
+	if (Arguments->TryGetStringField(TEXT("script"), Script))
 	{
 		FToolResult Result = RunScript(Arguments, Script);
 		if (Result.bIsError)

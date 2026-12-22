@@ -37,7 +37,9 @@ TSharedPtr<FJsonObject> FClaireonWidgetBPTool_ApplyDelta::GetInputSchema() const
 	S.AddString(TEXT("script"), TEXT("Edits as text, the form widgetbp_get_text shows. Indentation is the tree: "
 		"'TextBlock as Title' under '#Panel' makes a widget there ('at 0' gives its place), 'Text = \"Hi\"' sets a property, "
 		"'Slot.Padding = (Left=4)' the placement in the panel, '#Title' under another panel moves it there, 'slot #Name' is a named slot, "
-		"'del #Title' removes a widget with all in it, '# comment'."));
+		"'del #Title' removes a widget with all in it, '# comment'. 'Text <- GetTitle' or 'Text <- Stats.Name' binds a property, '<- None' ends it. "
+		"'Animation as FadeIn' (not indented) takes the lines of level_sequence_apply_delta: 'Playback = 0..20', 'Possessable as Title', under it 'FloatTrack', "
+		"'Property = RenderOpacity', 'Section', 'Keys = 0: 0 | 10: 1'. 'Widget = Title.Slot' or 'self' binds to the slot or the whole widget. 'del Animation #FadeIn'."));
 	S.AddBoolean(TEXT("compile"), TEXT("With script: compile and list errors. Default: false"));
 	S.AddBoolean(TEXT("save"), TEXT("With script: compile and save, a read-only file is checked out first. Not saved with compile errors. Default: false"));
 	S.AddBoolean(TEXT("dry_run"), TEXT("With script: only check it. Default: false"));
@@ -50,7 +52,7 @@ TSharedPtr<FJsonObject> FClaireonWidgetBPTool_ApplyDelta::GetInputSchema() const
 IClaireonTool::FToolResult FClaireonWidgetBPTool_ApplyDelta::Execute(const TSharedPtr<FJsonObject>& Arguments)
 {
 	FString Script;
-	if (Arguments->TryGetStringField(TEXT("script"), Script) && !Script.IsEmpty())
+	if (Arguments->TryGetStringField(TEXT("script"), Script))
 	{
 		FToolResult Result = RunScript(Arguments, Script);
 		if (Result.bIsError)

@@ -13,6 +13,8 @@ class UMovieSceneSection;
 class UMovieSceneSequence;
 class UMovieSceneTrack;
 class UScriptStruct;
+class UWidgetBlueprint;
+class UWidgetTree;
 struct FFrameNumber;
 struct FMovieSceneChannel;
 struct FMovieSceneEvent;
@@ -24,6 +26,8 @@ public:
 	/** InOriginal is the asset when InSequence is a copy to check a script on */
 	explicit FClaireonSequenceScript(UMovieSceneSequence* InSequence, UMovieSceneSequence* InOriginal = nullptr);
 
+	/** Has to be set for a widget animation, its bindings are widgets of the tree */
+	void SetWidgets(UWidgetBlueprint* InBlueprint, UWidgetTree* InTree);
 	/** Copy with the same ids that a script can be checked on */
 	static UMovieSceneSequence* MakeCopy(const UMovieSceneSequence* Original);
 
@@ -116,6 +120,8 @@ private:
 	bool AddParameter(UMovieSceneSection* Section, const FString& Channel);
 	bool Bind(const FGuid& Binding, const FString& Actors, FString& OutError);
 	bool BindComponent(const FGuid& Binding, const FString& Name, FString& OutError);
+	/** 'Title', 'Title.Slot' or 'self' */
+	bool BindWidget(const FGuid& Binding, const FString& Name, FString& OutError);
 	bool Remove(const FString& Text, FString& OutError);
 	void RemoveBinding(const FGuid& Binding);
 	/** Spawnables without a spawn track get one, a property track has to name its property */
@@ -133,6 +139,8 @@ private:
 	UMovieSceneSequence* Sequence = nullptr;
 	UMovieSceneSequence* Original = nullptr;
 	UMovieScene* Scene = nullptr;
+	UWidgetBlueprint* WidgetBlueprint = nullptr;
+	UWidgetTree* WidgetTree = nullptr;
 	mutable TArray<FString> Ids;
 	mutable int32 KeyLimit = 0;
 	TMap<FString, FPlace> Names;

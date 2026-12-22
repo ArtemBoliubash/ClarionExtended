@@ -103,6 +103,6 @@ FToolResult ClaireonWidgetBPTool_ListWidgetClasses::Execute(const TSharedPtr<FJs
 		TJsonWriterFactory<TCHAR, TPrettyJsonPrintPolicy<TCHAR>>::Create(&ResultString);
 	FJsonSerializer::Serialize(ResultObj.ToSharedRef(), Writer);
 
-	return MakeErrorResult(ResultString);
+	return MakeSuccessResult(ResultObj, ResultString);
 }
 

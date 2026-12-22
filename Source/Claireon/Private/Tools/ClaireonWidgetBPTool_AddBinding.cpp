@@ -100,6 +100,6 @@ FToolResult ClaireonWidgetBPTool_AddBinding::Execute(const TSharedPtr<FJsonObjec
 	TSharedRef<TJsonWriter<>> Writer = TJsonWriterFactory<>::Create(&ResultString);
 	FJsonSerializer::Serialize(ResultObj.ToSharedRef(), Writer);
 
-	return MakeErrorResult(ResultString);
+	return MakeSuccessResult(ResultObj, ResultString);
 }
 

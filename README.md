@@ -399,6 +399,26 @@ CanvasPanel as Base
         Text = "Close"
 ```
 
+Property bindings and animations are in the same text:
+
+```
+#Title
+  Text <- GetTitle
+#Bar
+  Percent <- Stats.Health
+Animation as FadeIn
+  Playback = 0..20
+  Possessable as Title
+    FloatTrack
+      Property = RenderOpacity
+      Section
+        Keys = 0: 0 | 10: 1 linear
+  Possessable as Move
+    Widget = Title.Slot
+```
+
+- `<-` takes a function or a variable of the Blueprint, also a path into a struct or object. `<- None` ends the binding.
+- An animation takes the lines of a Level Sequence. `Widget = Title.Slot` animates the slot, `Widget = self` the whole widget. `Animation #FadeIn as FadeOut` renames, `del Animation #FadeIn` removes.
 - `#Title` edits a widget that is there, under another panel it moves. `slot #Name` is a named slot of a user widget.
 - Changed text keeps its localization key.
 - `compile=True` and `save=True` as in `bp_apply_delta`.

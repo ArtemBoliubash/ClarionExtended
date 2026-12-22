@@ -8,13 +8,17 @@
 #include "Tools/ClaireonSequenceHelpers.h"
 #include "ClaireonNameResolver.h"
 
+#include "Animation/WidgetAnimation.h"
 #include "Bindings/MovieSceneCustomBinding.h"
+#include "Blueprint/WidgetTree.h"
 #include "Bindings/MovieSceneSpawnableBinding.h"
 #include "Channels/MovieSceneChannelProxy.h"
 #include "Channels/MovieSceneDoubleChannel.h"
 #include "Channels/MovieSceneFloatChannel.h"
 #include "Channels/MovieSceneObjectPathChannel.h"
 #include "Components/ActorComponent.h"
+#include "Components/PanelSlot.h"
+#include "Components/Widget.h"
 #include "Editor.h"
 #include "EngineUtils.h"
 #include "ILevelSequenceEditorToolkit.h"
@@ -53,12 +57,19 @@
 #include "Tracks/MovieSceneSlomoTrack.h"
 #include "Tracks/MovieSceneSpawnTrack.h"
 #include "UObject/StructOnScope.h"
+#include "WidgetBlueprint.h"
 
 FClaireonSequenceScript::FClaireonSequenceScript(UMovieSceneSequence* InSequence, UMovieSceneSequence* InOriginal)
 	: Sequence(InSequence)
 	, Original(InOriginal)
 	, Scene(InSequence->GetMovieScene())
 {
+}
+
+void FClaireonSequenceScript::SetWidgets(UWidgetBlueprint* InBlueprint, UWidgetTree* InTree)
+{
+	WidgetBlueprint = InBlueprint;
+	WidgetTree = InTree;
 }
 
 UMovieSceneSequence* FClaireonSequenceScript::MakeCopy(const UMovieSceneSequence* Original)
@@ -71,11 +82,20 @@ UMovieSceneSequence* FClaireonSequenceScript::MakeCopy(const UMovieSceneSequence
 	{
 		Property->SetObjectPropertyValue_InContainer(Copy, DuplicateObject<UMovieScene>(From, Copy, From->GetFName()));
 	}
+	const UWidgetAnimation* Animation = Cast<UWidgetAnimation>(Original);
+	if (Animation)
+	{
+		CastChecked<UWidgetAnimation>(Copy)->AnimationBindings = Animation->AnimationBindings;
+	}
 	return Copy;
 }
 
 UBlueprint* FClaireonSequenceScript::Director() const
 {
+	if (WidgetBlueprint)
+	{
+		return WidgetBlueprint;
+	}
 	UMovieSceneSequence* Asset = Original ? Original : Sequence;
 	const FMovieSceneSequenceEditor* Editor = FMovieSceneSequenceEditor::Find(Asset);
 	return Editor ? Editor->FindDirectorBlueprint(Asset) : nullptr;
@@ -418,7 +438,7 @@ void FClaireonSequenceScript::WriteBinding(const FGuid& Binding, const FString& 
 	const FString Bound = BoundText(Binding);
 	if (!Bound.IsEmpty() && Bound != Name)
 	{
-		Out += FString::Printf(TEXT("%s%s = %s\n"), *Deeper, ParentOf(Binding).IsValid() ? TEXT("Component") : TEXT("Actor"), *Bound);
+		Out += FString::Printf(TEXT("%s%s = %s\n"), *Deeper, WidgetBlueprint ? TEXT("Widget") : ParentOf(Binding).IsValid() ? TEXT("Component") : TEXT("Actor"), *Bound);
 	}
 	if (const UObject* Template = TemplateOf(Binding))
 	{
@@ -442,6 +462,11 @@ void FClaireonSequenceScript::WriteBinding(const FGuid& Binding, const FString& 
 
 FString FClaireonSequenceScript::BoundText(const FGuid& Binding) const
 {
+	if (const UWidgetAnimation* Animation = Cast<UWidgetAnimation>(Sequence))
+	{
+		const FWidgetAnimationBinding* Widget = Animation->AnimationBindings.FindByPredicate([&Binding](const FWidgetAnimationBinding& Each) { return Each.AnimationGuid == Binding; });
+		return !Widget ? FString() : Widget->bIsRootWidget ? TEXT("self") : Widget->WidgetName.ToString() + (Widget->SlotWidgetName.IsNone() ? TEXT("") : TEXT(".Slot"));
+	}
 	const UMovieSceneSequence* Asset = Original ? Original : Sequence;
 	const FMovieSceneBindingReferences* References = Asset->GetBindingReferences();
 	TArray<FString> Out;
@@ -522,7 +547,14 @@ void FClaireonSequenceScript::WriteSection(const FPlace& Place, const FString& I
 
 	// The values a new section of the same track starts with
 	UMovieSceneTrack* NewTrack = NewObject<UMovieSceneTrack>(NewObject<UMovieScene>(GetTransientPackage()), Place.Track->GetClass());
-	UMovieSceneSection* Fresh = NewTrack->CreateNewSection();
+	const FIntProperty* Size = FindFProperty<FIntProperty>(NewTrack->GetClass(), TEXT("NumChannelsUsed"));
+	const int32 ChannelCount = Size ? Size->GetPropertyValue_InContainer(Place.Track) : 0;
+	if (Size)
+	{
+		Size->SetPropertyValue_InContainer(NewTrack, ChannelCount);
+	}
+	// A vector track without a size stops the editor when it makes a section
+	UMovieSceneSection* Fresh = Size && ChannelCount < 2 ? nullptr : NewTrack->CreateNewSection();
 	if (!Fresh || Fresh->GetClass() != Section->GetClass())
 	{
 		Fresh = NewObject<UMovieSceneSection>(NewTrack, Section->GetClass());
@@ -971,6 +1003,23 @@ bool FClaireonSequenceScript::MakeBinding(const FClaireonTreeText::FNodeLine& Li
 		}
 	}
 	const FString Name = !Line.Name.IsEmpty() ? Line.Name : Class ? Class->GetName() : TEXT("Actor");
+	if (WidgetBlueprint)
+	{
+		if (bSpawnable)
+		{
+			OutError = TEXT("a widget animation has no spawnables, write 'Possessable as WidgetName'");
+			return false;
+		}
+		Out.Binding = Scene->AddPossessable(Name, Class ? Class : UWidget::StaticClass());
+		if (Above)
+		{
+			Scene->FindPossessable(Out.Binding)->SetParent(Above->Binding, Scene);
+		}
+		// Another name needs a line 'Widget = Name' below
+		FString Later;
+		BindWidget(Out.Binding, Name, Later);
+		return true;
+	}
 	if (bSpawnable)
 	{
 		if (!Class || Class->HasAnyClassFlags(CLASS_Abstract) || Above)
@@ -1073,6 +1122,12 @@ bool FClaireonSequenceScript::MakeSection(const FString& Class, const FPlace& Ab
 		OutError = TEXT("a section has to be indented under its track");
 		return false;
 	}
+	const FIntProperty* Size = FindFProperty<FIntProperty>(Above.Track->GetClass(), TEXT("NumChannelsUsed"));
+	if (Size && Size->GetPropertyValue_InContainer(Above.Track) < 2)
+	{
+		OutError = TEXT("a vector track needs a line 'Property = Name' of a vector property above its first section");
+		return false;
+	}
 	Out = Above;
 	Out.Section = Above.Track->CreateNewSection();
 	if (!Class.Equals(TEXT("Section"), ESearchCase::IgnoreCase) && (!Out.Section || !ClassText(Out.Section->GetClass()).Equals(Class, ESearchCase::IgnoreCase)))
@@ -1171,6 +1226,10 @@ bool FClaireonSequenceScript::RunBindingValue(const FPlace& Place, const FString
 		Scene->SetObjectDisplayName(Place.Binding, FText::FromString(Value.TrimQuotes()));
 		return true;
 	}
+	if (WidgetBlueprint && Name.Equals(TEXT("Widget"), ESearchCase::IgnoreCase))
+	{
+		return BindWidget(Place.Binding, Value.TrimQuotes(), OutError);
+	}
 	if (Name.Equals(TEXT("Actor"), ESearchCase::IgnoreCase))
 	{
 		return Bind(Place.Binding, Value.TrimQuotes(), OutError);
@@ -1189,7 +1248,7 @@ bool FClaireonSequenceScript::RunBindingValue(const FPlace& Place, const FString
 		}
 		return FClaireonPropertyText::Apply(Template, Line.StartsWith(TEXT("del ")) ? TEXT("del ") + Name.Mid(9) : Line.Mid(9), OutError);
 	}
-	OutError = FString::Printf(TEXT("property '%s' is not one of a %s"), *Name, Template ? TEXT("spawnable: Name, Template.<property>") : TEXT("possessable: Name, Actor, Component"));
+	OutError = FString::Printf(TEXT("property '%s' is not one of a %s"), *Name, Template ? TEXT("spawnable: Name, Template.<property>") : WidgetBlueprint ? TEXT("binding: Name, Widget") : TEXT("possessable: Name, Actor, Component"));
 	return false;
 }
 
@@ -1230,6 +1289,33 @@ bool FClaireonSequenceScript::Bind(const FGuid& Binding, const FString& Actors, 
 		Sequence->BindPossessableObject(Binding, *Each, World);
 		Possessable->SetPossessedObjectClass(Each->GetClass());
 	}
+	return true;
+}
+
+bool FClaireonSequenceScript::BindWidget(const FGuid& Binding, const FString& Name, FString& OutError)
+{
+	if (Name == BoundText(Binding))
+	{
+		return true;
+	}
+	FString Plain = Name;
+	FWidgetAnimationBinding Bound;
+	const bool bSlot = Plain.RemoveFromEnd(TEXT(".Slot"));
+	Bound.bIsRootWidget = Plain == TEXT("self");
+	const UWidget* Widget = Bound.bIsRootWidget ? nullptr : WidgetTree->FindWidget(FName(*Plain));
+	if (!Bound.bIsRootWidget && (!Widget || (bSlot && !Widget->Slot)))
+	{
+		OutError = FString::Printf(TEXT("value '%s': %s"), *Name, Widget ? TEXT("the widget is in no panel, so it has no slot") : TEXT("no widget has this name"));
+		return false;
+	}
+	Bound.AnimationGuid = Binding;
+	Bound.WidgetName = Widget ? Widget->GetFName() : WidgetBlueprint->GetFName();
+	Bound.SlotWidgetName = bSlot ? Widget->Slot->GetFName() : NAME_None;
+	const UClass* Class = bSlot ? Widget->Slot->GetClass() : Widget ? Widget->GetClass() : WidgetBlueprint->GeneratedClass.Get();
+	Scene->FindPossessable(Binding)->SetPossessedObjectClass(const_cast<UClass*>(Class));
+	UWidgetAnimation* Animation = CastChecked<UWidgetAnimation>(Sequence);
+	Animation->AnimationBindings.RemoveAll([&Binding](const FWidgetAnimationBinding& Each) { return Each.AnimationGuid == Binding; });
+	Animation->AnimationBindings.Add(Bound);
 	return true;
 }
 
@@ -1298,6 +1384,17 @@ bool FClaireonSequenceScript::RunTrackValue(const FPlace& Place, const FString& 
 		if (UMovieSceneEnumTrack* EnumTrack = Enum ? Cast<UMovieSceneEnumTrack>(PropertyTrack) : nullptr)
 		{
 			EnumTrack->SetEnum(Enum->GetEnum());
+		}
+		const FIntProperty* Size = FindFProperty<FIntProperty>(PropertyTrack->GetClass(), TEXT("NumChannelsUsed"));
+		const FStructProperty* Vector = CastField<FStructProperty>(Property);
+		int32 Count = 0;
+		for (TFieldIterator<FNumericProperty> It(Vector ? Vector->Struct.Get() : nullptr); Size && Vector && It; ++It)
+		{
+			++Count;
+		}
+		if (Count >= 2 && Count <= 4)
+		{
+			Size->SetPropertyValue_InContainer(PropertyTrack, Count);
 		}
 		return true;
 	}
@@ -1902,6 +1999,11 @@ bool FClaireonSequenceScript::Complete(FString& OutError)
 {
 	for (const FPlace& Place : New)
 	{
+		if (WidgetBlueprint && Place.IsBinding() && BoundText(Place.Binding).IsEmpty())
+		{
+			OutError = FString::Printf(TEXT("no widget has the name '%s', write 'Widget = Name' under the binding"), *BindingName(Place.Binding));
+			return false;
+		}
 		const UMovieScenePropertyTrack* PropertyTrack = Place.IsTrack() ? Cast<UMovieScenePropertyTrack>(Place.Track) : nullptr;
 		const bool bNoProperty = PropertyTrack && !Place.Binding.IsValid() && (PropertyTrack->IsA<UMovieSceneFadeTrack>() || PropertyTrack->IsA<UMovieSceneSlomoTrack>());
 		if (PropertyTrack && !bNoProperty && PropertyTrack->GetPropertyPath().IsNone())
