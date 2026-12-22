@@ -223,8 +223,7 @@ public:
 
 // Variant for read-only inspection tools that are safe during PIE. The default base
 // class blocks all bp_graph ops while a PIE session is live; this variant relaxes
-// that for tools that never mutate Blueprint state. apply_spec uses this too and
-// gates non-dry-run inside Execute (see ClaireonBlueprintGraphTool_ApplySpec.cpp).
+// that for tools that never mutate Blueprint state.
 #define DECLARE_BPGRAPH_TOOL_PIE_OK(ClassName) \
 	class CLAIREON_API ClassName : public ClaireonBlueprintGraphEditToolBase \
 	{ \

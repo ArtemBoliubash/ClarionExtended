@@ -2304,10 +2304,7 @@ namespace ClaireonBlueprintHelpers
 		Package->MarkPackageDirty();
 		FAssetRegistryModule::AssetCreated(BP);
 
-		// Inner-name/package-short-name invariant. Single guard point shared by
-		// ClaireonBlueprintGraphTool_Create and the apply_spec Blueprint
-		// applicator's OpenOrCreateAsset path. On mismatch, mark the partially-
-		// created Blueprint garbage so it does not linger past GC.
+		// The asset is named as its package, or it is marked as garbage
 		{
 			FString AssertError;
 			if (!ClaireonAssetUtils::AssertInnerNameMatchesPackage(BP, AssertError))

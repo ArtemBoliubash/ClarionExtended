@@ -9,9 +9,6 @@
 #include "ClaireonToolEmbeddingIndex.h"
 #include "ClaireonXmlFormatter.h"
 #include "ClaireonLog.h"
-#include "Interfaces/IPluginManager.h"
-#include "Misc/FileHelper.h"
-#include "Misc/Paths.h"
 #include "Serialization/JsonSerializer.h"
 #include "Serialization/JsonWriter.h"
 #include "Serialization/JsonReader.h"
@@ -36,67 +33,6 @@ namespace ClaireonTool_SearchToolsInternal
 FDelegateHandle ToolCatalogChangedHandle;
 FClaireonServer* LastSubscribedServer = nullptr;
 std::atomic<bool> bToolCatalogDirty{false};
-
-// ---------------------------------------------------------------------------
-// apply_spec catalog loader.
-//
-// Loads `ApplySpecCatalog.json` on demand, caches by file mtime so per-search
-// IO is avoided in the common case.  Returns the parsed root JSON object, or
-// null on any failure (missing plugin, missing file, parse error).  Failures
-// are logged at Warning level for ops visibility but never surface to the
-// agent -- the deep-inspect branch just omits the `spec_shape` field.
-//
-// File-local discriminator to avoid anon-NS collisions under unity batching.
-// ---------------------------------------------------------------------------
-TSharedPtr<FJsonObject> Cl622SearchSpec_LoadCatalog()
-{
-	static FCriticalSection CacheLock;
-	static TSharedPtr<FJsonObject> CachedCatalog;
-	static FDateTime CachedMTime = FDateTime::MinValue();
-	static FString CachedPath;
-
-	TSharedPtr<IPlugin> Plugin = IPluginManager::Get().FindPlugin(TEXT("ClarionExtended"));
-	if (!Plugin.IsValid())
-	{
-		return nullptr;
-	}
-	const FString Path = FPaths::Combine(Plugin->GetContentDir(), TEXT("ApplySpecCatalog.json"));
-	if (!FPaths::FileExists(Path))
-	{
-		return nullptr;
-	}
-
-	const FDateTime MTime = IFileManager::Get().GetTimeStamp(*Path);
-
-	FScopeLock Lock(&CacheLock);
-	if (CachedCatalog.IsValid() && CachedPath == Path && CachedMTime == MTime)
-	{
-		return CachedCatalog;
-	}
-
-	FString Raw;
-	if (!FFileHelper::LoadFileToString(Raw, *Path))
-	{
-		UE_LOG(LogClaireon, Warning,
-			TEXT("[tool_search] Failed to read ApplySpecCatalog.json at %s"), *Path);
-		return nullptr;
-	}
-
-	TSharedPtr<FJsonObject> Root;
-	TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(Raw);
-	if (!FJsonSerializer::Deserialize(Reader, Root) || !Root.IsValid())
-	{
-		UE_LOG(LogClaireon, Warning,
-			TEXT("[tool_search] Failed to parse ApplySpecCatalog.json: %s"),
-			*Reader->GetErrorMessage());
-		return nullptr;
-	}
-
-	CachedCatalog = Root;
-	CachedMTime = MTime;
-	CachedPath = Path;
-	return CachedCatalog;
-}
 
 }  // namespace ClaireonTool_SearchToolsInternal
 
@@ -559,27 +495,6 @@ IClaireonTool::FToolResult ClaireonTool_SearchTools::Execute(const TSharedPtr<FJ
 		if (!InspectPatterns.IsEmpty())
 		{
 			ToolObj->SetStringField(TEXT("patterns"), InspectPatterns);
-		}
-		// For apply_spec / instance_apply_spec families, look up the bare
-		// GetCategory() in ApplySpecCatalog.json and surface the matching
-		// entry under `spec_shape`. No-match path (missing plugin, missing
-		// file, parse error, or unknown family) silently omits the field;
-		// the tool still succeeds.
-		const FString InspectOp = Tool->GetOperation();
-		if (InspectOp == TEXT("apply_spec") || InspectOp == TEXT("instance_apply_spec"))
-		{
-			const FString Family = Tool->GetCategory();
-			TSharedPtr<FJsonObject> Catalog =
-				ClaireonTool_SearchToolsInternal::Cl622SearchSpec_LoadCatalog();
-			if (Catalog.IsValid())
-			{
-				const TSharedPtr<FJsonObject>* Entry = nullptr;
-				if (Catalog->TryGetObjectField(Family, Entry)
-					&& Entry && (*Entry).IsValid())
-				{
-					ToolObj->SetObjectField(TEXT("spec_shape"), *Entry);
-				}
-			}
 		}
 		if (TSharedPtr<FJsonObject> Tooltips = Tool->GetParameterTooltips())
 		{

@@ -32,9 +32,10 @@ namespace ClaireonPropertyUtils
 	 * @param PropertyPath - Dot-separated path, with optional [N] array indices
 	 * @param Value - String representation of the value to set
 	 * @param OutError - Populated on failure
+	 * @param bNotify - Tell the object about the change as the details panel does
 	 * @return true on success
 	 */
-	CLAIREON_API bool WritePropertyByPath(UObject* Object, const FString& PropertyPath, const FString& Value, FString& OutError);
+	CLAIREON_API bool WritePropertyByPath(UObject* Object, const FString& PropertyPath, const FString& Value, FString& OutError, bool bNotify = true);
 
 	/**
 	 * Enumerate all UPROPERTY values on a UObject as a JSON object.
@@ -84,6 +85,12 @@ namespace ClaireonPropertyUtils
 	 */
 	CLAIREON_API bool AddArrayElement(UObject* Object, const FString& ArrayPath, const FString& Value, FString& OutError);
 
+	/** Finds a property by its name or by the name the editor shows */
+	CLAIREON_API FProperty* FindMember(const UStruct* Struct, const FString& Name);
+
+	/** Adds a key with a default value to a map, or removes the key */
+	CLAIREON_API bool SetMapKey(UObject* Object, const FString& MapPath, const FString& Key, bool bAdd, FString& OutError);
+
 	/**
 	 * Remove an element from a TArray UPROPERTY by index.
 	 * @param Object - The UObject containing the array
@@ -93,16 +100,6 @@ namespace ClaireonPropertyUtils
 	 * @return true on success
 	 */
 	CLAIREON_API bool RemoveArrayElement(UObject* Object, const FString& ArrayPath, int32 Index, FString& OutError);
-
-	/**
-	 * Create an instanced sub-object (EditInlineNew) and add it to a TArray property.
-	 * @param Outer - The UObject that owns the array (used as Outer for NewObject)
-	 * @param SubObjectClass - The class to instantiate
-	 * @param ArrayPath - Dot-path to the TArray<UObject*> property
-	 * @param OutError - Populated on failure
-	 * @return The created sub-object, or nullptr on failure
-	 */
-	CLAIREON_API UObject* CreateInstancedSubObject(UObject* Outer, UClass* SubObjectClass, const FString& ArrayPath, FString& OutError);
 
 	/**
 	 * Resolve a dotted property path on a UObject down to the leaf FProperty plus the

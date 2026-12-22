@@ -128,79 +128,9 @@ UNiagaraSystem* ClaireonNiagaraHelpers::LoadNiagaraSystemAsset(const FString& As
 // Formatting Helpers
 // ============================================================================
 
-FString ClaireonNiagaraHelpers::FormatObjectProperties(const UObject* Object, const FString& Indent)
-{
-	if (!IsValid(Object))
-	{
-		return FString();
-	}
-
-	FString Output;
-	const UClass* ObjClass = Object->GetClass();
-
-	for (TFieldIterator<FProperty> PropIt(ObjClass, EFieldIteratorFlags::ExcludeSuper); PropIt; ++PropIt)
-	{
-		FProperty* Prop = *PropIt;
-
-		if (Prop->HasAnyPropertyFlags(CPF_Transient | CPF_Deprecated))
-		{
-			continue;
-		}
-
-		const FString PropName = Prop->GetName();
-
-		// Skip internal UE properties
-		if (PropName == TEXT("UpdateInterval") || PropName == TEXT("VerNum"))
-		{
-			continue;
-		}
-
-		const void* ValuePtr = Prop->ContainerPtrToValuePtr<void>(Object);
-		FString ValueStr;
-		Prop->ExportText_Direct(ValueStr, ValuePtr, ValuePtr, nullptr, PPF_None);
-
-		if (!ValueStr.IsEmpty() && ValueStr != TEXT("None") && ValueStr != TEXT("0") && ValueStr != TEXT("()"))
-		{
-			if (ValueStr.Len() > 120)
-			{
-				ValueStr = ValueStr.Left(117) + TEXT("...");
-			}
-			Output += FString::Printf(TEXT("%s%s = %s\n"), *Indent, *PropName, *ValueStr);
-		}
-	}
-
-	return Output;
-}
-
 // ============================================================================
 // Property Setting
 // ============================================================================
-
-bool ClaireonNiagaraHelpers::SetObjectProperty(UObject* Object, const FString& PropertyName, const FString& PropertyValue, FString& OutError)
-{
-	if (!IsValid(Object))
-	{
-		OutError = TEXT("Object is null");
-		return false;
-	}
-
-	FProperty* Property = FindFProperty<FProperty>(Object->GetClass(), *PropertyName);
-	if (!Property)
-	{
-		OutError = FString::Printf(TEXT("Property '%s' not found on %s"), *PropertyName, *Object->GetClass()->GetName());
-		return false;
-	}
-
-	void* ValuePtr = Property->ContainerPtrToValuePtr<void>(Object);
-	const TCHAR* Result = Property->ImportText_Direct(*PropertyValue, ValuePtr, Object, PPF_None);
-	if (!Result)
-	{
-		OutError = FString::Printf(TEXT("Failed to set property '%s' to '%s' on %s"), *PropertyName, *PropertyValue, *Object->GetClass()->GetName());
-		return false;
-	}
-
-	return true;
-}
 
 // ============================================================================
 // Stack Resolution + Graph Traversal

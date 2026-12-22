@@ -23,12 +23,6 @@ namespace ClaireonBehaviorTreeHelpers
 	/** Load and validate a Behavior Tree asset from an asset path. */
 	UBehaviorTree* LoadBehaviorTreeAsset(const FString& AssetPath, FString& OutError);
 
-	/** Load and validate a Blackboard Data asset from an asset path. */
-	UBlackboardData* LoadBlackboardAsset(const FString& AssetPath, FString& OutError);
-
-	/** Format a Blackboard Data asset as structured text. */
-	FString FormatBlackboardData(const UBlackboardData* BlackboardData, bool bFullDetail);
-
 	/** Format a single BT node's properties via reflection. */
 	FString FormatNodeProperties(const UBTNode* Node, const FString& Indent);
 
@@ -52,9 +46,4 @@ namespace ClaireonBehaviorTreeHelpers
 	/** Connect a child graph node to a parent graph node at the specified child index. */
 	bool ConnectNodes(UBehaviorTreeGraphNode* Parent, UBehaviorTreeGraphNode* Child, int32 ChildIndex, FString& OutError);
 
-	/** Load an EQS query asset from path. */
-	UEnvQuery* LoadEQSAsset(const FString& AssetPath, FString& OutError);
-
-	/** Format an EQS query structure with option/test indices. */
-	FString FormatEQSStructure(const UEnvQuery* Query, bool bFullDetail);
 } // namespace ClaireonBehaviorTreeHelpers

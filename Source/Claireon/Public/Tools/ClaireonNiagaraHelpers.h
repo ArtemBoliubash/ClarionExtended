@@ -23,12 +23,6 @@ namespace ClaireonNiagaraHelpers
 	/** Load a UNiagaraSystem from an asset path. Returns nullptr and fills OutError on failure. */
 	UNiagaraSystem* LoadNiagaraSystemAsset(const FString& AssetPath, FString& OutError);
 
-	/** Set a property on a UObject via reflection. Returns true on success. */
-	bool SetObjectProperty(UObject* Object, const FString& PropertyName, const FString& PropertyValue, FString& OutError);
-
-	/** Format properties of a UObject (non-default, non-transient) as indented text. */
-	FString FormatObjectProperties(const UObject* Object, const FString& Indent);
-
 	// ========================================================================
 	// Stack Resolution + Graph Traversal
 	// ========================================================================

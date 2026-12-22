@@ -28,7 +28,7 @@ The plugin is based on [Claireon 2.2.0](https://github.com/believer-oss/claireon
 - [What changed compared to Claireon](#what-changed-compared-to-claireon)
 - [Reading a graph: JSON vs text](#reading-a-graph-json-vs-text)
 - [Editing a graph in one call](#editing-a-graph-in-one-call)
-- [Other assets as text](#other-assets-as-text): Anim Blueprints, Behavior Trees, State Trees, Level Sequences, Niagara, PCG, MetaSounds, widgets, materials and their instances, Data Assets, Data Tables and String Tables
+- [Other assets as text](#other-assets-as-text): Anim Blueprints, Behavior Trees, State Trees, Level Sequences, Niagara, PCG, MetaSounds, EQS queries, Sound Cues, widgets, materials and their instances, Data Assets, Blackboards, Enhanced Input, Data Tables and String Tables
 - [Blueprint search](#blueprint-search)
 - [Console commands](#console-commands)
 - [Tests](#tests)
@@ -137,15 +137,16 @@ Internal names are kept from Claireon: module `Claireon`, Python module `claireo
 
 ### Removed from Claireon
 
-The step by step tools that a text script replaces are gone, so an agent picks from about 500 tools and not from 766, and there is one way to do an edit.
+The step by step tools that a text script replaces are gone, so an agent picks from about 425 tools and not from 766, and there is one way to do an edit.
 
 | Removed | Use instead |
 |---|---|
 | `bp_add_node`, `bp_connect_pins`, `bp_set_pin_value`, `bp_add_variable`, `bp_add_function`, `bp_set_cdo_property`, cursor tools, `bp_apply_spec` | `bp_apply_delta` |
-| Open / close / add / remove / set tools of Behavior Trees, State Trees, Level Sequences, Niagara, PCG, MetaSounds, materials and material instances | `*_get_text` and `*_apply_delta` of the asset, `asset_create` for a new one |
+| Open / close / add / remove / set tools of Behavior Trees, State Trees, Level Sequences, Niagara, PCG, MetaSounds, EQS queries, Sound Cues, materials and material instances | `*_get_text` and `*_apply_delta` of the asset, `asset_create` for a new one |
 | Node, state, transition and variable tools of Anim Blueprints | `animbp_get_text`, `animbp_apply_delta` |
 | Widget, animation, binding and view model tools of Widget Blueprints | `widgetbp_get_text`, `widgetbp_apply_delta` |
-| Row tools of Data Tables, `set_property` of sound classes, attenuation and concurrency | `uobject_get_text`, `uobject_apply_script` |
+| Row tools of Data Tables, all tools of Blackboards, Input Actions, Input Mapping Contexts, Sound Classes, Sound Mixes, attenuation and concurrency, `audio_inspect` | `uobject_get_text`, `uobject_apply_script`, `asset_create` for a new one |
+| Every `*_apply_spec` tool and the `spec_json` mode of `bp_diff` | the text scripts |
 | `nodes` / `connections` / `disconnect` JSON arrays of the edit tools | their `script` |
 | `feedback_submit` and the reminder to call it | not needed |
 | Old Claireon tests and their assets | [Tests](#tests) |
@@ -565,6 +566,41 @@ Layer[1] = /Game/Materials/ML_Moss, /Game/Materials/MLB_Mask, "Moss"
 - In a material the same `Layer[1] = ...` lines are values of a `MaterialAttributeLayers` node.
 - 70 real instances take 43,737 characters, with `uobject_get_text` 110,848.
 
+### EQS queries
+
+```
+EnvQueryGenerator_SimpleGrid #1f17
+  GridSize = 450
+  SpaceBetween.DataBinding = AIDataProvider_QueryParams
+  SpaceBetween.DataBinding.ParamName = Gap
+  EnvQueryTest_Distance #1214
+    FilterType = Minimum
+    FloatValueMin = 450
+  EnvQueryTest_Trace #1869
+    Enabled = False
+```
+
+- The generators are in the order they are tried, `OnCircle at 0` adds one in front, tests go indented under their generator.
+- `Generator = Donut` under a generator replaces it and keeps the tests, `Enabled = False` turns a test off, `SpaceBetween = 50` removes a binding.
+- The editor graph is edited, so nothing is lost when the asset is opened later.
+
+### Sound Cues
+
+```
+VolumeMultiplier = 0.8
+Output
+  SoundNodeModulator #fda4
+    PitchMin = 0.9
+    SoundNodeRandom #cb64
+      SoundNodeWavePlayer #383e
+        SoundWaveAssetPtr = /Game/Audio/Step_01.Step_01
+      SoundNodeDelay #c851
+        Input[0] <- #383e
+```
+
+- From the output to the wave players, the nodes under a node are its inputs in order. `WavePlayer as Step at 0` adds one in front, `#id` under another node moves it, a node under `Output` becomes the output.
+- `Input[0] <- #id` plays a node in a second place, `Input[0] <- None` cuts it. New nodes are placed left of the node they play into.
+
 ### Data Assets
 
 `uobject_get_text` and `uobject_apply_script` do the same for the properties of Data Assets and other assets, several in one call:
@@ -577,6 +613,25 @@ Loot += (Item="Gold",Count=5)
 Loot[0].Count = 3
 del Tags[2]
 ```
+
+Blackboards, Input Actions, Input Mapping Contexts, Sound Classes, Sound Mixes, attenuation and concurrency are read and edited the same way:
+
+```
+Keys[1].EntryName = TargetActor
+Keys[1].KeyType = BlackboardKeyType_Object
+Keys[1].KeyType.BaseClass = /Script/Engine.Actor
+```
+
+```
+DefaultKeyMappings.Mappings[0].Action = /Game/Input/IA_Look.IA_Look
+DefaultKeyMappings.Mappings[0].Key = Mouse2D
+DefaultKeyMappings.Mappings[0].Modifiers[0] = InputModifierNegate
+DefaultKeyMappings.Mappings[0].Modifiers[0].bX = False
+```
+
+- `Items[N]` one past the end adds an element, so the text of one asset can be pasted into an empty one.
+- `Map["Key"].Member = value` sets a value of a map, `del Map["Key"]` removes it.
+- A class name as a value makes an object inside the asset, its properties follow with their path.
 
 ### Data Tables and String Tables
 
@@ -638,7 +693,7 @@ The parts added by Clarion Extended have their own automation tests. They take a
 claireon.test_run(testFilter="ClarionExtended.Script", immediate=True)
 ```
 
-The groups are `Script`, `Read`, `Layout`, `Tools`, `AnimBlueprint`, `BehaviorTree`, `Material`, `MetaSound`, `Niagara`, `PCG`, `Sequence`, `StateTree` and `Widget`. `claireon.test_run(testFilter="ClarionExtended")` runs all of them in the background, `test_poll` tells how it goes.
+The groups are `Script`, `Read`, `Layout`, `Tools`, `AnimBlueprint`, `BehaviorTree`, `EQS`, `Material`, `MetaSound`, `Niagara`, `PCG`, `Sequence`, `SoundCue`, `StateTree` and `Widget`. `claireon.test_run(testFilter="ClarionExtended")` runs all of them in the background, `test_poll` tells how it goes.
 
 They also show up in the Session Frontend under `ClarionExtended`.
 

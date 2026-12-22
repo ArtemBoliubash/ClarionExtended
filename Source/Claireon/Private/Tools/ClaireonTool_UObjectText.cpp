@@ -7,14 +7,17 @@
 #include "Tools/ClaireonTableText.h"
 #include "Tools/ClaireonTool_ApplyBlueprintDelta.h"
 #include "Tools/FToolSchemaBuilder.h"
+#include "BehaviorTree/BlackboardData.h"
 #include "EdGraph/EdGraph.h"
 #include "Engine/Blueprint.h"
 #include "Internationalization/StringTable.h"
 #include "ScopedTransaction.h"
+#include "Sound/SoundClass.h"
 
 FString ClaireonTool_UObjectGetText::GetDescription() const
 {
-	return TEXT("Read a Data Asset (or another asset without a graph) as 'Name = value' lines, only what differs from the "
+	return TEXT("Read a Data Asset or another asset without a graph (Blackboard, Input Action, Input Mapping Context, Sound Class, "
+				"Sound Mix, attenuation, concurrency) as 'Name = value' lines, only what differs from the "
 				"class defaults. A Data Table prints as 'row Name' blocks, a String Table as 'Key = \"text\"' lines. "
 				"The same lines are the script of uobject_apply_script. Stateless / read-only / non-session.");
 }
@@ -37,16 +40,27 @@ IClaireonTool::FToolResult ClaireonTool_UObjectGetText::Execute(const TSharedPtr
 	}
 	FString Filter;
 	Arguments->TryGetStringField(TEXT("filter"), Filter);
+	FString Text = FClaireonTableText::IsTable(Asset) ? FClaireonTableText::Write(Asset, Filter) : FClaireonPropertyText::Write(Asset, FString());
+	const UBlackboardData* Blackboard = Cast<UBlackboardData>(Asset);
+	for (const FBlackboardEntry& Key : Blackboard ? Blackboard->ParentKeys : TArray<FBlackboardEntry>())
+	{
+		Text += FString::Printf(TEXT("# from the parent: %s, %s\n"), *Key.EntryName.ToString(), *GetNameSafe(Key.KeyType ? Key.KeyType->GetClass() : nullptr));
+	}
+	const USoundClass* SoundClass = Cast<USoundClass>(Asset);
+	if (SoundClass && SoundClass->ParentClass)
+	{
+		Text += FString::Printf(TEXT("# child of %s\n"), *SoundClass->ParentClass->GetPathName());
+	}
 	const TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
 	Data->SetStringField(TEXT("class"), Asset->GetClass()->GetPathName());
-	Data->SetStringField(TEXT("text"), FClaireonTableText::IsTable(Asset) ? FClaireonTableText::Write(Asset, Filter) : FClaireonPropertyText::Write(Asset, FString()));
+	Data->SetStringField(TEXT("text"), Text);
 	return MakeSuccessResult(Data, FString::Printf(TEXT("Read %s"), *Asset->GetName()));
 }
 
 FString ClaireonTool_UObjectApplyScript::GetDescription() const
 {
-	return TEXT("Set many properties of a Data Asset (or another asset without a graph) in one call. Script lines: "
-				"'Name = value', 'Struct.Member = value', 'Items[2].Name = value', 'Items += value', 'del Items[2]', '# comment'. "
+	return TEXT("Set many properties of a Data Asset or another asset without a graph in one call. Script lines: "
+				"'Name = value', 'Struct.Member = value', 'Items[2].Name = value' (one past the end adds an element), 'Items[2].Object = Class', 'Items += value', 'del Items[2]', '# comment'. "
 				"Data Table: 'row Name' adds or opens a row for the lines below it, 'del row Name'. String Table: 'Key = \"text\"', 'del Key'. "
 				"An 'asset /Game/A /Game/B' line gives the lines below it to those assets. All lines are tried on copies first, "
 				"so an error changes nothing. uobject_get_text reads the same form. Immediate, non-session.");
@@ -140,12 +154,41 @@ bool ClaireonTool_UObjectApplyScript::RunLines(UObject* Object, const FPart& Par
 	{
 		return FClaireonTableText::Run(Object, Part.Lines, bCheckOnly, OutError);
 	}
+	USoundClass* SoundClass = Cast<USoundClass>(Object);
 	for (const TPair<int32, FString>& Line : Part.Lines)
 	{
-		if (!FClaireonPropertyText::Apply(Object, Line.Value, OutError))
+		// A copy of a Sound Class that hears of a change would take the real children
+		if (!FClaireonPropertyText::Apply(Object, Line.Value, OutError, !SoundClass || !bCheckOnly))
 		{
 			OutError = FString::Printf(TEXT("script line %d: %s: %s"), Line.Key, *Part.Asset->GetName(), *OutError);
 			return false;
+		}
+	}
+	for (USoundClass* Child : SoundClass && !bCheckOnly ? SoundClass->ChildClasses : TArray<TObjectPtr<USoundClass>>())
+	{
+		// The engine does it for one child per change
+		if (Child && Child->ParentClass != SoundClass)
+		{
+			Child->SetParentClass(SoundClass);
+		}
+	}
+	if (UBlackboardData* Blackboard = Cast<UBlackboardData>(Object))
+	{
+		Blackboard->UpdateParentKeys();
+		Blackboard->UpdateKeyIDs();
+		TSet<FName> Names;
+		for (const UBlackboardData* From = Blackboard; From; From = From->Parent)
+		{
+			for (const FBlackboardEntry& Key : From->Keys)
+			{
+				bool bTaken = false;
+				Names.Add(Key.EntryName, &bTaken);
+				if (bTaken || Key.EntryName.IsNone() || !Key.KeyType)
+				{
+					OutError = FString::Printf(TEXT("key '%s' of %s %s"), *Key.EntryName.ToString(), *Part.Asset->GetName(), bTaken ? TEXT("is there twice, a parent can have it too") : TEXT("needs EntryName and KeyType"));
+					return false;
+				}
+			}
 		}
 	}
 	return true;

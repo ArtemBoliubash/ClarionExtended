@@ -17,8 +17,7 @@ The MCP transport stays JSON-RPC. Everything an agent reads and writes moves to 
 
 | Issue | Workaround | Status |
 |---|---|---|
-| EQS, blackboards, sound cues, sound mixes and enhanced input assets are still edited step by step with JSON parameters | Use their own tools, `uobject_apply_script` sets plain values | Planned |
-| Assets other than Blueprints, Anim Blueprints, Behavior Trees, State Trees, Level Sequences, Niagara, PCG, MetaSounds, widgets, materials, Data Assets and tables print as `name: value` lines, not as a script that can be pasted back | | Planned |
+| Choosers, proxy tables, blend spaces, curves, skeletons, camera assets and landscapes are edited step by step, their inspect tools print `name: value` lines | Use their own tools, `uobject_apply_script` sets plain values | Planned |
 | The Anim Blueprint script makes no shared transition rules, custom blend graphs, blend space sample graphs and anim layers | Make them in the editor, their graphs are read and edited as text | Planned |
 | The widget script has no events, conditions and custom resolvers of view models (MVVM) | Make them in the View Bindings window | Planned |
 | The material script makes no composite nodes | Make them in the editor | Planned |

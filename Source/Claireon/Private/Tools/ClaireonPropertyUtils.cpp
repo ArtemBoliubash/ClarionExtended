@@ -23,19 +23,35 @@ namespace ClaireonPropertyUtils
 {
 
 // ---------------------------------------------------------------------------
-// Path segment: either "Name" or "Name[Index]"
+// Path segment: "Name", "Name[Index]" or "Name["Key"]" of a map
 // ---------------------------------------------------------------------------
 struct FPathSegment
 {
 	FString Name;
-	int32 ArrayIndex = INDEX_NONE;
-	bool IsArrayAccess() const { return ArrayIndex != INDEX_NONE; }
+	/** Index of an array or key of a map */
+	FString Index;
+	bool IsArrayAccess() const { return !Index.IsEmpty(); }
 };
 
 bool ParsePathSegments(const FString& PropertyPath, TArray<FPathSegment>& OutSegments, FString& OutError)
 {
+	// A key can have dots too
 	TArray<FString> DotParts;
-	PropertyPath.ParseIntoArray(DotParts, TEXT("."));
+	FString Rest;
+	bool bQuoted = false;
+	for (const TCHAR Char : PropertyPath)
+	{
+		bQuoted = Char == TEXT('"') ? !bQuoted : bQuoted;
+		if (Char == TEXT('.') && !bQuoted)
+		{
+			DotParts.Add(Rest);
+			Rest.Reset();
+			continue;
+		}
+		Rest.AppendChar(Char);
+	}
+	DotParts.Add(Rest);
+	DotParts.RemoveAll([](const FString& Part) { return Part.IsEmpty(); });
 
 	if (DotParts.IsEmpty())
 	{
@@ -53,18 +69,12 @@ bool ParsePathSegments(const FString& PropertyPath, TArray<FPathSegment>& OutSeg
 			Seg.Name = Part.Left(BracketPos);
 			// Extract index between [ and ]
 			int32 CloseBracket;
-			if (!Part.FindChar(TEXT(']'), CloseBracket) || CloseBracket <= BracketPos + 1)
+			if (!Part.FindLastChar(TEXT(']'), CloseBracket) || CloseBracket <= BracketPos + 1)
 			{
 				OutError = FString::Printf(TEXT("Malformed array index in '%s'"), *Part);
 				return false;
 			}
-			FString IndexStr = Part.Mid(BracketPos + 1, CloseBracket - BracketPos - 1);
-			if (!IndexStr.IsNumeric())
-			{
-				OutError = FString::Printf(TEXT("Non-numeric array index '%s' in '%s'"), *IndexStr, *Part);
-				return false;
-			}
-			Seg.ArrayIndex = FCString::Atoi(*IndexStr);
+			Seg.Index = Part.Mid(BracketPos + 1, CloseBracket - BracketPos - 1);
 		}
 		else
 		{
@@ -131,6 +141,38 @@ static UObject* Cl625Prop_FindSCSComponentTemplate(UStruct* OwnerStruct, const F
 // (e.g. "MyComp.SomeField"), and a caller that needs Modify() or a change
 // notification to land on the right object cannot recover it from the void*
 // container alone.
+FProperty* FindMember(const UStruct* Struct, const FString& Name)
+{
+	if (Name.Len() >= NAME_SIZE)
+	{
+		return nullptr;
+	}
+	FProperty* Prop = Struct->FindPropertyByName(FName(*Name));
+	// Members of user structs are written with the name the editor shows
+	Prop = Prop ? Prop : Struct->CustomFindProperty(FName(*Name));
+	for (TFieldIterator<FProperty> It(Struct); It && !Prop; ++It)
+	{
+		// Blueprint variables can have a space at the end, a script line has not
+		Prop = It->GetName().TrimEnd() == Name ? *It : nullptr;
+	}
+	return Prop;
+}
+
+/** Finds a pair by the text of its key, quotes around it do not matter */
+static int32 FindMapPair(FScriptMapHelper& Map, const FString& Key)
+{
+	for (FScriptMapHelper::FIterator It(Map); It; ++It)
+	{
+		FString Text;
+		Map.GetKeyProperty()->ExportTextItem_Direct(Text, Map.GetKeyPtr(It), nullptr, nullptr, PPF_None);
+		if (Text.TrimQuotes() == Key.TrimQuotes())
+		{
+			return It.GetInternalIndex();
+		}
+	}
+	return INDEX_NONE;
+}
+
 /** Steps from an instanced struct or a property bag to the struct inside of it */
 static bool EnterWrappedStruct(UStruct*& Struct, void*& Container, FString& OutError)
 {
@@ -171,9 +213,7 @@ bool ResolvePath(
 		const FPathSegment& Seg = Segments[i];
 		const bool bIsLast = (i == Segments.Num() - 1);
 
-		FProperty* Prop = CurrentStruct->FindPropertyByName(FName(*Seg.Name));
-		// Members of user structs are written with the name the editor shows
-		Prop = Prop ? Prop : CurrentStruct->CustomFindProperty(FName(*Seg.Name));
+		FProperty* Prop = FindMember(CurrentStruct, Seg.Name);
 		if (!Prop)
 		{
 			OutError = FString::Printf(TEXT("Property '%s' not found on '%s'"), *Seg.Name, *CurrentStruct->GetName());
@@ -182,33 +222,53 @@ bool ResolvePath(
 
 		if (Seg.IsArrayAccess())
 		{
-			// Must be an array property
-			FArrayProperty* ArrayProp = CastField<FArrayProperty>(Prop);
-			if (!ArrayProp)
+			FProperty* Inner = nullptr;
+			void* ElementPtr = nullptr;
+			if (const FMapProperty* MapProp = CastField<FMapProperty>(Prop))
 			{
-				OutError = FString::Printf(TEXT("'%s' is not an array property"), *Seg.Name);
-				return false;
+				FScriptMapHelper Map(MapProp, MapProp->ContainerPtrToValuePtr<void>(CurrentContainer));
+				const int32 Pair = FindMapPair(Map, Seg.Index);
+				if (Pair == INDEX_NONE)
+				{
+					OutError = FString::Printf(TEXT("Key %s not found in '%s'"), *Seg.Index, *Seg.Name);
+					return false;
+				}
+				Inner = MapProp->ValueProp;
+				ElementPtr = Map.GetValuePtr(Pair);
 			}
-
-			FScriptArrayHelper ArrayHelper(ArrayProp, ArrayProp->ContainerPtrToValuePtr<void>(CurrentContainer));
-			if (!ArrayHelper.IsValidIndex(Seg.ArrayIndex))
+			else
 			{
-				OutError = FString::Printf(TEXT("Array index %d out of bounds (size %d) for '%s'"), Seg.ArrayIndex, ArrayHelper.Num(), *Seg.Name);
-				return false;
+				FArrayProperty* ArrayProp = CastField<FArrayProperty>(Prop);
+				if (!ArrayProp)
+				{
+					OutError = FString::Printf(TEXT("'%s' is not an array property"), *Seg.Name);
+					return false;
+				}
+				if (!Seg.Index.IsNumeric())
+				{
+					OutError = FString::Printf(TEXT("Non-numeric array index '%s' in '%s'"), *Seg.Index, *Seg.Name);
+					return false;
+				}
+				FScriptArrayHelper ArrayHelper(ArrayProp, ArrayProp->ContainerPtrToValuePtr<void>(CurrentContainer));
+				const int32 ArrayIndex = FCString::Atoi(*Seg.Index);
+				if (!ArrayHelper.IsValidIndex(ArrayIndex))
+				{
+					OutError = FString::Printf(TEXT("Array index %d out of bounds (size %d) for '%s'"), ArrayIndex, ArrayHelper.Num(), *Seg.Name);
+					return false;
+				}
+				Inner = ArrayProp->Inner;
+				ElementPtr = ArrayHelper.GetRawPtr(ArrayIndex);
 			}
-
-			void* ElementPtr = ArrayHelper.GetRawPtr(Seg.ArrayIndex);
 
 			if (bIsLast)
 			{
 				// The target is the array element itself — use inner property
-				OutProperty = ArrayProp->Inner;
+				OutProperty = Inner;
 				OutContainer = ElementPtr;
 				return true;
 			}
 
 			// Navigate into the element
-			FProperty* Inner = ArrayProp->Inner;
 			if (FStructProperty* InnerStruct = CastField<FStructProperty>(Inner))
 			{
 				CurrentStruct = InnerStruct->Struct;
@@ -223,7 +283,7 @@ bool ResolvePath(
 				UObject* Obj = InnerObj->GetObjectPropertyValue(ElementPtr);
 				if (!Obj)
 				{
-					OutError = FString::Printf(TEXT("Null object at '%s[%d]'"), *Seg.Name, Seg.ArrayIndex);
+					OutError = FString::Printf(TEXT("Null object at '%s[%s]'"), *Seg.Name, *Seg.Index);
 					return false;
 				}
 				CurrentStruct = Obj->GetClass();
@@ -232,7 +292,7 @@ bool ResolvePath(
 			}
 			else
 			{
-				OutError = FString::Printf(TEXT("Cannot navigate into non-struct/non-object array element '%s[%d]'"), *Seg.Name, Seg.ArrayIndex);
+				OutError = FString::Printf(TEXT("Cannot navigate into non-struct/non-object array element '%s[%s]'"), *Seg.Name, *Seg.Index);
 				return false;
 			}
 		}
@@ -304,64 +364,6 @@ bool ResolveArrayPath(
 		return false;
 	}
 
-	// If path is a single name, find it directly
-	if (Segments.Num() == 1 && !Segments[0].IsArrayAccess())
-	{
-		FProperty* Prop = Object->GetClass()->FindPropertyByName(FName(*Segments[0].Name));
-		if (!Prop)
-		{
-			OutError = FString::Printf(TEXT("Property '%s' not found"), *Segments[0].Name);
-			return false;
-		}
-		OutArrayProp = CastField<FArrayProperty>(Prop);
-		if (!OutArrayProp)
-		{
-			OutError = FString::Printf(TEXT("'%s' is not an array property"), *Segments[0].Name);
-			return false;
-		}
-		OutContainer = Object;
-		return true;
-	}
-
-	// Multi-segment: resolve all but last, then get the array property
-	FPathSegment LastSeg = Segments.Last();
-	TArray<FPathSegment> ParentSegments(Segments);
-	ParentSegments.Pop();
-
-	FProperty* ParentProp = nullptr;
-	void* ParentContainer = nullptr;
-
-	if (ParentSegments.IsEmpty())
-	{
-		ParentContainer = Object;
-	}
-	else
-	{
-		// Resolve parent path — add the last segment name as a final accessor
-		// Actually, we need to resolve to the container of the array
-		if (!ResolvePath(Object->GetClass(), Object, ParentSegments, ParentProp, ParentContainer, OutError))
-		{
-			return false;
-		}
-		// ParentContainer/ParentProp point to the resolved parent
-		// We need to get the container that holds the array
-		if (FStructProperty* SP = CastField<FStructProperty>(ParentProp))
-		{
-			ParentContainer = SP->ContainerPtrToValuePtr<void>(ParentContainer);
-		}
-		else if (FObjectProperty* OP = CastField<FObjectProperty>(ParentProp))
-		{
-			UObject* Obj = OP->GetObjectPropertyValue(OP->ContainerPtrToValuePtr<void>(ParentContainer));
-			if (!Obj)
-			{
-				OutError = TEXT("Null object in array path resolution");
-				return false;
-			}
-			ParentContainer = Obj;
-		}
-	}
-
-	// Resolve the full path as-is and check the final property
 	FProperty* FinalProp = nullptr;
 	void* FinalContainer = nullptr;
 	if (!ResolvePath(Object->GetClass(), Object, Segments, FinalProp, FinalContainer, OutError))
@@ -597,7 +599,7 @@ static bool ClaireonPropUtils_CanonicalizeObjectRefValue(
 	return true;
 }
 
-bool WritePropertyByPath(UObject* Object, const FString& PropertyPath, const FString& Value, FString& OutError)
+bool WritePropertyByPath(UObject* Object, const FString& PropertyPath, const FString& Value, FString& OutError, bool bNotify)
 {
 	if (!Object)
 	{
@@ -662,7 +664,10 @@ bool WritePropertyByPath(UObject* Object, const FString& PropertyPath, const FSt
 	// through the notify). PostEditChangeProperty always runs once PreEditChange
 	// has, even on import failure, so unregister/reregister stays paired.
 	FProperty* TopLevelProp = Object->GetClass()->FindPropertyByName(FName(*Segments[0].Name));
-	Object->PreEditChange(TopLevelProp);
+	if (bNotify)
+	{
+		Object->PreEditChange(TopLevelProp);
+	}
 
 	bool bImported = false;
 	// Properties declared with a native Setter must not be written by raw
@@ -696,8 +701,12 @@ bool WritePropertyByPath(UObject* Object, const FString& PropertyPath, const FSt
 		}
 	}
 
-	FPropertyChangedEvent ChangedEvent(Prop, EPropertyChangeType::ValueSet);
-	Object->PostEditChangeProperty(ChangedEvent);
+	if (bNotify)
+	{
+		FPropertyChangedEvent ChangedEvent(Prop, EPropertyChangeType::ValueSet);
+		ChangedEvent.SetActiveMemberProperty(TopLevelProp);
+		Object->PostEditChangeProperty(ChangedEvent);
+	}
 
 	if (!bImported)
 	{
@@ -959,6 +968,42 @@ bool AddArrayElement(UObject* Object, const FString& ArrayPath, const FString& V
 	return true;
 }
 
+bool SetMapKey(UObject* Object, const FString& MapPath, const FString& Key, bool bAdd, FString& OutError)
+{
+	void* Container = nullptr;
+	const FMapProperty* MapProp = CastField<FMapProperty>(ResolvePropertyByPath(Object, MapPath, Container, OutError));
+	if (!MapProp)
+	{
+		OutError = OutError.IsEmpty() ? FString::Printf(TEXT("'%s' is not a map property"), *MapPath) : OutError;
+		return false;
+	}
+	FScriptMapHelper Map(MapProp, MapProp->ContainerPtrToValuePtr<void>(Container));
+	const int32 Pair = FindMapPair(Map, Key);
+	if (!bAdd)
+	{
+		if (Pair == INDEX_NONE)
+		{
+			OutError = FString::Printf(TEXT("Key %s not found in '%s'"), *Key, *MapPath);
+			return false;
+		}
+		Map.RemoveAt(Pair);
+		return true;
+	}
+	if (Pair != INDEX_NONE)
+	{
+		return true;
+	}
+	const int32 New = Map.AddDefaultValue_Invalid_NeedsRehash();
+	const bool bKey = MapProp->KeyProp->ImportText_Direct(*Key.TrimQuotes(), Map.GetKeyPtr(New), Object, PPF_None) != nullptr;
+	if (!bKey)
+	{
+		Map.RemoveAt(New);
+		OutError = FString::Printf(TEXT("Failed to make key %s of '%s'"), *Key, *MapPath);
+	}
+	Map.Rehash();
+	return bKey;
+}
+
 bool RemoveArrayElement(UObject* Object, const FString& ArrayPath, int32 Index, FString& OutError)
 {
 	if (!Object)
@@ -983,57 +1028,6 @@ bool RemoveArrayElement(UObject* Object, const FString& ArrayPath, int32 Index, 
 
 	ArrayHelper.RemoveValues(Index, 1);
 	return true;
-}
-
-UObject* CreateInstancedSubObject(UObject* Outer, UClass* SubObjectClass, const FString& ArrayPath, FString& OutError)
-{
-	if (!Outer)
-	{
-		OutError = TEXT("Null outer object");
-		return nullptr;
-	}
-	if (!SubObjectClass)
-	{
-		OutError = TEXT("Null sub-object class");
-		return nullptr;
-	}
-
-	FArrayProperty* ArrayProp = nullptr;
-	void* Container = nullptr;
-	if (!ResolveArrayPath(Outer, ArrayPath, ArrayProp, Container, OutError))
-	{
-		return nullptr;
-	}
-
-	// Verify inner type is an object property
-	FObjectProperty* InnerObjProp = CastField<FObjectProperty>(ArrayProp->Inner);
-	if (!InnerObjProp)
-	{
-		OutError = FString::Printf(TEXT("'%s' is not an array of objects"), *ArrayPath);
-		return nullptr;
-	}
-
-	// Verify the class is compatible
-	if (!SubObjectClass->IsChildOf(InnerObjProp->PropertyClass))
-	{
-		OutError = FString::Printf(TEXT("'%s' is not a subclass of '%s'"), *SubObjectClass->GetName(), *InnerObjProp->PropertyClass->GetName());
-		return nullptr;
-	}
-
-	// Create the sub-object
-	UObject* NewObj = NewObject<UObject>(Outer, SubObjectClass);
-	if (!NewObj)
-	{
-		OutError = FString::Printf(TEXT("Failed to create object of class '%s'"), *SubObjectClass->GetName());
-		return nullptr;
-	}
-
-	// Add to array
-	FScriptArrayHelper ArrayHelper(ArrayProp, ArrayProp->ContainerPtrToValuePtr<void>(Container));
-	int32 NewIndex = ArrayHelper.AddValue();
-	InnerObjProp->SetObjectPropertyValue(ArrayHelper.GetRawPtr(NewIndex), NewObj);
-
-	return NewObj;
 }
 
 // ---------------------------------------------------------------------------
@@ -1202,7 +1196,7 @@ UObject* SetInstancedSubObject(
 	// on cooked-client join-in-progress when the slot's class was replaced. See
 	// JOIN_IN_PROGRESS_CRASH_PROPOSAL.md / EDITOR_REPRO_NOTES.md for the diagnostic
 	// evidence.
-	const FName SubObjectName = ObjectProp->GetFName();
+	FName SubObjectName = ObjectProp->GetFName();
 
 	if (PrevValue)
 	{
@@ -1214,6 +1208,11 @@ UObject* SetInstancedSubObject(
 			GetTransientPackage(),
 			REN_DontCreateRedirectors | REN_NonTransactional | REN_ForceNoResetLoaders);
 		PrevValue->MarkAsGarbage();
+	}
+	if (StaticFindObjectFast(nullptr, Outer, SubObjectName))
+	{
+		// The same member of another array element has the name already
+		SubObjectName = MakeUniqueObjectName(Outer, SubObjectClass, SubObjectName);
 	}
 
 	EObjectFlags Flags = RF_Transactional;

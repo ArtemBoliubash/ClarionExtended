@@ -14,16 +14,6 @@
  */
 namespace ClaireonAssetUtils
 {
-	/**
-	 * Load an asset for property editing. Detects Blueprint vs native UObject
-	 * and returns the appropriate object for property access.
-	 * For Blueprints: returns GeneratedClass->GetDefaultObject()
-	 * For native assets: returns the loaded UObject directly
-	 * @param AssetPath - Unreal asset path (e.g. /Game/Path/To/Asset)
-	 * @param OutError - Populated on failure
-	 * @return The UObject ready for property access, or nullptr on failure
-	 */
-	CLAIREON_API UObject* LoadAssetForEditing(const FString& AssetPath, FString& OutError);
 
 	/**
 	 * Resolve the on-disk filename a package should be saved to, choosing the extension from
@@ -53,24 +43,6 @@ namespace ClaireonAssetUtils
 	CLAIREON_API bool MakeWritable(const FString& FileName, FString& OutError);
 
 	/**
-	 * Find assets of a given class via AssetRegistry.
-	 * @param Class - The UClass to search for
-	 * @param NameFilter - Optional substring filter on asset name
-	 * @param Limit - Maximum results to return (0 = unlimited)
-	 * @return Array of matching FAssetData
-	 */
-	CLAIREON_API TArray<FAssetData> FindAssetsByClass(UClass* Class, const FString& NameFilter = TEXT(""), int32 Limit = 0);
-
-	/**
-	 * Find all C++ and Blueprint subclasses of a base class.
-	 * @param BaseClass - The base UClass
-	 * @param bIncludeAbstract - Whether to include abstract classes
-	 * @param NameFilter - Optional substring filter on class name
-	 * @return Array of derived UClass pointers
-	 */
-	CLAIREON_API TArray<UClass*> FindDerivedClasses(UClass* BaseClass, bool bIncludeAbstract = false, const FString& NameFilter = TEXT(""));
-
-	/**
 	 * Save a modified asset to disk. Handles both Blueprint and native assets.
 	 * @param Asset - The UObject to save (must have been loaded via LoadAssetForEditing)
 	 * @param OutError - Populated on failure
@@ -95,13 +67,6 @@ namespace ClaireonAssetUtils
 	 * @return true if invariant holds, false on mismatch or invalid input
 	 */
 	CLAIREON_API bool AssertInnerNameMatchesPackage(const UObject* Asset, FString& OutError);
-
-	/**
-	 * Convert an FAssetData to a JSON object for tool responses.
-	 * @param Data - The asset data to convert
-	 * @return JSON object with path, name, class fields
-	 */
-	CLAIREON_API TSharedPtr<FJsonObject> AssetDataToJson(const FAssetData& Data);
 
 	/**
 	 * Refresh an open asset editor by closing and reopening it.

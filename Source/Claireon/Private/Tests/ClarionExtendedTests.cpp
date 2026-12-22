@@ -16,6 +16,14 @@
 
 #include "AssetToolsModule.h"
 #include "BehaviorTree/BehaviorTree.h"
+#include "BehaviorTree/BlackboardData.h"
+#include "BehaviorTree/Blackboard/BlackboardKeyType_Object.h"
+#include "EnvironmentQuery/EnvQuery.h"
+#include "EnvironmentQuery/EnvQueryOption.h"
+#include "EnvironmentQuery/EnvQueryTest.h"
+#include "Sound/SoundClass.h"
+#include "Sound/SoundCue.h"
+#include "Sound/SoundNode.h"
 #include "BehaviorTreeGraph.h"
 #include "BehaviorTreeGraphNode.h"
 #include "BehaviorTreeGraphNode_Decorator.h"
@@ -108,6 +116,34 @@ protected:
 			return Missing;
 		}
 		return ClaireonSafeExec::ExecuteTool(Tool.Get(), Args).ToolResult;
+	}
+
+	/** Runs a text script on the asset of the test */
+	IClaireonTool::FToolResult RunScript(const TCHAR* ToolName, const FString& Script, bool bDryRun = false)
+	{
+		const TSharedRef<FJsonObject> Args = MakeShared<FJsonObject>();
+		Args->SetStringField(TEXT("asset_path"), AssetPath);
+		Args->SetStringField(TEXT("script"), Script);
+		Args->SetBoolField(TEXT("dry_run"), bDryRun);
+		return Call(ToolName, Args);
+	}
+
+	/** The text of the asset of the test */
+	FString ReadScript(const TCHAR* ToolName)
+	{
+		const TSharedRef<FJsonObject> Args = MakeShared<FJsonObject>();
+		Args->SetStringField(TEXT("asset_path"), AssetPath);
+		const IClaireonTool::FToolResult Result = Call(ToolName, Args);
+		return Result.bIsError ? Result.ErrorMessage : Result.Data->GetStringField(TEXT("text"));
+	}
+
+	/** Makes an empty asset, it never reaches the disk */
+	template <class T>
+	T* MakeAsset(const TCHAR* Path)
+	{
+		AssetPath = Path;
+		Cleanup();
+		return NewObject<T>(CreatePackage(Path), *FPackageName::GetShortName(AssetPath), RF_Public | RF_Standalone | RF_Transactional);
 	}
 
 	/** Makes an empty Actor Blueprint named after the test */
@@ -1414,6 +1450,204 @@ bool FClarionAssetScriptTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("Rebuild: ") + Rebuilt.ErrorMessage, Rebuilt.bIsError);
 	TestEqual(TEXT("Rebuilt text"), Read(), Text);
 	return TestNotNull(TEXT("Asset"), Asset);
+}
+
+IMPLEMENT_CUSTOM_SIMPLE_AUTOMATION_TEST(FClarionNestedScriptTest, FClarionExtendedTestBase, "ClarionExtended.Tools.NestedScript",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FClarionNestedScriptTest::RunTest(const FString& Parameters)
+{
+	ON_SCOPE_EXIT { Cleanup(); };
+	const TCHAR* Apply = TEXT("uobject_apply_script");
+	const TCHAR* Get = TEXT("uobject_get_text");
+
+	// Keys of a blackboard hold objects of their own, the engine makes the first one
+	const UBlackboardData* Blackboard = MakeAsset<UBlackboardData>(TEXT("/Game/__MCPTests/Auto/BB_Nested"));
+	const FString Empty = ReadScript(Get);
+	const IClaireonTool::FToolResult Keys = RunScript(Apply, TEXT(
+		"Keys[1].EntryName = Target\n"
+		"Keys[1].KeyType = BlackboardKeyType_Object\n"
+		"Keys[1].KeyType.BaseClass = /Script/Engine.Actor\n"
+		"Keys[2].EntryName = Range\n"
+		"Keys[2].KeyType = BlackboardKeyType_Float\n"));
+	TestFalse(TEXT("Keys: ") + Keys.ErrorMessage, Keys.bIsError);
+	const UBlackboardKeyType_Object* Target = Blackboard->Keys.Num() == 3 ? Cast<UBlackboardKeyType_Object>(Blackboard->Keys[1].KeyType) : nullptr;
+	TestTrue(TEXT("Class of the key"), Target && Target->BaseClass == AActor::StaticClass());
+	TestTrue(TEXT("Each key has its object"), Target && Blackboard->Keys[2].KeyType && Blackboard->Keys[2].KeyType != Target);
+	TestTrue(TEXT("Ids of the keys"), Blackboard->GetKeyID(TEXT("Range")) != FBlackboard::InvalidKey);
+	const FString Text = ReadScript(Get);
+	const IClaireonTool::FToolResult Twice = RunScript(Apply, TEXT("Keys[3].EntryName = Range\nKeys[3].KeyType = BlackboardKeyType_Bool\n"));
+	TestTrue(TEXT("The same key twice: ") + Twice.ErrorMessage, Twice.bIsError && Twice.ErrorMessage.Contains(TEXT("twice")));
+	TestEqual(TEXT("Text after a mistake"), ReadScript(Get), Text);
+	TestFalse(TEXT("Remove keys"), RunScript(Apply, TEXT("del Keys[2]\ndel Keys[1]\n")).bIsError);
+	TestEqual(TEXT("Empty again"), ReadScript(Get), Empty);
+	TestFalse(TEXT("Paste"), RunScript(Apply, Text).bIsError);
+	TestEqual(TEXT("Pasted keys"), ReadScript(Get), Text);
+	Cleanup();
+
+	// Sound Classes keep each other as parent and child, a check must not touch them
+	USoundClass* Child = MakeAsset<USoundClass>(TEXT("/Game/__MCPTests/Auto/SC_Child"));
+	const USoundClass* Parent = MakeAsset<USoundClass>(TEXT("/Game/__MCPTests/Auto/SC_Parent"));
+	const FString Line = TEXT("ChildClasses += /Game/__MCPTests/Auto/SC_Child.SC_Child\n");
+	TestFalse(TEXT("Check of a child"), RunScript(Apply, Line, true).bIsError);
+	TestNull(TEXT("A check gives no parent"), Child->ParentClass.Get());
+	TestFalse(TEXT("Add a child"), RunScript(Apply, Line).bIsError);
+	TestTrue(TEXT("Parent of the child"), Child->ParentClass == Parent);
+	TestFalse(TEXT("Remove the child"), RunScript(Apply, TEXT("del ChildClasses[0]\n")).bIsError);
+	TestNull(TEXT("No parent again"), Child->ParentClass.Get());
+	Cleanup();
+	AssetPath = TEXT("/Game/__MCPTests/Auto/SC_Child");
+	Cleanup();
+
+	// Values of a map by their key, a key can have dots
+	UClass* Class = LoadObject<UClass>(nullptr, TEXT("/Script/EnhancedInput.InputMappingContext"));
+	if (!Class)
+	{
+		AddInfo(TEXT("Enhanced Input is off, maps were not tested"));
+		return true;
+	}
+	AssetPath = TEXT("/Game/__MCPTests/Auto/IMC_Nested");
+	Cleanup();
+	NewObject<UDataAsset>(CreatePackage(*AssetPath), Class, TEXT("IMC_Nested"), RF_Public | RF_Standalone | RF_Transactional);
+	const IClaireonTool::FToolResult Mapped = RunScript(Apply, TEXT(
+		"DefaultKeyMappings.Mappings[0].Key = W\n"
+		"DefaultKeyMappings.Mappings[0].Modifiers[0] = InputModifierNegate\n"
+		"DefaultKeyMappings.Mappings[0].Modifiers[0].bX = false\n"
+		"MappingProfileOverrides[\"Profile.Left.Hand\"].Mappings[0].Key = Gamepad_Left2D\n"
+		"MappingProfileOverrides[\"Profile.Left.Hand\"].Mappings[0].Triggers[0] = InputTriggerHold\n"));
+	TestFalse(TEXT("Mappings: ") + Mapped.ErrorMessage, Mapped.bIsError);
+	const FString Mappings = ReadScript(Get);
+	TestTrue(TEXT("Modifier: ") + Mappings, Mappings.Contains(TEXT("DefaultKeyMappings.Mappings[0].Modifiers[0].bX = False\n")));
+	TestTrue(TEXT("Map value: ") + Mappings, Mappings.Contains(TEXT("MappingProfileOverrides[\"Profile.Left.Hand\"].Mappings[0].Key = Gamepad_Left2D\n")));
+	TestFalse(TEXT("Remove a map key"), RunScript(Apply, TEXT("del MappingProfileOverrides[\"Profile.Left.Hand\"]\ndel DefaultKeyMappings.Mappings[0]\n")).bIsError);
+	TestEqual(TEXT("Nothing is mapped"), ReadScript(Get), FString());
+	TestFalse(TEXT("Paste mappings"), RunScript(Apply, Mappings).bIsError);
+	TestEqual(TEXT("Pasted mappings"), ReadScript(Get), Mappings);
+	return true;
+}
+
+IMPLEMENT_CUSTOM_SIMPLE_AUTOMATION_TEST(FClarionEQSScriptTest, FClarionExtendedTestBase, "ClarionExtended.EQS.Script",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FClarionEQSScriptTest::RunTest(const FString& Parameters)
+{
+	ON_SCOPE_EXIT { Cleanup(); };
+	const TCHAR* Apply = TEXT("eqs_apply_delta");
+	const TCHAR* Get = TEXT("eqs_get_text");
+	UEnvQuery* Query = MakeAsset<UEnvQuery>(TEXT("/Game/__MCPTests/Auto/EQS_Script"));
+	const IClaireonTool::FToolResult Made = RunScript(Apply, TEXT(
+		"SimpleGrid as Grid\n"
+		"  GridSize = 700\n"
+		"  SpaceBetween.DataBinding = AIDataProvider_QueryParams\n"
+		"  SpaceBetween.DataBinding.ParamName = Gap\n"
+		"  Distance as Far\n"
+		"    FloatValueMax = 400\n"
+		"  Trace as Sight\n"
+		"    Enabled = false\n"
+		"OnCircle as Circle at 0\n"
+		"  CircleRadius = 300\n"));
+	TestFalse(TEXT("Script: ") + Made.ErrorMessage, Made.bIsError);
+	const FString Text = ReadScript(Get);
+	const auto IdOf = [&](const TCHAR* Class)
+	{
+		FRegexMatcher Matcher(FRegexPattern(FString(Class) + TEXT(" #(\\w+)")), ReadScript(Get));
+		return Matcher.FindNext() ? Matcher.GetCaptureGroup(1) : FString();
+	};
+	TestTrue(TEXT("Circle goes first: ") + Text, Text.StartsWith(TEXT("EnvQueryGenerator_OnCircle")));
+	TestTrue(TEXT("Values: ") + Text, Text.Contains(TEXT("  GridSize = 700\n")) && Text.Contains(TEXT("  SpaceBetween.DataBinding.ParamName = Gap\n")) && Text.Contains(TEXT("    Enabled = False\n")));
+	const TArray<UEnvQueryOption*>& Options = Query->GetOptions();
+	if (!TestEqual(TEXT("Options of the query"), Options.Num(), 2))
+	{
+		return false;
+	}
+	TestEqual(TEXT("A test that is off does not run"), Options[1]->Tests.Num(), 1);
+
+	const IClaireonTool::FToolResult Wrong = RunScript(Apply, FString::Printf(TEXT("#%s\n  CircleRadius = 5\n  NoSuchThing = 1\n"), *IdOf(TEXT("OnCircle"))));
+	TestTrue(TEXT("Error: ") + Wrong.ErrorMessage, Wrong.bIsError && Wrong.ErrorMessage.Contains(TEXT("script line 3")));
+	TestTrue(TEXT("Unknown id"), RunScript(Apply, TEXT("#abcdef\n")).ErrorMessage.Contains(TEXT("[unknown-node]")));
+	TestEqual(TEXT("Text after a mistake"), ReadScript(Get), Text);
+
+	const IClaireonTool::FToolResult Edited = RunScript(Apply, FString::Printf(TEXT("#%s\n  Generator = Donut\n#%s\n  SpaceBetween = 50\n  #%s at 0\n    Enabled = true\ndel #%s\n"),
+		*IdOf(TEXT("OnCircle")), *IdOf(TEXT("SimpleGrid")), *IdOf(TEXT("Trace")), *IdOf(TEXT("Distance"))));
+	TestFalse(TEXT("Edit: ") + Edited.ErrorMessage, Edited.bIsError);
+	const FString After = ReadScript(Get);
+	TestTrue(TEXT("Generator: ") + After, After.StartsWith(TEXT("EnvQueryGenerator_Donut")) && !After.Contains(TEXT("Distance")));
+	TestTrue(TEXT("No binding: ") + After, After.Contains(TEXT("  SpaceBetween = 50\n")) && !After.Contains(TEXT("DataBinding")));
+	TestTrue(TEXT("The other test runs"), Query->GetOptions().Num() == 2 && Query->GetOptions()[1]->Tests.Num() == 1 && Query->GetOptions()[1]->Tests[0]->GetClass()->GetName() == TEXT("EnvQueryTest_Trace"));
+
+	Cleanup();
+	MakeAsset<UEnvQuery>(TEXT("/Game/__MCPTests/Auto/EQS_Script"));
+	TestFalse(TEXT("Paste"), RunScript(Apply, Text).bIsError);
+	TestEqual(TEXT("Pasted query"), WithoutIds(ReadScript(Get)), WithoutIds(Text));
+	return true;
+}
+
+IMPLEMENT_CUSTOM_SIMPLE_AUTOMATION_TEST(FClarionSoundCueScriptTest, FClarionExtendedTestBase, "ClarionExtended.SoundCue.Script",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FClarionSoundCueScriptTest::RunTest(const FString& Parameters)
+{
+	ON_SCOPE_EXIT { Cleanup(); };
+	const TCHAR* Apply = TEXT("soundcue_apply_delta");
+	const TCHAR* Get = TEXT("soundcue_get_text");
+	const USoundCue* Cue = MakeAsset<USoundCue>(TEXT("/Game/__MCPTests/Auto/Cue_Script"));
+	const IClaireonTool::FToolResult Made = RunScript(Apply, TEXT(
+		"VolumeMultiplier = 0.5\n"
+		"Output\n"
+		"  Modulator as Mod\n"
+		"    PitchMin = 0.9\n"
+		"    Random as Pick\n"
+		"      Weights[1] = 3\n"
+		"      WavePlayer as First\n"
+		"        bLooping = true\n"
+		"      WavePlayer as Second\n"
+		"      Delay as Late\n"
+		"        Input[0] <- #First\n"));
+	TestFalse(TEXT("Script: ") + Made.ErrorMessage, Made.bIsError);
+	const FString Text = ReadScript(Get);
+	const auto IdOf = [&](const TCHAR* Class, int32 Skip = 0)
+	{
+		FRegexMatcher Matcher(FRegexPattern(FString(Class) + TEXT(" #(\\w+)")), ReadScript(Get));
+		bool bFound = Matcher.FindNext();
+		for (; bFound && Skip > 0; --Skip)
+		{
+			bFound = Matcher.FindNext();
+		}
+		return bFound ? Matcher.GetCaptureGroup(1) : FString();
+	};
+	const USoundNode* Mod = Cue->FirstNode;
+	const USoundNode* Pick = Mod && Mod->ChildNodes.Num() == 1 ? Mod->ChildNodes[0].Get() : nullptr;
+	if (!TestTrue(TEXT("Nodes: ") + Text, Pick && Pick->ChildNodes.Num() == 3 && Cue->AllNodes.Num() == 5))
+	{
+		return false;
+	}
+	TestTrue(TEXT("One player in two places"), Pick->ChildNodes[2]->ChildNodes.Num() == 1 && Pick->ChildNodes[2]->ChildNodes[0] == Pick->ChildNodes[0]);
+	TestTrue(TEXT("Values: ") + Text, Text.StartsWith(TEXT("VolumeMultiplier = 0.5\n")) && Text.Contains(TEXT("Weights = (1.000000,3.000000,1.000000)")) && Text.Contains(TEXT("bLooping = True")));
+	for (const USoundNode* Node : Cue->AllNodes)
+	{
+		int32 Links = 0;
+		for (const UEdGraphPin* Pin : Node->GraphNode->Pins)
+		{
+			Links += Pin->Direction == EGPD_Input ? Pin->LinkedTo.Num() : 0;
+		}
+		TestEqual(Node->GetName() + TEXT(" has the wires of its inputs"), Links, Node->ChildNodes.Num());
+		for (const USoundNode* Child : Node->ChildNodes)
+		{
+			TestTrue(Child->GetName() + TEXT(" is left of its parent"), Child->GraphNode->NodePosX < Node->GraphNode->NodePosX);
+		}
+	}
+
+	TestTrue(TEXT("A loop"), RunScript(Apply, FString::Printf(TEXT("#%s\n  #%s\n"), *IdOf(TEXT("SoundNodeDelay")), *IdOf(TEXT("SoundNodeRandom")))).bIsError);
+	TestTrue(TEXT("Too many inputs"), RunScript(Apply, FString::Printf(TEXT("#%s\n  WavePlayer\n"), *IdOf(TEXT("SoundNodeModulator")))).bIsError);
+	TestEqual(TEXT("Text after mistakes"), ReadScript(Get), Text);
+
+	const IClaireonTool::FToolResult Edited = RunScript(Apply, FString::Printf(TEXT("Output\n  #%s\n    #%s at 0\ndel #%s\ndel #%s\n"),
+		*IdOf(TEXT("SoundNodeRandom")), *IdOf(TEXT("SoundNodeDelay")), *IdOf(TEXT("SoundNodeModulator")), *IdOf(TEXT("SoundNodeWavePlayer"), 1)));
+	TestFalse(TEXT("Edit: ") + Edited.ErrorMessage, Edited.bIsError);
+	TestTrue(TEXT("After the edit: ") + ReadScript(Get), Cue->FirstNode == Pick && Pick->ChildNodes.Num() == 2 && Pick->ChildNodes[0]->GetClass()->GetName() == TEXT("SoundNodeDelay") && Cue->AllNodes.Num() == 3);
+
+	Cleanup();
+	MakeAsset<USoundCue>(TEXT("/Game/__MCPTests/Auto/Cue_Script"));
+	TestFalse(TEXT("Paste"), RunScript(Apply, Text).bIsError);
+	TestEqual(TEXT("Pasted cue"), WithoutIds(ReadScript(Get)), WithoutIds(Text));
+	return true;
 }
 
 IMPLEMENT_CUSTOM_SIMPLE_AUTOMATION_TEST(FClarionTableScriptTest, FClarionExtendedTestBase, "ClarionExtended.Tools.TableScript",

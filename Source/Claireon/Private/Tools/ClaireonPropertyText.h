@@ -19,8 +19,8 @@ public:
 	static void WriteValue(const FProperty* Property, const FString& Path, const void* Value, const UObject* Owner, const FString& Indent, FString& Out);
 	/** Whether a script line sets a property: 'Path = value' or 'Path += value' */
 	static bool IsAssignment(const FString& Line);
-	/** Runs 'Path = value', 'Path += value' (adds an array element) or 'del Path[2]' */
-	static bool Apply(UObject* Object, const FString& Line, FString& OutError);
+	/** Runs 'Path = value', 'Path += value' (adds an array element) or 'del Path[2]'. 'Path[N].Member = value' with N one past the end adds the element, 'Path["Key"]' is a value of a map */
+	static bool Apply(UObject* Object, const FString& Line, FString& OutError, bool bNotify = true);
 	/** Cuts a '#' comment, quotes and brackets keep theirs */
 	static FString CleanLine(const FString& Line);
 	/** 7.500000 becomes 7.5 */
@@ -33,6 +33,16 @@ public:
 
 private:
 	static void WriteProperty(const FProperty* Property, const FString& Path, const void* Value, const void* Default, const UObject* Owner, const FString& Indent, FString& Out);
+	/** The members of a struct value, each with its path */
+	static void WriteMembers(const FStructProperty* Property, const FString& Path, const void* Value, const void* Default, const UObject* Owner, const FString& Indent, FString& Out);
+	/** Whether the value holds objects that live inside of its owner */
+	static bool HasInner(const FProperty* Property, const void* Value);
+	/** Whether the lines of the editable members say all that is in the struct */
+	static bool CanSplit(const FStructProperty* Property, const void* Value, const void* Default);
+	/** Text of a map key for a path, empty when a path cannot have it */
+	static FString KeyText(const FMapProperty* Property, const void* Key);
+	/** Changes the value without telling the object. OutLeaf is the property that was set */
+	static bool Change(UObject* Object, const FString& Line, const FProperty*& OutLeaf, FString& OutError);
 	static int32 FindOperator(const FString& Line);
 	/** Internal names of user struct members inside of the property and the names the editor shows */
 	static void CollectMemberNames(const FProperty* Property, TSet<const UStruct*>& Visited, TMap<FString, FString>& Out);

@@ -108,7 +108,6 @@ namespace ClaireonToolCatalogAbbreviations
 			{ TEXT("material"),       TEXT("material shader expression parameter") },
 			{ TEXT("animbp"),         TEXT("animation blueprint animgraph anim_graph anim animbp") },
 			{ TEXT("widgetbp"),       TEXT("widget blueprint umg widgetbp user interface") },
-			{ TEXT("apply_spec"),     TEXT("apply spec declarative batch idempotent") },
 			{ TEXT("sequence"),       TEXT("sequence level_sequence sequencer cinematic keyframe track") },
 			{ TEXT("level_sequence"), TEXT("sequence level_sequence sequencer cinematic keyframe track") },
 			{ TEXT("chooser"),        TEXT("chooser table result row column context parameter fallback") },

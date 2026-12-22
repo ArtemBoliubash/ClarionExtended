@@ -96,6 +96,24 @@ void FClaireonPropertyText::WriteProperty(const FProperty* Property, const FStri
 		return;
 	}
 
+	const bool bProvider = StructProperty && StructProperty->Struct->GetName().StartsWith(TEXT("AIDataProvider")) && StructProperty->Struct->FindPropertyByName(TEXT("DefaultValue"));
+	if (bProvider && !HasInner(Property, Value))
+	{
+		// A value of an environment query that nothing is bound to
+		const FProperty* Plain = StructProperty->Struct->FindPropertyByName(TEXT("DefaultValue"));
+		const void* PlainDefault = Default ? Plain->ContainerPtrToValuePtr<void>(Default) : nullptr;
+		if (!PlainDefault || !Plain->Identical(Plain->ContainerPtrToValuePtr<void>(Value), PlainDefault))
+		{
+			WriteProperty(Plain, Path, Plain->ContainerPtrToValuePtr<void>(Value), PlainDefault, Owner, Indent, Out);
+		}
+		return;
+	}
+	if (StructProperty && HasInner(Property, Value))
+	{
+		WriteMembers(StructProperty, Path, Value, Default, Owner, Indent, Out);
+		return;
+	}
+
 	FString Text;
 	const FArrayProperty* ArrayProperty = CastField<FArrayProperty>(Property);
 	// Elements compare with their own defaults, not with the default array
@@ -121,16 +139,50 @@ void FClaireonPropertyText::WriteProperty(const FProperty* Property, const FStri
 			Text.ReplaceInline(*(Name.Key + TEXT("=")), *(Name.Value + TEXT("=")), ESearchCase::CaseSensitive);
 		}
 	}
-	if (ArrayProperty && (Text.Len() > 160 || ArrayProperty->Inner->HasAnyPropertyFlags(CPF_InstancedReference)))
+	if (StructProperty && Text.Len() > 160 && !Path.EndsWith(TEXT("]")) && CanSplit(StructProperty, Value, Default))
+	{
+		WriteMembers(StructProperty, Path, Value, Default, Owner, Indent, Out);
+		return;
+	}
+	if (ArrayProperty && (Text.Len() > 160 || ArrayProperty->Inner->HasAnyPropertyFlags(CPF_InstancedReference) || HasInner(Property, Value)))
 	{
 		const FStructProperty* InnerStruct = CastField<FStructProperty>(ArrayProperty->Inner);
 		const FStructOnScope StructDefault(InnerStruct ? InnerStruct->Struct.Get() : nullptr);
 		FScriptArrayHelper Array(ArrayProperty, Value);
+		if (Default && FScriptArrayHelper(ArrayProperty, Default).Num() > 0)
+		{
+			// Lines only add to what a new object has
+			Out += FString::Printf(TEXT("%s%s = ()\n"), *Indent, *Path);
+		}
 		for (int32 Index = 0; Index < Array.Num(); ++Index)
 		{
 			WriteProperty(ArrayProperty->Inner, FString::Printf(TEXT("%s[%d]"), *Path, Index), Array.GetRawPtr(Index), StructDefault.GetStructMemory(), Owner, Indent, Out);
 		}
 		return;
+	}
+	const FMapProperty* MapProperty = CastField<FMapProperty>(Property);
+	if (MapProperty && (Text.Len() > 160 || HasInner(Property, Value)))
+	{
+		FScriptMapHelper Map(MapProperty, Value);
+		bool bKeys = true;
+		for (FScriptMapHelper::FIterator It(Map); It; ++It)
+		{
+			bKeys &= !KeyText(MapProperty, Map.GetKeyPtr(It)).IsEmpty();
+		}
+		if (bKeys && Default && FScriptMapHelper(MapProperty, Default).Num() > 0)
+		{
+			Out += FString::Printf(TEXT("%s%s = ()\n"), *Indent, *Path);
+		}
+		const FStructProperty* ValueStruct = CastField<FStructProperty>(MapProperty->ValueProp);
+		const FStructOnScope StructDefault(ValueStruct ? ValueStruct->Struct.Get() : nullptr);
+		for (FScriptMapHelper::FIterator It(Map); bKeys && It; ++It)
+		{
+			WriteProperty(MapProperty->ValueProp, FString::Printf(TEXT("%s[\"%s\"]"), *Path, *KeyText(MapProperty, Map.GetKeyPtr(It))), Map.GetValuePtr(It), StructDefault.GetStructMemory(), Owner, Indent, Out);
+		}
+		if (bKeys)
+		{
+			return;
+		}
 	}
 	// Behavior Tree values that can come from a blackboard key: only the part in use
 	if (StructProperty && StructProperty->Struct->GetName().StartsWith(TEXT("ValueOrBBKey_")) && !Text.Contains(TEXT("Key=")) && Text.RemoveFromStart(TEXT("(DefaultValue=")))
@@ -152,6 +204,101 @@ void FClaireonPropertyText::WriteProperty(const FProperty* Property, const FStri
 	}
 	const bool bNumbers = Property->IsA<FFloatProperty>() || Property->IsA<FDoubleProperty>() || (StructProperty && !Text.Contains(TEXT("\"")) && !Text.Contains(TEXT("/")));
 	Out += FString::Printf(TEXT("%s%s = %s\n"), *Indent, *Path, bNumbers ? *ShortNumbers(Text) : *Text);
+}
+
+void FClaireonPropertyText::WriteMembers(const FStructProperty* Property, const FString& Path, const void* Value, const void* Default, const UObject* Owner, const FString& Indent, FString& Out)
+{
+	const FStructOnScope Defaults(Property->Struct);
+	const void* Base = Default ? Default : Defaults.GetStructMemory();
+	const int32 Before = Out.Len();
+	for (TFieldIterator<FProperty> It(Property->Struct); It; ++It)
+	{
+		if (It->HasAnyPropertyFlags(CPF_Edit) && !It->HasAnyPropertyFlags(CPF_Transient | CPF_Deprecated) && !It->Identical_InContainer(Value, Base, 0, PPF_DeepComparison))
+		{
+			WriteProperty(*It, Path + TEXT(".") + MemberName(*It), It->ContainerPtrToValuePtr<void>(Value), It->ContainerPtrToValuePtr<void>(Base), Owner, Indent, Out);
+		}
+	}
+	if (Out.Len() == Before)
+	{
+		// The element is there with nothing changed in it
+		Out += FString::Printf(TEXT("%s%s = ()\n"), *Indent, *Path);
+	}
+}
+
+bool FClaireonPropertyText::HasInner(const FProperty* Property, const void* Value)
+{
+	if (const FObjectProperty* Object = CastField<FObjectProperty>(Property))
+	{
+		return Property->HasAnyPropertyFlags(CPF_InstancedReference) && Object->GetObjectPropertyValue(Value) != nullptr;
+	}
+	if (!Property->HasAnyPropertyFlags(CPF_ContainsInstancedReference))
+	{
+		return false;
+	}
+	if (const FArrayProperty* Array = CastField<FArrayProperty>(Property))
+	{
+		FScriptArrayHelper Elements(Array, Value);
+		for (int32 Index = 0; Index < Elements.Num(); ++Index)
+		{
+			if (HasInner(Array->Inner, Elements.GetRawPtr(Index)))
+			{
+				return true;
+			}
+		}
+	}
+	if (const FMapProperty* Pairs = CastField<FMapProperty>(Property))
+	{
+		FScriptMapHelper Map(Pairs, Value);
+		for (FScriptMapHelper::FIterator It(Map); It; ++It)
+		{
+			if (HasInner(Pairs->ValueProp, Map.GetValuePtr(It)))
+			{
+				return true;
+			}
+		}
+	}
+	const FStructProperty* Struct = CastField<FStructProperty>(Property);
+	for (TFieldIterator<FProperty> It(Struct ? Struct->Struct.Get() : nullptr); Struct && It; ++It)
+	{
+		if (It->HasAnyPropertyFlags(CPF_Edit) && !It->HasAnyPropertyFlags(CPF_Transient | CPF_Deprecated) && HasInner(*It, It->ContainerPtrToValuePtr<void>(Value)))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+FString FClaireonPropertyText::KeyText(const FMapProperty* Property, const void* Key)
+{
+	FString Text;
+	Property->KeyProp->ExportTextItem_Direct(Text, Key, nullptr, nullptr, PPF_None);
+	for (const TCHAR Char : FString(TEXT("\"[]\n\\")))
+	{
+		int32 Found = INDEX_NONE;
+		if (Text.FindChar(Char, Found))
+		{
+			return FString();
+		}
+	}
+	return Text;
+}
+
+bool FClaireonPropertyText::CanSplit(const FStructProperty* Property, const void* Value, const void* Default)
+{
+	if (Property->Struct->StructFlags & STRUCT_ExportTextItemNative)
+	{
+		return false;
+	}
+	const FStructOnScope Defaults(Property->Struct);
+	const void* Base = Default ? Default : Defaults.GetStructMemory();
+	for (TFieldIterator<FProperty> It(Property->Struct); It; ++It)
+	{
+		if (!It->HasAnyPropertyFlags(CPF_Edit | CPF_Transient | CPF_Deprecated) && !It->Identical_InContainer(Value, Base, 0, PPF_DeepComparison))
+		{
+			return false;
+		}
+	}
+	return true;
 }
 
 FString FClaireonPropertyText::MemberName(const FProperty* Property)
@@ -234,9 +381,19 @@ FString FClaireonPropertyText::ShortNumbers(const FString& Text)
 int32 FClaireonPropertyText::FindOperator(const FString& Line)
 {
 	// Names of Blueprint variables can have spaces, a node line never has the sign
-	int32 Index = INDEX_NONE;
-	int32 Quote = INDEX_NONE;
-	if (!Line.FindChar(TEXT('='), Index) || (Line.FindChar(TEXT('"'), Quote) && Quote < Index))
+	int32 Index = 0;
+	bool bKey = false;
+	while (Index < Line.Len() && (bKey || Line[Index] != TEXT('=')))
+	{
+		// A map key in brackets can have any sign
+		bKey = Line[Index] == TEXT('[') ? true : Line[Index] == TEXT(']') ? false : bKey;
+		if (Line[Index] == TEXT('"') && !bKey)
+		{
+			return INDEX_NONE;
+		}
+		++Index;
+	}
+	if (Index == Line.Len())
 	{
 		return INDEX_NONE;
 	}
@@ -265,7 +422,30 @@ FString FClaireonPropertyText::CleanLine(const FString& Line)
 	return Line.TrimEnd();
 }
 
-bool FClaireonPropertyText::Apply(UObject* Object, const FString& Line, FString& OutError)
+bool FClaireonPropertyText::Apply(UObject* Object, const FString& Line, FString& OutError, bool bNotify)
+{
+	const FString Path = Line.StartsWith(TEXT("del ")) ? Line.Mid(4).TrimStart() : Line;
+	int32 End = 0;
+	while (End < Path.Len() && !FString(TEXT(".[=+")).Contains(Path.Mid(End, 1)))
+	{
+		++End;
+	}
+	FProperty* Member = ClaireonPropertyUtils::FindMember(Object->GetClass(), Path.Left(End).TrimEnd());
+	const FProperty* Leaf = nullptr;
+	if (!bNotify || !Member)
+	{
+		return Change(Object, Line, Leaf, OutError);
+	}
+	// As the details panel does it, the second call always follows the first one
+	Object->PreEditChange(Member);
+	const bool bOk = Change(Object, Line, Leaf, OutError);
+	FPropertyChangedEvent Event(Leaf ? const_cast<FProperty*>(Leaf) : Member, EPropertyChangeType::ValueSet);
+	Event.SetActiveMemberProperty(Member);
+	Object->PostEditChangeProperty(Event);
+	return bOk;
+}
+
+bool FClaireonPropertyText::Change(UObject* Object, const FString& Line, const FProperty*& OutLeaf, FString& OutError)
 {
 	if (Line.StartsWith(TEXT("del ")))
 	{
@@ -275,6 +455,11 @@ bool FClaireonPropertyText::Apply(UObject* Object, const FString& Line, FString&
 		{
 			OutError = FString::Printf(TEXT("property '%s' needs an index, like 'del Items[2]'"), *Path);
 			return false;
+		}
+		void* Container = nullptr;
+		if (CastField<FMapProperty>(ClaireonPropertyUtils::ResolvePropertyByPath(Object, Path.Left(Open), Container, OutError)))
+		{
+			return ClaireonPropertyUtils::SetMapKey(Object, Path.Left(Open), Path.Mid(Open + 1).LeftChop(1), /*bAdd=*/false, OutError);
 		}
 		return ClaireonPropertyUtils::RemoveArrayElement(Object, Path.Left(Open), FCString::Atoi(*Path.Mid(Open + 1)), OutError);
 	}
@@ -293,6 +478,24 @@ bool FClaireonPropertyText::Apply(UObject* Object, const FString& Line, FString&
 	int32 Open = INDEX_NONE;
 	void* Container = nullptr;
 	FString Ignored;
+	for (int32 Close = 0; Close < Path.Len(); ++Close)
+	{
+		if (Path[Close] != TEXT(']'))
+		{
+			continue;
+		}
+		Path.Left(Close).FindLastChar(TEXT('['), Open);
+		const FProperty* Holder = Open > 0 ? ClaireonPropertyUtils::ResolvePropertyByPath(Object, Path.Left(Open), Container, Ignored) : nullptr;
+		if (Holder && Holder->IsA<FMapProperty>() && !ClaireonPropertyUtils::SetMapKey(Object, Path.Left(Open), Path.Mid(Open + 1, Close - Open - 1), /*bAdd=*/true, OutError))
+		{
+			return false;
+		}
+		const FArrayProperty* Array = Close + 1 < Path.Len() ? CastField<FArrayProperty>(Holder) : nullptr;
+		if (Array && Array->Inner->IsA<FStructProperty>() && FScriptArrayHelper(Array, Array->ContainerPtrToValuePtr<void>(Container)).Num() == FCString::Atoi(*Path.Mid(Open + 1)))
+		{
+			ClaireonPropertyUtils::AddArrayElement(Object, Path.Left(Open), FString(), Ignored);
+		}
+	}
 	if (!bAdd && Path.EndsWith(TEXT("]")) && Path.FindLastChar(TEXT('['), Open))
 	{
 		const FArrayProperty* Array = CastField<FArrayProperty>(ClaireonPropertyUtils::ResolvePropertyByPath(Object, Path.Left(Open), Container, Ignored));
@@ -329,6 +532,7 @@ bool FClaireonPropertyText::Apply(UObject* Object, const FString& Line, FString&
 	}
 	const bool bElement = Path.EndsWith(TEXT("]"));
 	const FProperty* Leaf = bAdd ? ArrayProperty->Inner : Property;
+	OutLeaf = Property;
 
 	const FObjectProperty* ObjectProperty = CastField<FObjectProperty>(Leaf);
 	if (ObjectProperty && Leaf->HasAnyPropertyFlags(CPF_InstancedReference) && Value != TEXT("None"))
@@ -352,9 +556,7 @@ bool FClaireonPropertyText::Apply(UObject* Object, const FString& Line, FString&
 		}
 		if (bElement)
 		{
-			Object->PreEditChange(nullptr);
 			ObjectProperty->SetObjectPropertyValue(ValuePtr, NewObject<UObject>(Owner, Class, NAME_None, RF_Transactional));
-			Object->PostEditChange();
 			return true;
 		}
 		return ClaireonPropertyUtils::SetInstancedSubObject(Object, Class, Path, OutError) != nullptr;
@@ -381,7 +583,6 @@ bool FClaireonPropertyText::Apply(UObject* Object, const FString& Line, FString&
 		const FString Key = FTextInspector::GetKey(Current).Get(FString());
 		const FString Space = TextNamespaceUtil::BuildFullNamespace(FString(), TextNamespaceUtil::EnsurePackageNamespace(Object), true);
 		TextProperty->SetPropertyValue(ValuePtr, FText::AsLocalizable_Advanced(Space, Key.IsEmpty() || Current.IsFromStringTable() ? FGuid::NewGuid().ToString() : Key, Value));
-		Object->PostEditChange();
 		return true;
 	}
 	const FStructProperty* StructProperty = CastField<FStructProperty>(Leaf);
@@ -395,8 +596,12 @@ bool FClaireonPropertyText::Apply(UObject* Object, const FString& Line, FString&
 		{
 			Value = FString::Printf(TEXT("(DefaultValue=%s)"), *Value);
 		}
+		else if (StructProperty->Struct->GetName().StartsWith(TEXT("AIDataProvider")))
+		{
+			Value = FString::Printf(TEXT("(DefaultValue=%s,DataBinding=None)"), *Value);
+		}
 	}
-	return bAdd ? ClaireonPropertyUtils::AddArrayElement(Object, Path, Value, OutError) : ClaireonPropertyUtils::WritePropertyByPath(Object, Path, Value, OutError);
+	return bAdd ? ClaireonPropertyUtils::AddArrayElement(Object, Path, Value, OutError) : ClaireonPropertyUtils::WritePropertyByPath(Object, Path, Value, OutError, /*bNotify=*/false);
 }
 
 FString FClaireonPropertyText::BagTypeText(const FPropertyBagPropertyDesc& Desc)
