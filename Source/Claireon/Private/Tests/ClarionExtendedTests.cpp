@@ -372,7 +372,7 @@ IMPLEMENT_CUSTOM_SIMPLE_AUTOMATION_TEST(FClarionScriptVariablesTest, FClarionExt
 bool FClarionScriptVariablesTest::RunTest(const FString& Parameters)
 {
 	ON_SCOPE_EXIT { Cleanup(); };
-	if (!MakeBlueprint() || !ApplyOk(TEXT("var Health real default_value=100\nvar Shown int instance_editable=true")))
+	if (!MakeBlueprint() || !ApplyOk(TEXT("var Health real default_value=100\nvar Shown int instance_editable=true category=\"My stuff\"")))
 	{
 		return false;
 	}
@@ -383,7 +383,9 @@ bool FClarionScriptVariablesTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("real is a float type"), Health->VarType.PinCategory, UEdGraphSchema_K2::PC_Real);
 		TestTrue(TEXT("Not editable on instances by default"), (Health->PropertyFlags & CPF_DisableEditOnInstance) != 0);
 		TestFalse(TEXT("Editable on instances when asked"), (Shown->PropertyFlags & CPF_DisableEditOnInstance) != 0);
+		TestEqual(TEXT("Category"), Shown->Category.ToString(), FString(TEXT("My stuff")));
 	}
+	TestTrue(TEXT("Refused: unknown option"), Apply(TEXT("var Other int nope=1")).bIsError);
 	return true;
 }
 
@@ -1566,6 +1568,19 @@ bool FClarionMaterialScriptTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("The pasted name stays"), Read().Contains(TEXT("Add #Add_0\n  ConstA = 4\n")));
 	TestFalse(TEXT("Remove the paste"), Run(TEXT("del #Add_0")).bIsError);
 	TestEqual(TEXT("Text after the way back"), Read(), Text);
+
+	const IClaireonTool::FToolResult Boxed = Run(TEXT("Comment as Note\n  Text = \"One\\nTwo\"\n  Nodes = #Tint, #Color, #Extra\nConstant as Extra\nRoughness <- #Extra"));
+	TestFalse(TEXT("Comment box: ") + Boxed.ErrorMessage, Boxed.bIsError);
+	const FString WithBox = Read();
+	TestTrue(TEXT("The box is around its nodes: ") + WithBox, WithBox.Contains(TEXT("Comment #Note\n")) && WithBox.Contains(TEXT("  Nodes = #Tint, #Color, #Extra\n")) && WithBox.Contains(TEXT("One\\nTwo")));
+	TestFalse(TEXT("Run its text"), Run(WithBox).bIsError);
+	TestEqual(TEXT("Text after its own script"), Read(), WithBox);
+	TestFalse(TEXT("Another set of nodes"), Run(TEXT("#Note\n  Nodes = #Extra")).bIsError);
+	TestTrue(TEXT("A smaller box: ") + Read(), Read().Contains(TEXT("  Nodes = #Extra\n")));
+	TestTrue(TEXT("Refused: a link to a comment"), Run(TEXT("BaseColor <- #Note")).bIsError);
+	TestTrue(TEXT("Refused: unknown nodes"), Run(TEXT("#Note\n  Nodes = #Nope")).bIsError);
+	TestFalse(TEXT("Remove the box"), Run(TEXT("del #Note\ndel #Extra")).bIsError);
+	TestEqual(TEXT("Text without the box"), Read(), Text);
 	return true;
 }
 
@@ -1945,6 +1960,30 @@ bool FClarionSequenceScriptTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("Bind an actor: ") + Bound.ErrorMessage, Bound.bIsError);
 	TestTrue(TEXT("Bound actor: ") + Read(), Read().Contains(TEXT("Possessable:PointLight as Sun")) && Read().Contains(TEXT(":") + Light->GetName()) && Read().Contains(TEXT("Possessable:PointLightComponent as LightComponent0")));
 	TestEqual(TEXT("Spawnables after the removal"), Scene->GetSpawnableCount(), 1);
+
+	const IClaireonTool::FToolResult Sorted = Run(TEXT(
+		"Marks = 30: \"Door | open\" | 60 | 90: \"Cut\" fence\n"
+		"#Sun\n"
+		"  Folder = Lights/Key\n"
+		"  ComponentMaterialTrack\n"
+		"    Section\n"
+		"      Keys.Glow = 0: 1 | 30: 2 linear\n"
+		"      Keys.Tint.R = 0: 0.5\n"
+		"      Tint.G = 0.25\n"
+		"FadeTrack\n"
+		"  Folder = Lights\n"));
+	TestFalse(TEXT("Folders, marks, material parameters: ") + Sorted.ErrorMessage, Sorted.bIsError);
+	const FString InFolders = Read();
+	for (const TCHAR* Part : { TEXT("Marks = 30: \"Door | open\" | 60: \"A\" | 90: \"Cut\" fence\n"), TEXT("  Folder = Lights/Key\n"), TEXT("  Folder = Lights\n"), TEXT("Keys.Glow = 0: 1 | 30: 2 linear\n"), TEXT("Keys.Tint.R = 0: 0.5\n"), TEXT("Tint.G = 0.25\n") })
+	{
+		TestTrue(FString::Printf(TEXT("Read: %s in %s"), Part, *InFolders), InFolders.Contains(Part));
+	}
+	TestFalse(TEXT("Run its text"), Run(InFolders).bIsError);
+	TestEqual(TEXT("Text after its own script"), Read(), InFolders);
+	TestEqual(TEXT("Root folders"), Scene->GetNumRootFolders(), 1);
+	TestFalse(TEXT("Out of the folder"), Run(TEXT("Marks = None\n#Sun\n  Folder = None")).bIsError);
+	TestFalse(TEXT("No folder and marks: ") + Read(), Read().Contains(TEXT("Lights/Key")) || Read().Contains(TEXT("Marks")));
+	TestTrue(TEXT("Refused: marks"), Run(TEXT("Marks = door")).bIsError);
 	return true;
 }
 
@@ -2055,6 +2094,20 @@ bool FClarionStateTreeScriptTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Own value of a linked state: ") + WithLink, WithLink.Contains(TEXT("Parameters.Speed:double = 9\n")) && WithLink.Contains(TEXT("Parameters.Speed:double = 4\n")));
 	TestFalse(TEXT("Remove"), Run(TEXT("del #Use\ndel #Shared\ndel Parameters.Spots")).bIsError);
 	TestFalse(TEXT("Removed parts are gone"), Read().Contains(TEXT("Speed")) || Read().Contains(TEXT("Spots")));
+
+	const IClaireonTool::FToolResult Computed = Run(FString::Printf(TEXT("#Rest\n  StateTreeDelayTask as Late\n    Duration <- AddFloat(Left=Parameters.Pause, Right=MultiplyFloat(Left=#%s.Duration, Right=2))"), *Text.Mid(Text.Find(TEXT("Left <- #")) + 9, 4)));
+	TestTrue(TEXT("Property function: ") + Computed.ErrorMessage + Computed.Summary, !Computed.bIsError && Computed.Summary.Contains(TEXT("\ncompiled")));
+	const FString WithFunction = Read();
+	TestTrue(TEXT("The function is read: ") + WithFunction, WithFunction.Contains(TEXT("Duration <- AddFloat(Left=Parameters.Pause, Right=MultiplyFloat(Left=#")) && WithFunction.Contains(TEXT(".Duration, Right=2")));
+	const IClaireonTool::FToolResult ComputedAgain = Run(WithFunction);
+	TestFalse(TEXT("Run its text: ") + ComputedAgain.ErrorMessage, ComputedAgain.bIsError);
+	TestEqual(TEXT("Text after its own script"), Read(), WithFunction);
+	for (const TCHAR* Wrong : { TEXT("Nope(Left=1)"), TEXT("AddFloat(Nope=1)"), TEXT("AddFloat(Left=door)"), TEXT("AddFloat(Left=Parameters.Nope)"), TEXT("AddFloat(Left=#Late.Duration)") })
+	{
+		TestTrue(FString::Printf(TEXT("Refused: %s"), Wrong), Run(FString(TEXT("#Rest\n  StateTreeDelayTask at 0\n    Duration <- ")) + Wrong).bIsError);
+	}
+	TestTrue(TEXT("Refused: not an output"), Run(TEXT("#Rest\n  StateTreeDelayTask\n    Duration -> Parameters.Pause")).bIsError);
+	TestEqual(TEXT("Text after mistakes"), Read(), WithFunction);
 	return true;
 }
 

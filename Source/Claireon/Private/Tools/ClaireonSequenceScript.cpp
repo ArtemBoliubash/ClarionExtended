@@ -33,6 +33,7 @@
 #include "MovieSceneBindingReferences.h"
 #include "MovieSceneDirectorBlueprintUtils.h"
 #include "MovieSceneEventUtils.h"
+#include "MovieSceneFolder.h"
 #include "MovieSceneNameableTrack.h"
 #include "MovieSceneObjectBindingID.h"
 #include "MovieScenePossessable.h"
@@ -44,6 +45,7 @@
 #include "MovieSceneTrack.h"
 #include "Sections/MovieSceneActorReferenceSection.h"
 #include "Sections/MovieSceneAudioSection.h"
+#include "Sections/MovieSceneComponentMaterialParameterSection.h"
 #include "Sections/MovieSceneEventSectionBase.h"
 #include "Sections/MovieSceneParameterSection.h"
 #include "Sound/SoundBase.h"
@@ -405,6 +407,7 @@ FString FClaireonSequenceScript::Write(int32 MaxKeys) const
 	}
 	const FFrameRate Rate = Scene->GetDisplayRate();
 	FString Out = FString::Printf(TEXT("DisplayRate = %d%s\nPlayback = %s\n"), Rate.Numerator, Rate.Denominator == 1 ? TEXT("") : *FString::Printf(TEXT("/%d"), Rate.Denominator), *RangeText(Scene->GetPlaybackRange()));
+	Out += Scene->GetMarkedFrames().IsEmpty() ? FString() : FString::Printf(TEXT("Marks = %s\n"), *MarksText());
 	for (const FPlace& Place : Places)
 	{
 		const FGuid Parent = Place.IsBinding() ? ParentOf(Place.Binding) : FGuid();
@@ -440,6 +443,8 @@ void FClaireonSequenceScript::WriteBinding(const FGuid& Binding, const FString& 
 	{
 		Out += FString::Printf(TEXT("%s%s = %s\n"), *Deeper, WidgetBlueprint ? TEXT("Widget") : ParentOf(Binding).IsValid() ? TEXT("Component") : TEXT("Actor"), *Bound);
 	}
+	const FString Folder = FolderText(Place);
+	Out += Folder.IsEmpty() ? FString() : FString::Printf(TEXT("%sFolder = %s\n"), *Deeper, *Folder);
 	if (const UObject* Template = TemplateOf(Binding))
 	{
 		Out += FClaireonPropertyText::Write(Template, Deeper + TEXT("Template."), { TEXT("ActorLabel") });
@@ -458,6 +463,130 @@ void FClaireonSequenceScript::WriteBinding(const FGuid& Binding, const FString& 
 			WriteBinding(Child.GetObjectGuid(), Deeper, Out);
 		}
 	}
+}
+
+FString FClaireonSequenceScript::FolderText(const FPlace& Place) const
+{
+	for (UMovieSceneFolder* Root : Scene->GetRootFolders())
+	{
+		UMovieSceneFolder* Folder = !Root ? nullptr : Place.IsBinding() ? Root->FindFolderContaining(Place.Binding) : Root->FindFolderContaining(Place.Track);
+		if (Folder)
+		{
+			TArray<FName> Path;
+			UMovieSceneFolder::CalculateFolderPath(Folder, Scene->GetRootFolders(), Path);
+			return FString::JoinBy(Path, TEXT("/"), [](const FName& Each) { return Each.ToString(); });
+		}
+	}
+	return FString();
+}
+
+bool FClaireonSequenceScript::SetFolder(const FPlace& Place, const FString& Path, FString& OutError)
+{
+	if (Path == FolderText(Place))
+	{
+		return true;
+	}
+	if (Place.IsBinding() ? ParentOf(Place.Binding).IsValid() : Place.Binding.IsValid())
+	{
+		OutError = TEXT("value Folder is for a binding or a track that is not under another one");
+		return false;
+	}
+	for (UMovieSceneFolder* Root : Scene->GetRootFolders())
+	{
+		UMovieSceneFolder* Old = !Root ? nullptr : Place.IsBinding() ? Root->FindFolderContaining(Place.Binding) : Root->FindFolderContaining(Place.Track);
+		if (Old)
+		{
+			Old->Modify();
+			if (Place.IsBinding())
+			{
+				Old->RemoveChildObjectBinding(Place.Binding);
+			}
+			else
+			{
+				Old->RemoveChildTrack(Place.Track);
+			}
+			break;
+		}
+	}
+	TArray<FString> Parts;
+	Path.ParseIntoArray(Parts, TEXT("/"));
+	UMovieSceneFolder* Folder = nullptr;
+	for (const FString& Part : Path == TEXT("None") ? TArray<FString>() : Parts)
+	{
+		const TArrayView<UMovieSceneFolder* const> Known = Folder ? Folder->GetChildFolders() : Scene->GetRootFolders();
+		UMovieSceneFolder* const* Found = Known.FindByPredicate([&Part](const UMovieSceneFolder* Each) { return Each && Each->GetFolderName() == *Part; });
+		UMovieSceneFolder* Next = Found ? *Found : NewObject<UMovieSceneFolder>(Scene, NAME_None, RF_Transactional);
+		if (!Found)
+		{
+			Next->SetFolderName(*Part);
+			if (Folder)
+			{
+				Folder->Modify();
+				Folder->AddChildFolder(Next);
+			}
+			else
+			{
+				Scene->AddRootFolder(Next);
+			}
+		}
+		Folder = Next;
+	}
+	if (Folder)
+	{
+		Folder->Modify();
+		if (Place.IsBinding())
+		{
+			Folder->AddChildObjectBinding(Place.Binding);
+		}
+		else
+		{
+			Folder->AddChildTrack(Place.Track);
+		}
+	}
+	return true;
+}
+
+FString FClaireonSequenceScript::MarksText() const
+{
+	return FString::JoinBy(Scene->GetMarkedFrames(), TEXT(" | "), [this](const FMovieSceneMarkedFrame& Mark)
+	{
+		return FrameText(Mark.FrameNumber) + (Mark.Label.IsEmpty() ? FString() : TEXT(": ") + Quote(Mark.Label)) + (Mark.bIsDeterminismFence ? TEXT(" fence") : TEXT(""));
+	});
+}
+
+bool FClaireonSequenceScript::SetMarks(const FString& Text, FString& OutError)
+{
+	if (Text == MarksText())
+	{
+		return true;
+	}
+	// A mark that stays at its frame keeps the color and the comment
+	const TArray<FMovieSceneMarkedFrame> Old = Scene->GetMarkedFrames();
+	TArray<FMovieSceneMarkedFrame> Marks;
+	for (FString Part : SplitOutside(Text == TEXT("None") ? FString() : Text, TEXT('|')))
+	{
+		const bool bFence = Part.RemoveFromEnd(TEXT(" fence"));
+		FString Frame = Part;
+		FString Label;
+		Part.Split(TEXT(":"), &Frame, &Label);
+		FFrameNumber Number;
+		if (!ParseFrame(Frame, Number, OutError))
+		{
+			OutError += TEXT(". Marks are '30: \"Door\" | 60'");
+			return false;
+		}
+		const FMovieSceneMarkedFrame* Same = Old.FindByPredicate([Number](const FMovieSceneMarkedFrame& Each) { return Each.FrameNumber == Number; });
+		FMovieSceneMarkedFrame& Mark = Marks.Add_GetRef(Same ? *Same : FMovieSceneMarkedFrame(Number));
+		Mark.Label = Unquote(Label.TrimStartAndEnd());
+		Mark.bIsDeterminismFence = bFence;
+	}
+	Scene->DeleteMarkedFrames();
+	for (const FMovieSceneMarkedFrame& Mark : Marks)
+	{
+		Scene->AddMarkedFrame(Mark);
+	}
+	Scene->SortMarkedFrames();
+	return true;
 }
 
 FString FClaireonSequenceScript::BoundText(const FGuid& Binding) const
@@ -525,6 +654,8 @@ void FClaireonSequenceScript::WriteTrack(const FPlace& Place, const FString& Ind
 	{
 		Out += FString::Printf(TEXT("%sDisplayName = \"%s\"\n"), *Deeper, *Shown);
 	}
+	const FString Folder = FolderText(Place);
+	Out += Folder.IsEmpty() ? FString() : FString::Printf(TEXT("%sFolder = %s\n"), *Deeper, *Folder);
 	if (Track->IsEvalDisabled(false))
 	{
 		Out += Deeper + TEXT("Disabled = True\n");
@@ -636,6 +767,7 @@ void FClaireonSequenceScript::WriteSection(const FPlace& Place, const FString& I
 TArray<FClaireonSequenceScript::FChannel> FClaireonSequenceScript::Channels(UMovieSceneSection* Section)
 {
 	TArray<FChannel> Out;
+	const UMovieSceneComponentMaterialParameterSection* Material = Cast<UMovieSceneComponentMaterialParameterSection>(Section);
 	for (const FMovieSceneChannelEntry& Entry : Section->GetChannelProxy().GetAllEntries())
 	{
 		UScriptStruct* Struct = FindFirstObjectSafe<UScriptStruct>(*Entry.GetChannelTypeName().ToString());
@@ -651,6 +783,11 @@ TArray<FClaireonSequenceScript::FChannel> FClaireonSequenceScript::Channels(UMov
 				{
 					Name.LeftInline(Type);
 					Name.RemoveFromEnd(TEXT("struct "));
+				}
+				// The engine calls the red of 'Tint' 'TintR', behind all the numbers
+				if (Material && Index >= Material->ScalarParameterInfosAndCurves.Num())
+				{
+					Name.InsertAt(Name.Len() - 1, TEXT("."));
 				}
 				Out.Add({ Entry.GetChannels()[Index], Struct, Name });
 			}
@@ -1215,7 +1352,11 @@ bool FClaireonSequenceScript::RunRootValue(const FString& Name, const FString& V
 		Scene->SetDisplayRate(Rate);
 		return true;
 	}
-	OutError = FString::Printf(TEXT("property '%s' is not one of the sequence: Playback, DisplayRate"), *Name);
+	if (Name.Equals(TEXT("Marks"), ESearchCase::IgnoreCase))
+	{
+		return SetMarks(Value, OutError);
+	}
+	OutError = FString::Printf(TEXT("property '%s' is not one of the sequence: Playback, DisplayRate, Marks"), *Name);
 	return false;
 }
 
@@ -1225,6 +1366,10 @@ bool FClaireonSequenceScript::RunBindingValue(const FPlace& Place, const FString
 	{
 		Scene->SetObjectDisplayName(Place.Binding, FText::FromString(Value.TrimQuotes()));
 		return true;
+	}
+	if (Name.Equals(TEXT("Folder"), ESearchCase::IgnoreCase))
+	{
+		return SetFolder(Place, Value.TrimQuotes(), OutError);
 	}
 	if (WidgetBlueprint && Name.Equals(TEXT("Widget"), ESearchCase::IgnoreCase))
 	{
@@ -1248,7 +1393,7 @@ bool FClaireonSequenceScript::RunBindingValue(const FPlace& Place, const FString
 		}
 		return FClaireonPropertyText::Apply(Template, Line.StartsWith(TEXT("del ")) ? TEXT("del ") + Name.Mid(9) : Line.Mid(9), OutError);
 	}
-	OutError = FString::Printf(TEXT("property '%s' is not one of a %s"), *Name, Template ? TEXT("spawnable: Name, Template.<property>") : WidgetBlueprint ? TEXT("binding: Name, Widget") : TEXT("possessable: Name, Actor, Component"));
+	OutError = FString::Printf(TEXT("property '%s' is not one of a %s"), *Name, Template ? TEXT("spawnable: Name, Folder, Template.<property>") : WidgetBlueprint ? TEXT("binding: Name, Folder, Widget") : TEXT("possessable: Name, Folder, Actor, Component"));
 	return false;
 }
 
@@ -1403,6 +1548,10 @@ bool FClaireonSequenceScript::RunTrackValue(const FPlace& Place, const FString& 
 	{
 		Nameable->SetDisplayName(FText::FromString(Value.TrimQuotes()));
 		return true;
+	}
+	if (Name.Equals(TEXT("Folder"), ESearchCase::IgnoreCase))
+	{
+		return SetFolder(Place, Value.TrimQuotes(), OutError);
 	}
 	if (Name.Equals(TEXT("Disabled"), ESearchCase::IgnoreCase))
 	{
@@ -1611,7 +1760,8 @@ bool FClaireonSequenceScript::RunSectionValue(const FPlace& Place, const FString
 bool FClaireonSequenceScript::AddParameter(UMovieSceneSection* Section, const FString& Channel)
 {
 	UMovieSceneParameterSection* Parameters = Cast<UMovieSceneParameterSection>(Section);
-	if (!Parameters || Channel.IsEmpty())
+	UMovieSceneComponentMaterialParameterSection* Material = Cast<UMovieSceneComponentMaterialParameterSection>(Section);
+	if ((!Parameters && !Material) || Channel.IsEmpty())
 	{
 		return false;
 	}
@@ -1624,11 +1774,28 @@ bool FClaireonSequenceScript::AddParameter(UMovieSceneSection* Section, const FS
 	FString Part;
 	Channel.Split(TEXT("."), &Name, &Part, ESearchCase::CaseSensitive, ESearchDir::FromEnd);
 	const FFrameNumber Frame = Section->HasStartFrame() ? Section->GetInclusiveStartFrame() : FFrameNumber(0);
-	if (Part.IsEmpty())
+	const bool bColor = Part == TEXT("R") || Part == TEXT("G") || Part == TEXT("B") || Part == TEXT("A");
+	if (Material)
+	{
+		// Parameters of layers have a longer path, they come from the editor
+		if ((!Part.IsEmpty() && !bColor) || Name.Contains(TEXT(".")))
+		{
+			return false;
+		}
+		if (bColor)
+		{
+			Material->AddColorParameterKey(FMaterialParameterInfo(*Name), Frame, FLinearColor::Black, FString(), FString());
+		}
+		else
+		{
+			Material->AddScalarParameterKey(FMaterialParameterInfo(*Name), Frame, 0.0f, FString(), FString());
+		}
+	}
+	else if (Part.IsEmpty())
 	{
 		Parameters->AddScalarParameterKey(*Name, Frame, 0.0f);
 	}
-	else if (Part == TEXT("R") || Part == TEXT("G") || Part == TEXT("B") || Part == TEXT("A"))
+	else if (bColor)
 	{
 		Parameters->AddColorParameterKey(*Name, Frame, FLinearColor::Black);
 	}

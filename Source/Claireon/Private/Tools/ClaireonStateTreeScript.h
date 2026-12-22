@@ -10,6 +10,8 @@ class UScriptStruct;
 class UStateTree;
 class UStateTreeEditorData;
 class UStateTreeState;
+struct FPropertyBindingPath;
+struct FStateTreePropertyPathBinding;
 struct FInstancedPropertyBag;
 struct FPropertyBagPropertyDesc;
 struct FPropertyBindingPath;
@@ -72,6 +74,8 @@ private:
 	FString LinkText(const FStateTreeStateLink& Link) const;
 	/** '#id', '#id.Node', '#id.Parameters', '#id.Event', 'Parameters' or the name of context data */
 	FString StructText(const FGuid& StructId) const;
+	/** '#id.Property' or 'AddFloat(Left=#id.Property,Right=2)', empty when the function has no text */
+	FString SourceText(const FStateTreePropertyPathBinding& Binding) const;
 	/** 'State', 'Transition' or the class of the node */
 	static FString KindText(const FPlace& Place);
 
@@ -80,6 +84,12 @@ private:
 	bool RunParameter(UObject* Owner, FInstancedPropertyBag& Bag, const FString& BagPath, const FString& Line, FString& OutError);
 	bool RunStateLink(const FLater& Link, FString& OutError);
 	bool RunBinding(const FLater& Link, FString& OutError);
+	/** Binds a property to a source, None or a property function. ScopeId is the node whose reachable sources count */
+	bool Bind(const FGuid& ScopeId, const FGuid& TargetId, const FString& Target, const FString& Source, bool bOutput, FString& OutError);
+	bool BindFunction(const FGuid& ScopeId, const FPropertyBindingPath& TargetPath, const FProperty* TargetProperty, const FString& Source, FString& OutError);
+	bool ResolvePath(const FGuid& Id, const FString& Path, FPropertyBindingPath& OutPath, const FProperty*& OutProperty, FString& OutError) const;
+	/** 'AddFloat' of StateTreeAddFloatPropertyFunction */
+	static FString FunctionName(const UScriptStruct* Struct);
 	bool Remove(const FString& Text, FString& OutError);
 	bool MakeNode(const FString& Class, UObject* Outer, FStateTreeEditorNode& OutNode, FString& OutError) const;
 	/** Puts a node into the list of its kind, global when Above is null */

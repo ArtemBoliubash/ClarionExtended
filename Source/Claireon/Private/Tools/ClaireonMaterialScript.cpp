@@ -19,6 +19,7 @@
 #include "Materials/MaterialExpressionTextureBase.h"
 #include "Materials/MaterialExpressionTransformPosition.h"
 #include "Materials/MaterialFunction.h"
+#include "Misc/ScopeExit.h"
 #include "UObject/UObjectHash.h"
 
 FClaireonMaterialScript::FClaireonMaterialScript(UObject* Asset)
@@ -69,7 +70,55 @@ UMaterialExpression* FClaireonMaterialScript::Find(const FString& Name) const
 			return Expression;
 		}
 	}
+	for (UMaterialExpressionComment* Comment : Collection().EditorComments)
+	{
+		if (Comment && (Id(Comment) == Name || Comment->GetName() == Name))
+		{
+			return Comment;
+		}
+	}
 	return nullptr;
+}
+
+TArray<UMaterialExpression*> FClaireonMaterialScript::NodesIn(const UMaterialExpressionComment* Comment) const
+{
+	const FIntPoint At(Comment->MaterialExpressionEditorX, Comment->MaterialExpressionEditorY);
+	const FIntRect Box(At, At + FIntPoint(Comment->SizeX, Comment->SizeY));
+	TArray<UMaterialExpression*> Out;
+	for (UMaterialExpression* Expression : Collection().Expressions)
+	{
+		if (Expression && Box.Contains(FIntPoint(Expression->MaterialExpressionEditorX, Expression->MaterialExpressionEditorY)))
+		{
+			Out.Add(Expression);
+		}
+	}
+	return Out;
+}
+
+bool FClaireonMaterialScript::SetNodes(UMaterialExpressionComment* Comment, const FString& Names, FString& OutError)
+{
+	TArray<FString> Parts;
+	Names.ParseIntoArray(Parts, TEXT(","));
+	TArray<UMaterialExpression*> Nodes;
+	for (FString Part : Parts)
+	{
+		Part.TrimStartAndEndInline();
+		Part.RemoveFromStart(TEXT("#"));
+		UMaterialExpression* Node = Find(Part);
+		if (!Node || Node->IsA<UMaterialExpressionComment>())
+		{
+			OutError = FString::Printf(TEXT("node reference '#%s' not found, 'Nodes' takes expressions of the graph"), *Part);
+			return false;
+		}
+		Nodes.AddUnique(Node);
+	}
+	TArray<UMaterialExpression*> Old = NodesIn(Comment);
+	const bool bSame = Old.Num() == Nodes.Num() && !Old.ContainsByPredicate([&Nodes](UMaterialExpression* Each) { return !Nodes.Contains(Each); });
+	if (!bSame && !Nodes.IsEmpty())
+	{
+		Boxes.Add(Comment, Nodes);
+	}
+	return true;
 }
 
 TArray<FClaireonMaterialScript::FInputPin> FClaireonMaterialScript::Inputs(UMaterialExpression* Expression) const
@@ -182,16 +231,9 @@ FString FClaireonMaterialScript::Write() const
 		{
 			continue;
 		}
-		const FIntRect Box(Comment->MaterialExpressionEditorX, Comment->MaterialExpressionEditorY, Comment->MaterialExpressionEditorX + Comment->SizeX, Comment->MaterialExpressionEditorY + Comment->SizeY);
-		TArray<FString> Inside;
-		for (const UMaterialExpression* Expression : Order)
-		{
-			if (Box.Contains(FIntPoint(Expression->MaterialExpressionEditorX, Expression->MaterialExpressionEditorY)))
-			{
-				Inside.Add(TEXT("#") + Id(Expression));
-			}
-		}
-		Out += FString::Printf(TEXT("# comment '%s': %s\n"), *Comment->Text.Replace(TEXT("\r"), TEXT("")).Replace(TEXT("\n"), TEXT(" ")), *FString::Join(Inside, TEXT(", ")));
+		Out += FString::Printf(TEXT("Comment #%s\n"), *Id(Comment)) + Values(Comment, TEXT("  "));
+		const TArray<UMaterialExpression*> Inside = NodesIn(Comment);
+		Out += Inside.IsEmpty() ? FString() : FString::Printf(TEXT("  Nodes = %s\n"), *FString::JoinBy(Inside, TEXT(", "), [](const UMaterialExpression* Expression) { return TEXT("#") + Id(Expression); }));
 	}
 	return Out;
 }
@@ -316,6 +358,16 @@ bool FClaireonMaterialScript::Run(const FString& Script, FString& OutError)
 			return false;
 		}
 	}
+	for (int32 Index = 0; bOk && Index < NodeLines.Num(); ++Index)
+	{
+		UMaterialExpressionComment* Comment = CastChecked<UMaterialExpressionComment>(NodeLines[Index].Target);
+		FString Error;
+		if (Collection().EditorComments.Contains(Comment) && !SetNodes(Comment, NodeLines[Index].Source, Error))
+		{
+			OutError = FString::Printf(TEXT("script line 'Nodes = %s': %s"), *NodeLines[Index].Source, *Error);
+			return false;
+		}
+	}
 	return bOk;
 }
 
@@ -349,11 +401,18 @@ bool FClaireonMaterialScript::RunNode(const FClaireonTreeText::FNodeLine& Line, 
 	}
 	if (Class->IsChildOf<UMaterialExpressionComment>())
 	{
-		OutError = TEXT("comment boxes cannot be made here");
-		return false;
+		UMaterialExpressionComment* Comment = NewObject<UMaterialExpressionComment>(Owner, NAME_None, RF_Transactional);
+		Comment->SizeX = 400;
+		Comment->SizeY = 100;
+		Collection().AddComment(Comment);
+		NewComments.Add(Comment);
+		OutExpression = Comment;
 	}
-
-	OutExpression = UMaterialEditingLibrary::CreateMaterialExpressionEx(Material, Function, Class);
+	else
+	{
+		OutExpression = UMaterialEditingLibrary::CreateMaterialExpressionEx(Material, Function, Class);
+		NewExpressions.Add(OutExpression);
+	}
 	OutExpression->Function = Function;
 	// The text shows what differs from the class, so a new one starts from there
 	if (UMaterialExpressionComponentMask* Mask = Cast<UMaterialExpressionComponentMask>(OutExpression))
@@ -371,7 +430,6 @@ bool FClaireonMaterialScript::RunNode(const FClaireonTreeText::FNodeLine& Line, 
 		Transform->TransformSourceType = GetDefault<UMaterialExpressionTransformPosition>()->TransformSourceType;
 		Transform->TransformType = GetDefault<UMaterialExpressionTransformPosition>()->TransformType;
 	}
-	NewExpressions.Add(OutExpression);
 	if (!Name.IsEmpty())
 	{
 		// 'Multiply_3' gets the name the engine gives, so it reads back the same
@@ -412,6 +470,13 @@ bool FClaireonMaterialScript::RunValue(UMaterialExpression* Expression, const FS
 	if (!Expression)
 	{
 		return SetAssetValue(Line, OutError);
+	}
+	if (Expression->IsA<UMaterialExpressionComment>() && Line.StartsWith(TEXT("Nodes")) && Line.Split(TEXT("="), &Link.Input, &Link.Source))
+	{
+		Link.Target = Expression;
+		Link.Source.TrimStartAndEndInline();
+		NodeLines.Add(Link);
+		return true;
 	}
 	Expression->SetFlags(RF_Transactional);
 	Expression->Modify();
@@ -586,7 +651,7 @@ bool FClaireonMaterialScript::RunLink(const FLink& Link, FString& OutError)
 		Link.Source.Split(TEXT("."), &Name, &Pin);
 		Name.RemoveFromStart(TEXT("#"));
 		Source = Find(Name);
-		if (!Source)
+		if (!Source || Source->IsA<UMaterialExpressionComment>())
 		{
 			OutError = FString::Printf(TEXT("node reference '#%s' not found, material_get_text shows the names"), *Name);
 			return false;
@@ -684,6 +749,13 @@ bool FClaireonMaterialScript::Remove(const FString& Name, FString& OutError)
 		OutError = FString::Printf(TEXT("node reference '#%s' not found, material_get_text shows the names"), *Name);
 		return false;
 	}
+	if (UMaterialExpressionComment* Comment = Cast<UMaterialExpressionComment>(Expression))
+	{
+		Collection().RemoveComment(Comment);
+		NewComments.Remove(Comment);
+		++Removed;
+		return true;
+	}
 	TArray<UMaterialExpression*> All = { nullptr };
 	All.Append(Collection().Expressions);
 	for (UMaterialExpression* Other : All)
@@ -731,6 +803,47 @@ FIntPoint FClaireonMaterialScript::Size(UMaterialExpression* Expression)
 
 void FClaireonMaterialScript::PlaceNew()
 {
+	// A box follows its expressions when they make room
+	TMap<UMaterialExpression*, FIntPoint> Before;
+	TMap<UMaterialExpressionComment*, TArray<UMaterialExpression*>> Groups = Boxes;
+	for (UMaterialExpressionComment* Comment : Collection().EditorComments)
+	{
+		if (Comment && !Boxes.Contains(Comment))
+		{
+			Groups.Add(Comment, NodesIn(Comment));
+		}
+	}
+	for (UMaterialExpression* Expression : Collection().Expressions)
+	{
+		if (Expression)
+		{
+			Before.Add(Expression, FIntPoint(Expression->MaterialExpressionEditorX, Expression->MaterialExpressionEditorY));
+		}
+	}
+	ON_SCOPE_EXIT
+	{
+		for (const TPair<UMaterialExpressionComment*, TArray<UMaterialExpression*>>& Group : Groups)
+		{
+			const bool bMoved = Group.Value.ContainsByPredicate([&Before](const UMaterialExpression* Each) { return Before.FindRef(Each) != FIntPoint(Each->MaterialExpressionEditorX, Each->MaterialExpressionEditorY); });
+			if (Group.Value.IsEmpty() || (!bMoved && !Boxes.Contains(Group.Key)))
+			{
+				continue;
+			}
+			FIntRect Box(MAX_int32, MAX_int32, MIN_int32, MIN_int32);
+			for (UMaterialExpression* Each : Group.Value)
+			{
+				const FIntPoint At(Each->MaterialExpressionEditorX, Each->MaterialExpressionEditorY);
+				Box.Include(At);
+				Box.Include(At + Size(Each));
+			}
+			Group.Key->SetFlags(RF_Transactional);
+			Group.Key->Modify();
+			Group.Key->MaterialExpressionEditorX = Box.Min.X - 30;
+			Group.Key->MaterialExpressionEditorY = Box.Min.Y - 30 - Group.Key->FontSize * 2;
+			Group.Key->SizeX = Box.Width() + 60;
+			Group.Key->SizeY = Box.Height() + 60 + Group.Key->FontSize * 2;
+		}
+	};
 	if (NewExpressions.IsEmpty())
 	{
 		return;
@@ -868,6 +981,10 @@ FString FClaireonMaterialScript::Report() const
 	if (!NewExpressions.IsEmpty())
 	{
 		Out += TEXT("\nnew: ") + FString::JoinBy(NewExpressions, TEXT(", "), [](const UMaterialExpression* Expression) { return Id(Expression); });
+	}
+	if (!NewComments.IsEmpty())
+	{
+		Out += TEXT("\nnew comments: ") + FString::JoinBy(NewComments, TEXT(", "), [](const UMaterialExpression* Comment) { return Id(Comment); });
 	}
 	return Out;
 }

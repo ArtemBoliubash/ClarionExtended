@@ -8,6 +8,7 @@
 
 class UMaterial;
 class UMaterialExpression;
+class UMaterialExpressionComment;
 class UMaterialExpressionNamedRerouteUsage;
 class UMaterialFunction;
 struct FExpressionInput;
@@ -53,6 +54,9 @@ private:
 	bool RunValue(UMaterialExpression* Expression, const FString& Line, FString& OutError);
 	bool RunLink(const FLink& Link, FString& OutError);
 	bool Remove(const FString& Id, FString& OutError);
+	/** 'Nodes = #Tint, #Color' of a comment box */
+	bool SetNodes(UMaterialExpressionComment* Comment, const FString& Names, FString& OutError);
+	TArray<UMaterialExpression*> NodesIn(const UMaterialExpressionComment* Comment) const;
 	/** 'Attributes = BaseColor, Normal' of the nodes that get or set material attributes */
 	bool SetAttributes(UMaterialExpression* Expression, const FString& Line, FString& OutError);
 	static TArray<FGuid>* AttributesOf(UMaterialExpression* Expression);
@@ -73,6 +77,11 @@ private:
 	UMaterial* Material = nullptr;
 	UMaterialFunction* Function = nullptr;
 	TArray<UMaterialExpression*> NewExpressions;
+	TArray<UMaterialExpressionComment*> NewComments;
+	/** Comment boxes that get a new size around these expressions */
+	TMap<UMaterialExpressionComment*, TArray<UMaterialExpression*>> Boxes;
+	/** 'Nodes' lines, they can name expressions of a later line */
+	TArray<FLink> NodeLines;
 	TArray<FLink> Links;
 	int32 ValuesSet = 0;
 	int32 LinksMade = 0;

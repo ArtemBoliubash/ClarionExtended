@@ -2032,6 +2032,16 @@ bool ClaireonTool_ApplyBlueprintDelta::ParseScript(const FString& Script, const 
 			{
 				return false;
 			}
+			for (const auto& Option : Spec->Values)
+			{
+				const TArray<FString> Known = { TEXT("variable_name"), TEXT("variable_type"), TEXT("default_value"), TEXT("container_type"), TEXT("category"), TEXT("tooltip"), TEXT("display_name"),
+					TEXT("instance_editable"), TEXT("blueprint_read_only"), TEXT("save_game"), TEXT("replication"), TEXT("rep_notify_func"), TEXT("replication_condition") };
+				if (!Known.Contains(FString(Option.Key)))
+				{
+					OutError = FString::Printf(TEXT("%s: unknown option '%s' of a variable. Options: %s"), *Where, *FString(Option.Key), *FString::Join(MakeArrayView(Known).RightChop(2), TEXT(", ")));
+					return false;
+				}
+			}
 			Variables.Add(MakeShared<FJsonValueObject>(Spec));
 			continue;
 		}

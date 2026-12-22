@@ -117,6 +117,12 @@ private:
 	/** Writes changed channel data back, so its key handles are made anew */
 	static void Store(const FChannel& Channel, UMovieSceneSection* Section, const void* From);
 	/** Makes the channels of a new parameter, 'Tint.R' is a color, 'Offset.X' a vector */
+	/** 'Lights/Key' of the folder that shows a binding or a track, empty without one */
+	FString FolderText(const FPlace& Place) const;
+	bool SetFolder(const FPlace& Place, const FString& Path, FString& OutError);
+	/** '30: "Door" | 60: "Cut" fence' */
+	FString MarksText() const;
+	bool SetMarks(const FString& Text, FString& OutError);
 	bool AddParameter(UMovieSceneSection* Section, const FString& Channel);
 	bool Bind(const FGuid& Binding, const FString& Actors, FString& OutError);
 	bool BindComponent(const FGuid& Binding, const FString& Name, FString& OutError);

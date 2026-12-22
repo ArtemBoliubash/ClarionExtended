@@ -274,7 +274,7 @@ Parameters.Pause:float = 2.5
 - Not indented: parameters of the tree, global tasks, evaluators and `Schema.Name = value`.
 - `#Idle` finds a state by name, `#Chase at 0` moves it, `#Idle as Rest` renames it.
 - `compile=True` lists the messages of the State Tree compiler.
-- Property functions and output bindings are kept and shown as comments, the script does not make them.
+- Property functions are written as calls: `Duration <- AddFloat(Left=#Wait.Duration, Right=2)`, one inside of another too. `Speed -> Parameters.Name` sends an output into a parameter.
 
 ### Level Sequences
 
@@ -309,6 +309,7 @@ EventTrack
 - `0..20: 5` is a key on every frame, baked animation gets short this way. A channel with more than `max_keys` keys is only counted.
 - `Actor = Label` binds an actor of the open level, a component is found by its name in the actor above. `Template.X = value` changes the object of a spawnable.
 - An event with pins takes values, `30: OpenDoor(Speed=2)`. One that does not exist is made in the director Blueprint without pins and named in the reply. `bp_get_graph` and `bp_apply_delta` open that Blueprint at the path of the sequence.
+- `Folder = Lights/Key` under a binding or a track sorts it into a folder, `Marks = 30: "Door" | 60: "Cut" fence` sets the marked frames. A new channel of a material track is made by its keys: `Keys.Glow = `, `Keys.Tint.R = `.
 - The script runs on a copy first, a mistake leaves the sequence as it was. An open Sequencer shows the changes at once.
 - Five real sequences take 27,777 characters with all keys up to 40 per channel, `level_sequence_inspect` 55,683.
 
@@ -443,6 +444,7 @@ VectorParameter as Color
 - `Input <- #id.Output` connects, `Input <- None` cuts. The order of the expressions is free.
 - Lines that are not indented belong to the material: its outputs and its properties.
 - New expressions get a free place left of what they feed, the rest of the graph stays where it is.
+- `Comment as Note` with `Text = "..."` and `Nodes = #Tint, #Color` makes a comment box around these expressions. It follows them when they make room.
 - The material is compiled once at the end, `compile=True` waits for it and lists the errors.
 
 ### Data Assets

@@ -20,6 +20,7 @@
 #include "StateTreeEditorData.h"
 #include "StateTreeEditorNode.h"
 #include "StateTreeEvaluatorBase.h"
+#include "StateTreePropertyFunctionBase.h"
 #include "StateTreeSchema.h"
 #include "StateTreeState.h"
 #include "StateTreeTaskBase.h"
@@ -373,7 +374,6 @@ void FClaireonStateTreeScript::WriteBindings(const FPlace& Place, const FString&
 	for (const FStateTreePropertyPathBinding& Binding : Data->EditorBindings.GetBindings())
 	{
 		const FPropertyBindingPath& Target = Binding.GetTargetPath();
-		const FPropertyBindingPath& Source = Binding.GetSourcePath();
 		FString Prefix;
 		if (Place.Node && Target.GetStructID() == Place.Node->GetNodeID())
 		{
@@ -387,15 +387,63 @@ void FClaireonStateTreeScript::WriteBindings(const FPlace& Place, const FString&
 		{
 			continue;
 		}
-		if (Binding.GetPropertyFunctionNode().IsValid())
-		{
-			Out += FString::Printf(TEXT("%s# %s%s takes the result of a property function\n"), *Indent, *Prefix, *Target.ToString());
-			continue;
-		}
-		const FString SourcePath = Source.ToString();
-		const FString Arrow = Binding.IsOutputBinding() ? TEXT("# output binding ") : TEXT("");
-		Out += FString::Printf(TEXT("%s%s%s%s <- %s%s\n"), *Indent, *Arrow, *Prefix, *Target.ToString(), *StructText(Source.GetStructID()), SourcePath.IsEmpty() ? TEXT("") : *(TEXT(".") + SourcePath));
+		const FString Text = SourceText(Binding);
+		Out += Text.IsEmpty() ? FString::Printf(TEXT("%s# %s%s takes the result of a property function\n"), *Indent, *Prefix, *Target.ToString())
+			: FString::Printf(TEXT("%s%s%s %s %s\n"), *Indent, *Prefix, *Target.ToString(), Binding.IsOutputBinding() ? TEXT("->") : TEXT("<-"), *Text);
 	}
+}
+
+FString FClaireonStateTreeScript::FunctionName(const UScriptStruct* Struct)
+{
+	FString Name = Struct->GetName();
+	Name.RemoveFromStart(TEXT("StateTree"));
+	Name.RemoveFromEnd(TEXT("PropertyFunction"));
+	return Name;
+}
+
+FString FClaireonStateTreeScript::SourceText(const FStateTreePropertyPathBinding& Binding) const
+{
+	const FPropertyBindingPath& Source = Binding.GetSourcePath();
+	const FStateTreeEditorNode* Function = Binding.GetPropertyFunctionNode().GetPtr<const FStateTreeEditorNode>();
+	if (!Function)
+	{
+		const FString Path = Source.ToString();
+		return StructText(Source.GetStructID()) + (Path.IsEmpty() ? TEXT("") : *(TEXT(".") + Path));
+	}
+	const UScriptStruct* Struct = Function->Node.GetScriptStruct();
+	const UScriptStruct* Instance = Function->Instance.GetScriptStruct();
+	const FProperty* Result = Instance ? UE::StateTree::GetStructSingleOutputProperty(*Instance) : nullptr;
+	if (!Struct || !Result || Source.GetSegments().Num() != 1)
+	{
+		return FString();
+	}
+	TArray<FString> Parts;
+	for (TFieldIterator<FProperty> It(Instance); It; ++It)
+	{
+		const FStateTreePropertyPathBinding* Bound = nullptr;
+		for (const FStateTreePropertyPathBinding& Each : Data->EditorBindings.GetBindings())
+		{
+			Bound = Each.GetTargetPath().GetStructID() == Function->ID && Each.GetTargetPath().ToString() == It->GetName() ? &Each : Bound;
+		}
+		FString Value;
+		if (Bound)
+		{
+			Value = SourceText(*Bound);
+			if (Value.IsEmpty())
+			{
+				return FString();
+			}
+		}
+		else if (*It != Result && It->HasAnyPropertyFlags(CPF_Edit) && !It->Identical_InContainer(Function->Instance.GetMemory(), FStructOnScope(Instance).GetStructMemory()))
+		{
+			It->ExportTextItem_InContainer(Value, Function->Instance.GetMemory(), nullptr, nullptr, PPF_Delimited);
+		}
+		if (!Value.IsEmpty())
+		{
+			Parts.Add(It->GetName() + TEXT("=") + Value);
+		}
+	}
+	return FunctionName(Struct) + TEXT("(") + FString::Join(Parts, TEXT(", ")) + TEXT(")");
 }
 
 FString FClaireonStateTreeScript::StructText(const FGuid& StructId) const
@@ -855,7 +903,7 @@ void FClaireonStateTreeScript::Changed(UStateTreeState* State, const FString& Pr
 bool FClaireonStateTreeScript::RunValue(const FGuid& Id, const FString& Line, FString& OutError)
 {
 	const bool bDelete = Line.StartsWith(TEXT("del "));
-	if (!bDelete && FClaireonTreeText::IsLink(Line))
+	if (!bDelete && (FClaireonTreeText::IsLink(Line) || FClaireonTreeText::IsOutLink(Line)))
 	{
 		if (!Id.IsValid())
 		{
@@ -1119,9 +1167,10 @@ bool FClaireonStateTreeScript::RunBinding(const FLater& Link, FString& OutError)
 {
 	FPlace Place;
 	Find(Link.Id, Place);
+	const bool bOutput = !FClaireonTreeText::IsLink(Link.Line);
 	FString Target;
 	FString Source;
-	Link.Line.Split(TEXT("<-"), &Target, &Source);
+	Link.Line.Split(bOutput ? TEXT("->") : TEXT("<-"), &Target, &Source);
 	Target.TrimStartAndEndInline();
 	Source.TrimStartAndEndInline();
 
@@ -1139,81 +1188,222 @@ bool FClaireonStateTreeScript::RunBinding(const FLater& Link, FString& OutError)
 			return false;
 		}
 	}
-	TMap<FGuid, const FPropertyBindingDataView> Values;
-	Data->GetAllStructValues(Values);
-	const auto Resolve = [&Values](const FGuid& Id, const FString& Path, FPropertyBindingPath& OutPath, const FProperty*& OutProperty, FString& Error)
-	{
-		OutPath = FPropertyBindingPath(Id);
-		TArray<FPropertyBindingPathIndirection> Steps;
-		const FPropertyBindingDataView* View = Values.Find(Id);
-		if (!View || (!Path.IsEmpty() && !OutPath.FromString(Path)))
-		{
-			Error = FString::Printf(TEXT("path '%s' cannot be read"), *Path);
-			return false;
-		}
-		OutPath.UpdateSegmentsFromValue(*View);
-		if (!Path.IsEmpty() && !OutPath.ResolveIndirectionsWithValue(*View, Steps, &Error))
-		{
-			return false;
-		}
-		OutProperty = Steps.Num() > 0 ? Steps.Last().GetProperty() : nullptr;
-		return true;
-	};
-	FPropertyBindingPath TargetPath;
-	const FProperty* TargetProperty = nullptr;
-	if (!Resolve(TargetId, Target, TargetPath, TargetProperty, OutError))
-	{
-		OutError = FString::Printf(TEXT("property '%s' not found: %s"), *Target, *OutError);
-		return false;
-	}
 	++ValuesSet;
-	if (Source == TEXT("None"))
-	{
-		Data->EditorBindings.RemoveBindings(TargetPath);
-		return true;
-	}
-
-	FGuid SourceId;
-	FString SourceText;
-	FPropertyBindingPath SourcePath;
-	const FProperty* SourceProperty = nullptr;
-	if (!ParseStruct(Source, SourceId, SourceText, OutError))
+	if (!Bind(TargetId, TargetId, Target, Source, bOutput, OutError))
 	{
 		return false;
 	}
-	TArray<TInstancedStruct<FPropertyBindingBindableStructDescriptor>> Reachable;
-	Data->GetBindableStructs(TargetId, Reachable);
-	TArray<FString> ReachableNames;
-	bool bReachable = false;
-	for (const TInstancedStruct<FPropertyBindingBindableStructDescriptor>& Desc : Reachable)
-	{
-		bReachable |= Desc.Get().ID == SourceId;
-		ReachableNames.Add(StructText(Desc.Get().ID));
-	}
-	if (!bReachable)
-	{
-		OutError = FString::Printf(TEXT("'%s' is not available here, only what runs before the node: %s"), *Source, *FString::Join(ReachableNames, TEXT(", ")));
-		return false;
-	}
-	if (!Resolve(SourceId, SourceText, SourcePath, SourceProperty, OutError))
-	{
-		OutError = FString::Printf(TEXT("property '%s' not found: %s"), *Source, *OutError);
-		return false;
-	}
-	// Struct targets can have rules of their own, the compiler checks them
-	if (SourceProperty && TargetProperty && !TargetProperty->IsA<FStructProperty>() && UE::PropertyBinding::GetPropertyCompatibility(SourceProperty, TargetProperty) == UE::PropertyBinding::EPropertyCompatibility::Incompatible)
-	{
-		OutError = FString::Printf(TEXT("cannot connect: '%s' is %s, '%s' is %s"), *Source, *SourceProperty->GetCPPType(), *Target, *TargetProperty->GetCPPType());
-		return false;
-	}
-	if (Place.IsState() && Place.State->Parameters.bFixedLayout)
+	if (Source != TEXT("None") && Place.IsState() && Place.State->Parameters.bFixedLayout)
 	{
 		if (const FPropertyBagPropertyDesc* Desc = Place.State->Parameters.Parameters.FindPropertyDescByName(*Head(Target)))
 		{
 			Place.State->SetParametersPropertyOverridden(Desc->ID, true);
 		}
 	}
+	return true;
+}
+
+bool FClaireonStateTreeScript::ResolvePath(const FGuid& Id, const FString& Path, FPropertyBindingPath& OutPath, const FProperty*& OutProperty, FString& OutError) const
+{
+	TMap<FGuid, const FPropertyBindingDataView> Values;
+	Data->GetAllStructValues(Values);
+	OutPath = FPropertyBindingPath(Id);
+	TArray<FPropertyBindingPathIndirection> Steps;
+	const FPropertyBindingDataView* View = Values.Find(Id);
+	if (!View || (!Path.IsEmpty() && !OutPath.FromString(Path)))
+	{
+		OutError = FString::Printf(TEXT("path '%s' cannot be read"), *Path);
+		return false;
+	}
+	OutPath.UpdateSegmentsFromValue(*View);
+	if (!Path.IsEmpty() && !OutPath.ResolveIndirectionsWithValue(*View, Steps, &OutError))
+	{
+		return false;
+	}
+	OutProperty = Steps.Num() > 0 ? Steps.Last().GetProperty() : nullptr;
+	return true;
+}
+
+bool FClaireonStateTreeScript::Bind(const FGuid& ScopeId, const FGuid& TargetId, const FString& Target, const FString& Source, bool bOutput, FString& OutError)
+{
+	FPropertyBindingPath TargetPath;
+	const FProperty* TargetProperty = nullptr;
+	if (!ResolvePath(TargetId, Target, TargetPath, TargetProperty, OutError))
+	{
+		OutError = FString::Printf(TEXT("property '%s' not found: %s"), *Target, *OutError);
+		return false;
+	}
+	if (Source == TEXT("None"))
+	{
+		Data->EditorBindings.RemoveBindings(TargetPath);
+		return true;
+	}
+	const bool bIsOutput = TargetProperty && UE::StateTree::GetUsageFromMetaData(TargetProperty) == EStateTreePropertyUsage::Output;
+	if (bIsOutput != bOutput)
+	{
+		OutError = FString::Printf(TEXT("'%s' is %s, write '%s %s'"), *Target, bIsOutput ? TEXT("an output") : TEXT("not an output"), *Target, bIsOutput ? TEXT("-> Parameters.Name") : TEXT("<- source"));
+		return false;
+	}
+	if (!bOutput && !Source.StartsWith(TEXT("#")) && Source.EndsWith(TEXT(")")))
+	{
+		return BindFunction(ScopeId, TargetPath, TargetProperty, Source, OutError);
+	}
+
+	FGuid SourceId;
+	FString SourcePart;
+	FPropertyBindingPath SourcePath;
+	const FProperty* SourceProperty = nullptr;
+	if (!ParseStruct(Source, SourceId, SourcePart, OutError))
+	{
+		return false;
+	}
+	TArray<TInstancedStruct<FPropertyBindingBindableStructDescriptor>> Reachable;
+	Data->GetBindableStructs(ScopeId, Reachable);
+	TArray<FString> ReachableNames;
+	bool bReachable = false;
+	for (const TInstancedStruct<FPropertyBindingBindableStructDescriptor>& Desc : Reachable)
+	{
+		const FString Name = StructText(Desc.Get().ID);
+		bReachable |= Desc.Get().ID == SourceId;
+		if (Name != TEXT("#removed"))
+		{
+			ReachableNames.Add(Name);
+		}
+	}
+	if (!bReachable)
+	{
+		OutError = FString::Printf(TEXT("'%s' is not available here, only what runs before the node: %s"), *Source, *FString::Join(ReachableNames, TEXT(", ")));
+		return false;
+	}
+	if (!ResolvePath(SourceId, SourcePart, SourcePath, SourceProperty, OutError))
+	{
+		OutError = FString::Printf(TEXT("property '%s' not found: %s"), *Source, *OutError);
+		return false;
+	}
+	// Struct targets can have rules of their own, the compiler checks them. An output is copied the other way
+	const FProperty* From = bOutput ? TargetProperty : SourceProperty;
+	const FProperty* To = bOutput ? SourceProperty : TargetProperty;
+	if (From && To && !To->IsA<FStructProperty>() && UE::PropertyBinding::GetPropertyCompatibility(From, To) == UE::PropertyBinding::EPropertyCompatibility::Incompatible)
+	{
+		OutError = FString::Printf(TEXT("cannot connect: '%s' is %s, '%s' is %s"), *Source, *SourceProperty->GetCPPType(), *Target, *TargetProperty->GetCPPType());
+		return false;
+	}
+	if (bOutput)
+	{
+		// Only parameters can be written
+		const FPropertyBindingBindableStructDescriptor* Found = nullptr;
+		for (const TInstancedStruct<FPropertyBindingBindableStructDescriptor>& Desc : Reachable)
+		{
+			Found = Desc.Get().ID == SourceId ? &Desc.Get() : Found;
+		}
+		const EStateTreeBindableStructSource Kind = static_cast<const FStateTreeBindableStructDesc*>(Found)->DataSource;
+		if (Kind != EStateTreeBindableStructSource::Parameter && Kind != EStateTreeBindableStructSource::StateParameter)
+		{
+			OutError = FString::Printf(TEXT("cannot connect: an output goes into parameters of the tree or of a state, not into '%s'"), *Source);
+			return false;
+		}
+		Data->EditorBindings.AddOutputBinding(SourcePath, TargetPath);
+		return true;
+	}
 	Data->EditorBindings.AddBinding(SourcePath, TargetPath);
+	return true;
+}
+
+bool FClaireonStateTreeScript::BindFunction(const FGuid& ScopeId, const FPropertyBindingPath& TargetPath, const FProperty* TargetProperty, const FString& Source, FString& OutError)
+{
+	FString Name;
+	FString Arguments;
+	Source.LeftChop(1).Split(TEXT("("), &Name, &Arguments);
+	Name.TrimStartAndEndInline();
+	const UScriptStruct* Struct = nullptr;
+	TArray<FString> Known;
+	for (TObjectIterator<UScriptStruct> It; It; ++It)
+	{
+		if (It->IsChildOf(FStateTreePropertyFunctionBase::StaticStruct()) && !It->HasMetaData(TEXT("Hidden")))
+		{
+			Known.Add(FunctionName(*It));
+			Struct = FunctionName(*It) == Name || It->GetName() == Name ? *It : Struct;
+		}
+	}
+	const UScriptStruct* Instance = nullptr;
+	if (Struct)
+	{
+		Instance = Cast<UScriptStruct>(FInstancedStruct(Struct).Get<FStateTreePropertyFunctionBase>().GetInstanceDataType());
+	}
+	const FProperty* Result = Instance ? UE::StateTree::GetStructSingleOutputProperty(*Instance) : nullptr;
+	if (!Result)
+	{
+		Known.Sort();
+		OutError = FString::Printf(TEXT("function '%s' not found. Functions: %s"), *Name, *FString::Join(Known, TEXT(", ")));
+		return false;
+	}
+	if (TargetProperty && !TargetProperty->IsA<FStructProperty>() && UE::PropertyBinding::GetPropertyCompatibility(Result, TargetProperty) == UE::PropertyBinding::EPropertyCompatibility::Incompatible)
+	{
+		OutError = FString::Printf(TEXT("cannot connect: '%s' gives %s, '%s' is %s"), *Name, *Result->GetCPPType(), *TargetPath.ToString(), *TargetProperty->GetCPPType());
+		return false;
+	}
+	const FGuid Id = Data->EditorBindings.AddFunctionBinding(Struct, { FPropertyBindingPathSegment(Result->GetFName()) }, TargetPath).GetStructID();
+
+	// Commas inside of brackets and quotes belong to a value
+	int32 Start = 0;
+	int32 Depth = 0;
+	bool bQuoted = false;
+	for (int32 Index = 0; Index <= Arguments.Len(); ++Index)
+	{
+		const TCHAR Sign = Index < Arguments.Len() ? Arguments[Index] : TEXT(',');
+		bQuoted = Sign == TEXT('"') ? !bQuoted : bQuoted;
+		Depth += bQuoted ? 0 : Sign == TEXT('(') ? 1 : Sign == TEXT(')') ? -1 : 0;
+		if (Sign != TEXT(',') || (Index < Arguments.Len() && (bQuoted || Depth > 0)))
+		{
+			continue;
+		}
+		const FString Part = Arguments.Mid(Start, Index - Start).TrimStartAndEnd();
+		Start = Index + 1;
+		if (Part.IsEmpty())
+		{
+			continue;
+		}
+		FString Input;
+		FString Value;
+		Part.Split(TEXT("="), &Input, &Value);
+		Input.TrimStartAndEndInline();
+		Value.TrimStartAndEndInline();
+		const FProperty* Property = Instance->FindPropertyByName(*Input);
+		if (!Property || Property == Result)
+		{
+			OutError = FString::Printf(TEXT("'%s' of function '%s' is not 'Input=value'. Inputs: %s"), *Part, *Name, *FString::JoinBy(TFieldRange<FProperty>(Instance), TEXT(", "), [](const FProperty* Each) { return Each->GetName(); }));
+			return false;
+		}
+		FGuid SourceId;
+		FString Path;
+		FString Ignored;
+		const bool bCall = Value.EndsWith(TEXT(")")) && !Value.StartsWith(TEXT("("));
+		if (Value.StartsWith(TEXT("#")) || bCall || ParseStruct(Value, SourceId, Path, Ignored))
+		{
+			if (!Bind(ScopeId, Id, Input, Value, false, OutError))
+			{
+				return false;
+			}
+			continue;
+		}
+		// The import takes any word as the number 0
+		const FNumericProperty* Number = CastField<FNumericProperty>(Property);
+		const bool bWord = Number && !Number->IsEnum() && !Value.IsNumeric();
+		bool bSet = false;
+		Data->EditorBindings.ForEachMutableBinding([&](FPropertyBindingBinding& Binding)
+		{
+			FStateTreeEditorNode* Function = Binding.GetMutablePropertyFunctionNode().GetPtr<FStateTreeEditorNode>();
+			if (Function && Function->ID == Id && !bWord)
+			{
+				bSet = Property->ImportText_InContainer(*Value, Function->Instance.GetMutableMemory(), Data, PPF_None) != nullptr;
+			}
+		});
+		if (!bSet)
+		{
+			OutError = FString::Printf(TEXT("value '%s' does not fit '%s' of function '%s'"), *Value, *Input, *Name);
+			return false;
+		}
+	}
 	return true;
 }
 

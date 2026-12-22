@@ -2909,7 +2909,9 @@ namespace ClaireonBlueprintHelpers
 		NewVar.VarGuid = FGuid::NewGuid();
 		NewVar.VarType = ParseResult.PinType;
 		NewVar.FriendlyName = VarName;
-		NewVar.Category = FText::FromString(TEXT("Default"));
+		// The engine sets the category of compiled variables only, so a new one gets it here
+		FString Category;
+		NewVar.Category = FText::FromString(Params->TryGetStringField(TEXT("category"), Category) && !Category.IsEmpty() ? Category : TEXT("Default"));
 		// Not editable on instances unless asked, as the editor adds a variable
 		NewVar.PropertyFlags = CPF_Edit | CPF_BlueprintVisible | CPF_DisableEditOnInstance;
 		bool bInstanceEditable = false;
@@ -2921,6 +2923,11 @@ namespace ClaireonBlueprintHelpers
 		if (Params->TryGetBoolField(TEXT("save_game"), bSaveGame) && bSaveGame)
 		{
 			NewVar.PropertyFlags |= CPF_SaveGame;
+		}
+		bool bReadOnly = false;
+		if (Params->TryGetBoolField(TEXT("blueprint_read_only"), bReadOnly) && bReadOnly)
+		{
+			NewVar.PropertyFlags |= CPF_BlueprintReadOnly;
 		}
 
 		// Event dispatchers need the dispatcher flags (CallDelegate/AddDelegate/

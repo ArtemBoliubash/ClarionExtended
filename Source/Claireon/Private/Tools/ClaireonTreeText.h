@@ -22,6 +22,8 @@ public:
 	static bool ParseNodeLine(const FString& Text, FNodeLine& Out, FString& OutError);
 	/** Whether a line connects an input: 'Input <- #id' */
 	static bool IsLink(const FString& Text);
+	/** Whether a line sends an output somewhere: 'Result -> Parameters.Name' */
+	static bool IsOutLink(const FString& Text);
 	/** Whether the script is the text of another asset, 'Class #id' lines make new nodes then. Has tells if this asset has the id */
 	static bool IsFromOther(const FString& Script, TFunctionRef<bool(const FString& Id)> Has);
 
@@ -75,7 +77,7 @@ public:
 				bOk = RunLink(Above ? *Above : *Root, Text, Level.Node, Error);
 				Levels.Add(Level);
 			}
-			else if (Text.StartsWith(TEXT("del ")) || IsLink(Text) || FClaireonPropertyText::IsAssignment(Text))
+			else if (Text.StartsWith(TEXT("del ")) || IsLink(Text) || IsOutLink(Text) || FClaireonPropertyText::IsAssignment(Text))
 			{
 				const NodeType* Target = Above ? Above : Root;
 				bOk = Target && RunValue(*Target, Text, Error);
