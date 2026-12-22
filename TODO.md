@@ -17,12 +17,13 @@ The MCP transport stays JSON-RPC. Everything an agent reads and writes moves to 
 
 | Issue | Workaround | Status |
 |---|---|---|
-| About 80 tools take JSON arrays or objects (`nodes`, `connections`, `user_defined_pins`, State Tree, Niagara, PCG, Material and sequence specs) | Use the `script` of `bp_apply_delta`, `behaviortree_apply_delta`, `widgetbp_apply_delta` and `uobject_apply_script` | Planned |
-| Assets other than Blueprints, Behavior Trees, widgets and Data Assets are read as JSON | | Planned |
-| Plan: one text grammar for every graph: the Blueprint line format (`id Title fn=...`, `pin <- src`, `then -> dst`) for Material, Niagara, PCG and Anim graphs, indented trees for State Trees | | Planned |
+| About 80 tools take JSON arrays or objects (`nodes`, `connections`, `user_defined_pins`, State Tree, Niagara, PCG and sequence specs) | Use the `script` of `bp_apply_delta`, `behaviortree_apply_delta`, `widgetbp_apply_delta`, `material_apply_delta` and `uobject_apply_script` | Planned |
+| Assets other than Blueprints, Behavior Trees, widgets, materials and Data Assets are read as JSON | | Planned |
+| Plan: the text form of materials (`Class #id`, `Input <- #id`) for Niagara, PCG and Anim graphs, indented trees for State Trees | | Planned |
 | Plan: every tool returns short text and keeps structured data for Python only; `tool_search` shows a short signature and a script example instead of the JSON schema | | Planned |
 | The widget script has no bindings and animations | Use the `widgetbp_*` binding and animation tools | Planned |
-| Plan, in order: State Trees, level sequences, Material, Niagara and PCG | | Planned |
+| The material script makes no comment boxes and does not reach material layers and composite nodes | Make them in the editor | Planned |
+| Plan, in order: State Trees, level sequences, Niagara and PCG | | Planned |
 
 ## Automated tests
 
@@ -35,7 +36,6 @@ The MCP transport stays JSON-RPC. Everything an agent reads and writes moves to 
 | Issue | Workaround | Status |
 |---|---|---|
 | Result keys differ between tools: some return `text`, others only structured data | Check the result keys before reading | Planned |
-| Plan: show a `<hint>` only when it applies to the call that was made | | In progress |
 | Plan: the same text script for State Trees | | Planned |
 
 ## Fab release
@@ -43,7 +43,5 @@ The MCP transport stays JSON-RPC. Everything an agent reads and writes moves to 
 | Issue | Workaround | Status |
 |---|---|---|
 | Fab builds the plugin itself for every selected engine version and needs at least one of the three latest; only 5.7 is built now | Install from GitHub | Planned |
-| Optional third-party dependencies (`BlueprintAssist`, `Untested`) are listed in the `.uplugin`; Fab should get a descriptor with engine plugins only | | Planned |
-| The release archive must hold only `.uplugin`, `Source`, `Content`, `Config`, `Resources`, `LICENSE` and `README.md`, without `Binaries`, `Intermediate`, `Scripts` and other development files | | Planned |
 | Fab asks to tag content made with generative AI; how this applies to AI-assisted code is to be confirmed with Fab support | | Planned |
 | Before release close the most visible items above: a build on the next engine version | | Planned |

@@ -1141,8 +1141,8 @@ IClaireonTool::FToolResult ClaireonTool_GetBlueprintGraph::Execute(const TShared
 	// Keep omission hints aligned with the three independent field-emission conditions above.
 	{
 		const bool bConnectivityOmitted = !(DetailLevel == TEXT("full") || DetailLevel == TEXT("exec"));
-		const bool bPinDefaultsOmitted =
-			!(bIncludePinDefaults && (DetailLevel == TEXT("full") || DetailLevel == TEXT("summary")));
+		// Only for a call that asked for the values, the others do not miss them
+		const bool bPinDefaultsOmitted = bIncludePinDefaults && !(DetailLevel == TEXT("full") || DetailLevel == TEXT("summary"));
 		const bool bMemberReferenceOmitted =
 			!(DetailLevel == TEXT("full") || DetailLevel == TEXT("summary") || DetailLevel == TEXT("exec"));
 
@@ -1161,9 +1161,7 @@ IClaireonTool::FToolResult ClaireonTool_GetBlueprintGraph::Execute(const TShared
 			if (bPinDefaultsOmitted)
 			{
 				Omissions.Add(FString::Printf(
-					TEXT("pin default values are not emitted%s at node_detail_level='%s'; ")
-					TEXT("use 'full' or 'summary' with include_pin_defaults=true"),
-					bIncludePinDefaults ? TEXT("") : TEXT(" when include_pin_defaults=false"),
+					TEXT("pin default values are not emitted at node_detail_level='%s'; use 'full' or 'summary'"),
 					*DetailLevel));
 			}
 			if (bMemberReferenceOmitted)

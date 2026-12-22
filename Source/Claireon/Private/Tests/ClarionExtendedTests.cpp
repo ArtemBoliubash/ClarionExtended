@@ -44,6 +44,9 @@
 #include "Blueprint/WidgetTree.h"
 #include "Components/ProgressBar.h"
 #include "Components/TextBlock.h"
+#include "Factories/MaterialFactoryNew.h"
+#include "Materials/Material.h"
+#include "Materials/MaterialExpression.h"
 #include "WidgetBlueprint.h"
 #include "WidgetBlueprintFactory.h"
 
@@ -1334,6 +1337,101 @@ bool FClarionWidgetScriptTest::RunTest(const FString& Parameters)
 
 	TestFalse(TEXT("Remove"), Run(TEXT("del #Column")).bIsError);
 	TestNull(TEXT("A removed panel takes its widgets along"), Widget->WidgetTree->FindWidget(TEXT("Bar")));
+	return true;
+}
+
+IMPLEMENT_CUSTOM_SIMPLE_AUTOMATION_TEST(FClarionMaterialScriptTest, FClarionExtendedTestBase, "ClarionExtended.Material.Script",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FClarionMaterialScriptTest::RunTest(const FString& Parameters)
+{
+	AssetPath = TEXT("/Game/__MCPTests/Auto/M_Script");
+	Cleanup();
+	ON_SCOPE_EXIT { Cleanup(); };
+	UMaterial* Material = Cast<UMaterial>(FAssetToolsModule::GetModule().Get().CreateAsset(TEXT("M_Script"), TEXT("/Game/__MCPTests/Auto"), UMaterial::StaticClass(), NewObject<UMaterialFactoryNew>()));
+	if (!TestNotNull(TEXT("Material"), Material))
+	{
+		return false;
+	}
+	const auto Run = [&](const FString& Script, bool bDryRun = false)
+	{
+		const TSharedRef<FJsonObject> Args = MakeShared<FJsonObject>();
+		Args->SetStringField(TEXT("asset_path"), AssetPath);
+		Args->SetStringField(TEXT("script"), Script);
+		Args->SetBoolField(TEXT("dry_run"), bDryRun);
+		return Call(TEXT("material_apply_delta"), Args);
+	};
+	const auto Read = [&]
+	{
+		const TSharedRef<FJsonObject> Args = MakeShared<FJsonObject>();
+		Args->SetStringField(TEXT("asset_path"), AssetPath);
+		const IClaireonTool::FToolResult Result = Call(TEXT("material_get_text"), Args);
+		return Result.bIsError ? Result.ErrorMessage : Result.Data->GetStringField(TEXT("text"));
+	};
+	const TCHAR* Script = TEXT(
+		"BlendMode = BLEND_Masked\n"
+		"BaseColor <- #Tint\n"
+		"OpacityMask <- #Color.A\n"
+		"Multiply as Tint\n"
+		"  A <- #Color\n"
+		"  ConstB = 2\n"
+		"VectorParameter as Color\n"
+		"  ParameterName = \"Color\"\n"
+		"  DefaultValue = (R=1,G=0.5,B=0.25,A=1)\n");
+	TestFalse(TEXT("Dry run"), Run(Script, /*bDryRun=*/true).bIsError);
+	TestEqual(TEXT("A dry run changes nothing"), Material->GetExpressions().Num(), 0);
+	const IClaireonTool::FToolResult Made = Run(Script);
+	if (!TestFalse(TEXT("Make a graph: ") + Made.ErrorMessage, Made.bIsError))
+	{
+		return false;
+	}
+	TestEqual(TEXT("Expressions"), Material->GetExpressions().Num(), 2);
+	TestEqual(TEXT("Blend mode"), Material->BlendMode.GetValue(), BLEND_Masked);
+	const FString Text = Read();
+	TestTrue(TEXT("Links are read: ") + Text, Text.Contains(TEXT("OpacityMask <- #Color.A\n")) && Text.Contains(TEXT("  A <- #Color\n")));
+	const IClaireonTool::FToolResult Same = Run(Text);
+	TestFalse(TEXT("The text is a valid script: ") + Same.ErrorMessage, Same.bIsError);
+	TestEqual(TEXT("Text after its own script"), Read(), Text);
+
+	const IClaireonTool::FToolResult Inserted = Run(TEXT("Add as Sum\n  A <- #Tint\n  ConstB = 0.1\nBaseColor <- #Sum\n"));
+	TestFalse(TEXT("Insert: ") + Inserted.ErrorMessage, Inserted.bIsError);
+	for (const UMaterialExpression* Left : Material->GetExpressions())
+	{
+		for (const UMaterialExpression* Right : Material->GetExpressions())
+		{
+			const FIntPoint Away(FMath::Abs(Left->MaterialExpressionEditorX - Right->MaterialExpressionEditorX), FMath::Abs(Left->MaterialExpressionEditorY - Right->MaterialExpressionEditorY));
+			TestTrue(TEXT("Expressions do not lie on each other"), Left == Right || Away.X >= 200 || Away.Y >= 100);
+		}
+	}
+	const FString After = Read();
+	for (const TCHAR* Wrong : { TEXT("Nope"), TEXT("#Nope\n  A = 1"), TEXT("BaseColor <- #Nope"), TEXT("Nope <- #Tint"), TEXT("#Tint\n  A <- #Color.X"), TEXT("#Tint\n  Nope <- #Color"), TEXT("#Tint\n  A <- #Sum"), TEXT("Add as Tint"), TEXT("#Tint\n  Nope = 1"), TEXT("BlendMode = Nope") })
+	{
+		TestTrue(FString::Printf(TEXT("Refused: %s"), Wrong), Run(FString(TEXT("Constant as Extra\nRoughness <- #Extra\n")) + Wrong).bIsError);
+	}
+	TestEqual(TEXT("Text after mistakes"), Read(), After);
+
+	TestFalse(TEXT("Remove"), Run(TEXT("del #Sum\nBaseColor <- #Tint")).bIsError);
+	TestEqual(TEXT("Text after the way back"), Read(), Text);
+
+	const IClaireonTool::FToolResult Code = Run(TEXT("Custom as Code\n  Code = \"\treturn A + B;\"\n  Inputs = ((InputName=\"A\"),(InputName=\"B\"))\n  A <- #Color\n  B <- #Tint"));
+	TestFalse(TEXT("Custom code: ") + Code.ErrorMessage, Code.bIsError);
+	TestFalse(TEXT("New list of inputs"), Run(TEXT("#Code\n  Inputs = ((InputName=\"B\"),(InputName=\"C\"))")).bIsError);
+	const FString Custom = Read();
+	TestTrue(TEXT("The link of the input that stays: ") + Custom, Custom.Contains(TEXT("  B <- #Tint\n")) && Custom.Contains(TEXT("\"\treturn")) && !Custom.Contains(TEXT("Expression=")));
+	TestFalse(TEXT("Remove the code"), Run(TEXT("del #Code")).bIsError);
+
+	const IClaireonTool::FToolResult Attributes = Run(TEXT("SetMaterialAttributes as Put\n  Attributes = BaseColor, Roughness\n  BaseColor <- #Tint\nGetMaterialAttributes as Take\n  Attributes = Normal, BaseColor\n  Input <- #Put\nAdd as Last\n  A <- #Take.BaseColor"));
+	TestFalse(TEXT("Material attributes: ") + Attributes.ErrorMessage, Attributes.bIsError);
+	TestFalse(TEXT("Other attributes"), Run(TEXT("#Put\n  Attributes = Metallic, BaseColor\n#Take\n  Attributes = BaseColor")).bIsError);
+	const FString Nodes = Read();
+	TestTrue(TEXT("Links follow their attribute: ") + Nodes, Nodes.Contains(TEXT("  BaseColor <- #Tint\n")) && Nodes.Contains(TEXT("  A <- #Take.BaseColor\n")));
+	TestFalse(TEXT("Remove them"), Run(TEXT("del #Last\ndel #Take\ndel #Put")).bIsError);
+
+	// Names of the engine, as in the text of another material
+	const IClaireonTool::FToolResult Pasted = Run(TEXT("Add #Add_0\n  A <- #Add_1\nAdd #Add_1\n  ConstA = 3\ndel #Add_0\ndel #Add_1\nAdd #Add_0\n  ConstA = 4"));
+	TestFalse(TEXT("Paste: ") + Pasted.ErrorMessage, Pasted.bIsError);
+	TestTrue(TEXT("The pasted name stays"), Read().Contains(TEXT("Add #Add_0\n  ConstA = 4\n")));
+	TestFalse(TEXT("Remove the paste"), Run(TEXT("del #Add_0")).bIsError);
+	TestEqual(TEXT("Text after the way back"), Read(), Text);
 	return true;
 }
 

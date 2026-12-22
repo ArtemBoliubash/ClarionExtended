@@ -28,7 +28,7 @@ The plugin is based on [Claireon 2.2.0](https://github.com/believer-oss/claireon
 - [What changed compared to Claireon](#what-changed-compared-to-claireon)
 - [Reading a graph: JSON vs text](#reading-a-graph-json-vs-text)
 - [Editing a graph in one call](#editing-a-graph-in-one-call)
-- [Behavior Trees, widgets and Data Assets as text](#behavior-trees-widgets-and-data-assets-as-text)
+- [Other assets as text](#other-assets-as-text): Behavior Trees, widgets, materials, Data Assets
 - [Blueprint search](#blueprint-search)
 - [Console commands](#console-commands)
 - [Tests](#tests)
@@ -221,7 +221,9 @@ del D16401A3
 - `compile=True` compiles right away, errors come with node ids.
 - The reply lists only the changed nodes, in the same text format.
 
-## Behavior Trees, widgets and Data Assets as text
+## Other assets as text
+
+### Behavior Trees
 
 `behaviortree_get_text` returns a tree as indented text, and the same text is the script of `behaviortree_apply_delta`. Filling an empty tree:
 
@@ -244,6 +246,8 @@ Root
 - Nodes are placed without overlaps, loose service and decorator copies are cleaned up.
 - The script runs on a copy first, a mistake leaves the tree as it was. `dry_run=True` stops there.
 
+### Widgets
+
 `widgetbp_get_text` and `widgetbp_apply_delta` work the same way for Widget Blueprints:
 
 ```
@@ -262,6 +266,29 @@ CanvasPanel as Base
 - Changed text keeps its localization key.
 - `compile=True` and `save=True` as in `bp_apply_delta`.
 - Trees of 15 real widgets take 42,570 characters, as JSON with properties 364,773.
+
+### Materials
+
+`material_get_text` and `material_apply_delta` do it for materials and material functions:
+
+```
+BlendMode = BLEND_Masked
+BaseColor <- #Tint
+OpacityMask <- #Color.A
+Multiply as Tint
+  A <- #Color
+  ConstB = 2
+VectorParameter as Color
+  ParameterName = "Color"
+  DefaultValue = (R=1,G=0.5,B=0.25,A=1)
+```
+
+- `Input <- #id.Output` connects, `Input <- None` cuts. The order of the expressions is free.
+- Lines that are not indented belong to the material: its outputs and its properties.
+- New expressions get a free place left of what they feed, the rest of the graph stays where it is.
+- The material is compiled once at the end, `compile=True` waits for it and lists the errors.
+
+### Data Assets
 
 `uobject_get_text` and `uobject_apply_script` do the same for the properties of Data Assets and other assets, several in one call:
 
@@ -311,13 +338,17 @@ Layout can be run by hand from the editor console, without an agent or tokens:
 
 ## Tests
 
-The parts added by Clarion Extended have their own automation tests. They run in one call, in about half a minute:
+The parts added by Clarion Extended have their own automation tests. They run in one call, in about a minute:
 
 ```python
 claireon.test_run(testFilter="ClarionExtended", immediate=True)
 ```
 
 They also show up in the Session Frontend under `ClarionExtended`.
+
+## Release archive
+
+`python Scripts/Utilities/package_release.py` packs only what a release needs into `Saved/Release`, with a descriptor that lists engine plugins only.
 
 ## Known issues and roadmap
 

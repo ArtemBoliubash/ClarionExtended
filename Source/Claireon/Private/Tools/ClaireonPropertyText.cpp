@@ -97,6 +97,10 @@ void FClaireonPropertyText::WriteProperty(const FProperty* Property, const FStri
 	{
 		Text = TEXT("\"") + Text.Replace(TEXT("\r"), TEXT("")).Replace(TEXT("\n"), TEXT("\\n")) + TEXT("\"");
 	}
+	if (Property->IsA<FNameProperty>() && Text.TrimStartAndEnd() != Text)
+	{
+		Text = TEXT("\"") + Text + TEXT("\"");
+	}
 	const bool bNumbers = Property->IsA<FFloatProperty>() || Property->IsA<FDoubleProperty>() || (StructProperty && !Text.Contains(TEXT("\"")) && !Text.Contains(TEXT("/")));
 	Out += FString::Printf(TEXT("%s%s = %s\n"), *Indent, *Path, bNumbers ? *ShortNumbers(Text) : *Text);
 }
@@ -178,6 +182,11 @@ bool FClaireonPropertyText::Apply(UObject* Object, const FString& Line, FString&
 	}
 
 	const int32 Operator = FindOperator(Line);
+	if (Operator == INDEX_NONE)
+	{
+		OutError = FString::Printf(TEXT("'%s' is not expected here, a value line is 'Name = value'"), *Line);
+		return false;
+	}
 	bool bAdd = Line.Mid(Operator, 1) == TEXT("+");
 	FString Path = Line.Left(Operator).TrimEnd();
 	FString Value = Line.Mid(Operator + (bAdd ? 2 : 1)).TrimStartAndEnd();

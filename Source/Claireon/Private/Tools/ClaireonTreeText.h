@@ -20,14 +20,16 @@ public:
 	};
 
 	static bool ParseNodeLine(const FString& Text, FNodeLine& Out, FString& OutError);
+	/** Whether a line connects an input: 'Input <- #id' */
+	static bool IsLink(const FString& Text);
 
-	/** Runs the lines one by one and stops at the first error. Above is null for a line that is not indented under a node */
+	/** Runs the lines one by one and stops at the first error. Above is null for a line that is not indented under a node, value lines there belong to Root when it is given */
 	template <typename NodeType>
 	static bool Run(const FString& Script,
 		TFunctionRef<bool(const FNodeLine& Line, const NodeType* Above, NodeType& OutNode, FString& OutError)> RunNode,
 		TFunctionRef<bool(const NodeType& Node, const FString& Line, FString& OutError)> RunValue,
 		TFunctionRef<bool(const FString& Id, FString& OutError)> RunDelete,
-		FString& OutError)
+		FString& OutError, const NodeType* Root = nullptr)
 	{
 		struct FLevel
 		{
@@ -39,13 +41,18 @@ public:
 		Script.ParseIntoArrayLines(Lines, false);
 		for (int32 Index = 0; Index < Lines.Num(); ++Index)
 		{
-			const FString Line = FClaireonPropertyText::CleanLine(Lines[Index].Replace(TEXT("\t"), TEXT("    ")));
+			const FString Line = FClaireonPropertyText::CleanLine(Lines[Index]);
 			const FString Text = Line.TrimStart();
 			if (Text.IsEmpty())
 			{
 				continue;
 			}
-			const int32 Indent = Line.Len() - Text.Len();
+			// A tab of the indent counts as four spaces
+			int32 Indent = 0;
+			for (int32 Space = 0; Space < Line.Len() - Text.Len(); ++Space)
+			{
+				Indent += Line[Space] == TEXT('\t') ? 4 : 1;
+			}
 			while (Levels.Num() > 0 && Levels.Last().Indent >= Indent)
 			{
 				Levels.Pop();
@@ -58,10 +65,11 @@ public:
 			{
 				bOk = RunDelete(Text.Mid(5).TrimEnd(), Error);
 			}
-			else if (Text.StartsWith(TEXT("del ")) || FClaireonPropertyText::IsAssignment(Text))
+			else if (Text.StartsWith(TEXT("del ")) || IsLink(Text) || FClaireonPropertyText::IsAssignment(Text))
 			{
-				bOk = Above && RunValue(*Above, Text, Error);
-				Error = Above ? Error : TEXT("a value line has to be indented under its node");
+				const NodeType* Target = Above ? Above : Root;
+				bOk = Target && RunValue(*Target, Text, Error);
+				Error = Target ? Error : TEXT("a value line has to be indented under its node");
 			}
 			else
 			{

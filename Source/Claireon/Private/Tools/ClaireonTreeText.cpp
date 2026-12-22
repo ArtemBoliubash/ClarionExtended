@@ -3,6 +3,13 @@
 
 #include "Tools/ClaireonTreeText.h"
 
+bool FClaireonTreeText::IsLink(const FString& Text)
+{
+	const int32 Arrow = Text.Find(TEXT("<-"));
+	const int32 Quote = Text.Find(TEXT("\""));
+	return Arrow > 0 && (Quote == INDEX_NONE || Arrow < Quote) && !Text.Left(Arrow).Contains(TEXT("="));
+}
+
 bool FClaireonTreeText::ParseNodeLine(const FString& Text, FNodeLine& Out, FString& OutError)
 {
 	TArray<FString> Words;

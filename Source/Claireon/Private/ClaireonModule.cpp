@@ -66,6 +66,7 @@
 #include "Tools/ClaireonEQSTool_ApplyDelta.h"
 #include "Tools/ClaireonLevelSequenceTool_ApplyDelta.h"
 #include "Tools/ClaireonMaterialTool_ApplyDelta.h"
+#include "Tools/ClaireonMaterialTool_GetText.h"
 #include "Tools/ClaireonNiagaraTool_ApplyDelta.h"
 #include "Tools/ClaireonPCGTool_ApplyDelta.h"
 #include "Tools/ClaireonStateTreeTool_ApplyDelta.h"
@@ -1342,6 +1343,7 @@ TArray<TSharedPtr<IClaireonTool>> FClaireonBuiltinToolProvider::GetTools() const
 	Tools.Add(MakeShared<FClaireonEQSTool_ApplyDelta>());
 	Tools.Add(MakeShared<FClaireonLevelSequenceTool_ApplyDelta>());
 	Tools.Add(MakeShared<FClaireonMaterialTool_ApplyDelta>());
+	Tools.Add(MakeShared<ClaireonMaterialTool_GetText>());
 	Tools.Add(MakeShared<FClaireonNiagaraTool_ApplyDelta>());
 	Tools.Add(MakeShared<FClaireonPCGTool_ApplyDelta>());
 	Tools.Add(MakeShared<FClaireonStateTreeTool_ApplyDelta>());
