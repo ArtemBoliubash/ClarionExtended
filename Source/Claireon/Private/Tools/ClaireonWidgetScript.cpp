@@ -19,6 +19,7 @@
 FClaireonWidgetScript::FClaireonWidgetScript(UWidgetBlueprint* InBlueprint, UWidgetTree* InTree)
 	: Blueprint(InBlueprint)
 	, Tree(InTree)
+	, View(InBlueprint, InBlueprint->WidgetTree != InTree)
 {
 }
 
@@ -29,7 +30,7 @@ bool FClaireonWidgetScript::IsCopy() const
 
 FString FClaireonWidgetScript::Write(int32 MaxKeys) const
 {
-	FString Out;
+	FString Out = View.WriteModels();
 	if (Tree->RootWidget)
 	{
 		WriteWidget(Tree->RootWidget, FString(), Out);
@@ -81,6 +82,7 @@ void FClaireonWidgetScript::WriteWidget(const UWidget* Widget, const FString& In
 			Out += FString::Printf(TEXT("%s%s <- %s\n"), *Deeper, *Binding.PropertyName.ToString(), !Path.IsEmpty() ? *Path : Binding.Kind == EBindingKind::Function ? *(Binding.MemberGuid.IsValid() ? UBlueprint::GetFieldNameFromClassByGuid<UFunction>(Blueprint->SkeletonGeneratedClass, Binding.MemberGuid) : Binding.FunctionName).ToString() : *Binding.SourceProperty.ToString());
 		}
 	}
+	Out += View.WriteBindings(Widget, Deeper);
 	WriteSlots(Widget, Deeper, Out);
 	if (const UPanelWidget* Panel = Cast<UPanelWidget>(Widget))
 	{
@@ -236,7 +238,17 @@ FDelegateProperty* FClaireonWidgetScript::BindingTarget(const UWidget* Widget, c
 
 bool FClaireonWidgetScript::RunBinding(const UWidget* Widget, const FString& Name, const FString& Source, FString& OutError)
 {
+	if (View.IsSource(Source))
+	{
+		bStructure = true;
+		return View.Bind(Widget, Name, Source, [this](const FString& Each) { return Tree->FindWidget(FName(*Each)); }, OutError);
+	}
 	FDelegateProperty* Target = BindingTarget(Widget, Name);
+	if (Source == TEXT("None") && View.Unbind(Widget, Name) && !Target)
+	{
+		bStructure = true;
+		return true;
+	}
 	if (!Target)
 	{
 		TArray<FString> Known;
@@ -322,6 +334,12 @@ bool FClaireonWidgetScript::Run(const FString& Script, FString& OutError)
 		},
 		[this](const FPlace& Place, const FString& Line, FString& Error)
 		{
+			if (!Place.Model.IsEmpty())
+			{
+				++ValuesSet;
+				bStructure = true;
+				return View.SetModel(Place.Model, Line, Error);
+			}
 			if (!Place.Widget || !Place.Slot.IsNone())
 			{
 				Error = TEXT("a named slot has no values, only a widget in it");
@@ -393,6 +411,23 @@ bool FClaireonWidgetScript::RunNode(const FClaireonTreeText::FNodeLine& Line, co
 	}
 
 	const FString Name = Line.Id.IsEmpty() ? Line.Name : Line.Id;
+	const UClass* Model = Above || Line.Class.IsEmpty() ? nullptr : FClaireonWidgetViewText::FindModelClass(Line.Class);
+	if (Model || (!Above && Line.Class.IsEmpty() && View.HasModel(Name)))
+	{
+		OutPlace.Model = Name;
+		bStructure = bStructure || !View.HasModel(Name);
+		if (Name.IsEmpty() || (View.HasModel(Name) && !Line.Name.IsEmpty()))
+		{
+			OutError = Name.IsEmpty() ? TEXT("a view model needs a name: 'Class as Name'") : *FString::Printf(TEXT("there is a view model '%s' already, write '#%s' to edit it"), *Name, *Name);
+			return false;
+		}
+		if (!View.HasModel(Name) && Tree->FindWidget(FName(*Name)))
+		{
+			OutError = FString::Printf(TEXT("the name '%s' is taken"), *Name);
+			return false;
+		}
+		return View.HasModel(Name) || View.AddModel(Model, Name, OutError);
+	}
 	UWidget* Widget = Name.IsEmpty() ? nullptr : Tree->FindWidget(FName(*Name));
 	if (Widget && !Line.Name.IsEmpty())
 	{
@@ -590,6 +625,13 @@ bool FClaireonWidgetScript::Attach(UWidget* Widget, const FPlace* Above, int32 I
 
 bool FClaireonWidgetScript::Remove(const FString& Name, FString& OutError)
 {
+	if (View.HasModel(Name))
+	{
+		View.RemoveModel(Name);
+		bStructure = true;
+		++Removed;
+		return true;
+	}
 	UWidget* Widget = Tree->FindWidget(FName(*Name));
 	if (!Widget)
 	{
@@ -598,6 +640,11 @@ bool FClaireonWidgetScript::Remove(const FString& Name, FString& OutError)
 	}
 	TArray<UWidget*> Gone;
 	UWidgetTree::ForWidgetAndChildren(Widget, [&Gone](UWidget* Child) { Gone.Add(Child); });
+	// Taking a conversion away compiles the Blueprint, the widgets are still needed then
+	for (const UWidget* Child : IsCopy() ? TArray<UWidget*>() : Gone)
+	{
+		View.Unbind(Child, FString());
+	}
 	Detach(Widget);
 	for (UWidget* Child : Gone)
 	{

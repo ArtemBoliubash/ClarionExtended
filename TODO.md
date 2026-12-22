@@ -20,8 +20,8 @@ The MCP transport stays JSON-RPC. Everything an agent reads and writes moves to 
 | About 80 tools take JSON arrays or objects (`nodes`, `connections`, `user_defined_pins`, older specs) | Use the `script` of `bp_apply_delta`, `behaviortree_apply_delta`, `widgetbp_apply_delta`, `animbp_apply_delta`, `material_apply_delta`, `statetree_apply_delta`, `level_sequence_apply_delta`, `niagara_apply_delta`, `pcg_apply_delta` and `uobject_apply_script` | Planned |
 | Assets other than Blueprints, Anim Blueprints, Behavior Trees, State Trees, Level Sequences, Niagara, PCG, widgets, materials and Data Assets print as `name: value` lines, not as a script that can be pasted back | | Planned |
 | The Anim Blueprint script makes no shared transition rules, custom blend graphs, blend space sample graphs and anim layers | Make them in the editor, their graphs are read and edited as text | Planned |
-| The widget script has no view bindings (MVVM) | Use the `widgetbp_*` viewmodel tools | Planned |
-| The material script does not reach material layers and composite nodes | Make them in the editor | Planned |
+| The widget script has no events, conditions and custom resolvers of view models (MVVM) | Make them in the View Bindings window | Planned |
+| The material script makes no composite nodes | Make them in the editor | Planned |
 | The Level Sequence script makes no new parameters of material layers | Make them in Sequencer | Planned |
 | The Niagara script makes no scratch modules and custom default graphs, text with them cannot be pasted into another system | Copy the scratch modules in the editor first | Planned |
 

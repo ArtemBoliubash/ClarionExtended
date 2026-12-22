@@ -48,7 +48,11 @@
 #include "Components/ProgressBar.h"
 #include "Components/TextBlock.h"
 #include "Factories/MaterialFactoryNew.h"
+#include "Factories/MaterialFunctionMaterialLayerFactory.h"
+#include "Factories/MaterialInstanceConstantFactoryNew.h"
 #include "Materials/Material.h"
+#include "Materials/MaterialFunctionMaterialLayer.h"
+#include "Materials/MaterialInstanceConstant.h"
 #include "Materials/MaterialExpression.h"
 #include "Channels/MovieSceneChannelProxy.h"
 #include "Channels/MovieSceneDoubleChannel.h"
@@ -1094,7 +1098,7 @@ bool FClarionToolHelpTest::RunTest(const FString& Parameters)
 	const TSharedRef<FJsonObject> Search = MakeShared<FJsonObject>();
 	Search->SetStringField(TEXT("query"), TEXT("material"));
 	const FString List = Call(TEXT("tool_search"), Search).Data->GetStringField(TEXT("text"));
-	TestTrue(FString::Printf(TEXT("A search is a short list: %d"), List.Len()), List.Len() < 3500 && List.Contains(TEXT("material_get_text(asset_path)\n    Read the graph")));
+	TestTrue(FString::Printf(TEXT("A search is a short list: %d"), List.Len()), List.Len() < 3500 && List.Contains(TEXT("material_get_text(asset_path, all: bool=None)\n    Read a material")));
 	const TSharedRef<FJsonObject> NoScript = MakeShared<FJsonObject>();
 	NoScript->SetStringField(TEXT("asset_path"), TEXT("/Game/NoSuchAsset"));
 	NoScript->SetBoolField(TEXT("dry_run"), true);
@@ -1442,6 +1446,32 @@ bool FClarionWidgetScriptTest::RunTest(const FString& Parameters)
 	}
 	TestEqual(TEXT("Text after mistakes"), Read(), After);
 
+	const FString Bound = TEXT(
+		"MVVMFieldValueChangedTest #Stats\n"
+		"  bOptional = True\n"
+		"CanvasPanel #Base\n");
+	const IClaireonTool::FToolResult Viewed = Run(TEXT(
+		"MVVMFieldValueChangedTest as Stats\n"
+		"  bOptional = True\n"
+		"#Bar\n"
+		"  Percent <- Stats.PropertyFloat, OneTimeToDestination\n"
+		"#Title\n"
+		"  Text <- KismetTextLibrary.Conv_IntToText(Stats.PropertyInt, MinimumIntegralDigits=3)\n"), /*bCompile=*/true);
+	TestTrue(TEXT("View bindings: ") + Viewed.ErrorMessage + Viewed.Summary, !Viewed.bIsError && Viewed.Summary.Contains(TEXT("compiled: 0 error(s)")));
+	const FString WithView = Read();
+	TestTrue(TEXT("The view model is first: ") + WithView, WithView.StartsWith(Bound));
+	TestTrue(TEXT("A binding with a mode: ") + WithView, WithView.Contains(TEXT("  Percent <- Stats.PropertyFloat, OneTimeToDestination\n")));
+	TestTrue(TEXT("A conversion: ") + WithView, WithView.Contains(TEXT("  Text <- KismetTextLibrary.Conv_IntToText(Value=Stats.PropertyInt, MinimumIntegralDigits=3)\n")));
+	TestFalse(TEXT("View bindings are a valid script"), Run(WithView).bIsError);
+	TestEqual(TEXT("View bindings after their own script"), Read(), WithView);
+	for (const TCHAR* Wrong : { TEXT("#Bar\n  Percent <- Stats.Nope"), TEXT("#Bar\n  Percent <- Stats.PropertyFloat, Sideways"), TEXT("#Title\n  Text <- Nope(Stats.PropertyInt)"), TEXT("#Stats\n  Nope = 1"), TEXT("MVVMFieldValueChangedTest as Bar") })
+	{
+		TestTrue(FString::Printf(TEXT("Refused: %s"), Wrong), Run(FString(TEXT("#Title\n  Text <- None\n")) + Wrong).bIsError);
+	}
+	TestEqual(TEXT("View bindings after mistakes"), Read(), WithView);
+	TestFalse(TEXT("Remove a view model"), Run(TEXT("del #Stats")).bIsError);
+	TestEqual(TEXT("Its bindings are gone too"), Read(), After);
+
 	const TSharedRef<FJsonObject> VariableArgs = MakeShared<FJsonObject>();
 	VariableArgs->SetStringField(TEXT("asset_path"), AssetPath);
 	VariableArgs->SetStringField(TEXT("script"), TEXT("var Label text\nvar Health real"));
@@ -1494,6 +1524,120 @@ bool FClarionWidgetScriptTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("An empty script changes nothing: "), Run(FString()).Summary.Contains(TEXT("0 widget")));
 	TestFalse(TEXT("Remove"), Run(TEXT("del #Column")).bIsError);
 	TestNull(TEXT("A removed panel takes its widgets along"), Widget->WidgetTree->FindWidget(TEXT("Bar")));
+	return true;
+}
+
+IMPLEMENT_CUSTOM_SIMPLE_AUTOMATION_TEST(FClarionMaterialInstanceTest, FClarionExtendedTestBase, "ClarionExtended.Material.Instance",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FClarionMaterialInstanceTest::RunTest(const FString& Parameters)
+{
+	const FString Folder = TEXT("/Game/__MCPTests/Auto/");
+	const auto CleanAll = [&]
+	{
+		for (const TCHAR* Name : { TEXT("MI_Layers"), TEXT("M_Layers"), TEXT("ML_Script") })
+		{
+			AssetPath = Folder + Name;
+			Cleanup();
+		}
+	};
+	CleanAll();
+	ON_SCOPE_EXIT { CleanAll(); };
+	const auto Create = [&](const TCHAR* Name, UClass* Class, UFactory* Factory)
+	{
+		const TStrongObjectPtr<UFactory> Keep(Factory);
+		return FAssetToolsModule::GetModule().Get().CreateAsset(Name, TEXT("/Game/__MCPTests/Auto"), Class, Factory);
+	};
+	const auto Run = [&](const TCHAR* Name, const FString& Script)
+	{
+		const TSharedRef<FJsonObject> Args = MakeShared<FJsonObject>();
+		Args->SetStringField(TEXT("asset_path"), Folder + Name);
+		Args->SetStringField(TEXT("script"), Script);
+		return Call(TEXT("material_apply_delta"), Args);
+	};
+	const auto Read = [&](const TCHAR* Name)
+	{
+		const TSharedRef<FJsonObject> Args = MakeShared<FJsonObject>();
+		Args->SetStringField(TEXT("asset_path"), Folder + Name);
+		const IClaireonTool::FToolResult Result = Call(TEXT("material_get_text"), Args);
+		return Result.bIsError ? Result.ErrorMessage : Result.Data->GetStringField(TEXT("text"));
+	};
+	Create(TEXT("ML_Script"), UMaterialFunctionMaterialLayer::StaticClass(), NewObject<UMaterialFunctionMaterialLayerFactory>());
+	Create(TEXT("M_Layers"), UMaterial::StaticClass(), NewObject<UMaterialFactoryNew>());
+	UMaterialInstanceConstant* Instance = Cast<UMaterialInstanceConstant>(Create(TEXT("MI_Layers"), UMaterialInstanceConstant::StaticClass(), NewObject<UMaterialInstanceConstantFactoryNew>()));
+	if (!TestNotNull(TEXT("Instance"), Instance))
+	{
+		return false;
+	}
+	const IClaireonTool::FToolResult Layer = Run(TEXT("ML_Script"), TEXT(
+		"SetMaterialAttributes as Set\n"
+		"  Attributes = Roughness\n"
+		"  Roughness <- #Rough\n"
+		"ScalarParameter as Rough\n"
+		"  ParameterName = Rough\n"
+		"MaterialLayerOutput as Out\n"
+		"  Input <- #Set\n"));
+	TestFalse(TEXT("Make a layer: ") + Layer.ErrorMessage, Layer.bIsError);
+	const IClaireonTool::FToolResult Made = Run(TEXT("M_Layers"), TEXT(
+		"bUseMaterialAttributes = True\n"
+		"MaterialAttributes <- #Switch\n"
+		"StaticSwitchParameter as Switch\n"
+		"  ParameterName = Layered\n"
+		"  True <- #Stack\n"
+		"  False <- #Set\n"
+		"SetMaterialAttributes as Set\n"
+		"  Attributes = Metallic\n"
+		"  Metallic <- #Metal\n"
+		"ScalarParameter as Metal\n"
+		"  ParameterName = Metal\n"
+		"MaterialAttributeLayers as Stack\n"
+		"  Layer[0] = /Game/__MCPTests/Auto/ML_Script\n"
+		"  Layer[1] = /Game/__MCPTests/Auto/ML_Script, /Engine/EngineMaterials/Blends/MLB_Horizontal, \"Top, wet\", hidden\n"));
+	if (!TestFalse(TEXT("Make a material: ") + Made.ErrorMessage, Made.bIsError))
+	{
+		return false;
+	}
+	const FString Material = Read(TEXT("M_Layers"));
+	TestTrue(TEXT("Layers of the material: ") + Material, Material.Contains(TEXT("  Layer[1] = /Game/__MCPTests/Auto/ML_Script.ML_Script, /Engine/EngineMaterials/Blends/MLB_Horizontal.MLB_Horizontal, \"Top, wet\", hidden\n")));
+	TestFalse(TEXT("Its text is a valid script"), Run(TEXT("M_Layers"), Material).bIsError);
+	TestEqual(TEXT("Material after its own script"), Read(TEXT("M_Layers")), Material);
+
+	const IClaireonTool::FToolResult Set = Run(TEXT("MI_Layers"), TEXT(
+		"Parent = /Game/__MCPTests/Auto/M_Layers\n"
+		"BasePropertyOverrides.TwoSided = True\n"
+		"Metal = 0.5\n"
+		"Layered = True\n"
+		"Layer[0]\n"
+		"  Rough = 0.25\n"
+		"Layer[1] = /Game/__MCPTests/Auto/ML_Script\n"
+		"Layer[2] = /Game/__MCPTests/Auto/ML_Script, None, \"More\"\n"
+		"  Rough = 0.75\n"));
+	TestFalse(TEXT("Set an instance: ") + Set.ErrorMessage, Set.bIsError);
+	const FString Text = Read(TEXT("MI_Layers"));
+	TestEqual(TEXT("Instance"), Text, FString(TEXT(
+		"Parent = /Game/__MCPTests/Auto/M_Layers.M_Layers\n"
+		"BasePropertyOverrides.TwoSided = True\n"
+		"Metal = 0.5\n"
+		"Layered = True\n"
+		"Layer[0]  # from the parent: /Game/__MCPTests/Auto/ML_Script.ML_Script\n"
+		"  Rough = 0.25\n"
+		"Layer[1] = /Game/__MCPTests/Auto/ML_Script.ML_Script\n"
+		"Layer[2] = /Game/__MCPTests/Auto/ML_Script.ML_Script, \"More\"\n"
+		"  Rough = 0.75\n")));
+	TestTrue(TEXT("The override is on"), Instance->BasePropertyOverrides.bOverride_TwoSided && Instance->IsTwoSided());
+	TestFalse(TEXT("Its text is a valid script"), Run(TEXT("MI_Layers"), Text).bIsError);
+	TestEqual(TEXT("Instance after its own script"), Read(TEXT("MI_Layers")), Text);
+	for (const TCHAR* Wrong : { TEXT("Nope = 1"), TEXT("Metal = High"), TEXT("Layered = 2"), TEXT("Parent = /Game/__MCPTests/Auto/MI_Layers"), TEXT("Layer[7] = None"), TEXT("del Layer[0]"), TEXT("Layer[1]\n  Metal = 1"), TEXT("BasePropertyOverrides.Nope = 1"), TEXT("Layer[1] = /Engine/EngineMaterials/Blends/MLB_Horizontal") })
+	{
+		TestTrue(FString::Printf(TEXT("Refused: %s"), Wrong), Run(TEXT("MI_Layers"), FString(TEXT("Metal = 1\n")) + Wrong).bIsError);
+	}
+	TestEqual(TEXT("Instance after mistakes"), Read(TEXT("MI_Layers")), Text);
+	const IClaireonTool::FToolResult Cleared = Run(TEXT("MI_Layers"), TEXT("del BasePropertyOverrides.TwoSided\ndel Metal\ndel Layered\ndel Layer[1]\nLayer[1]\n  del Rough\n"));
+	TestFalse(TEXT("Reset: ") + Cleared.ErrorMessage, Cleared.bIsError);
+	TestEqual(TEXT("Instance after a reset"), Read(TEXT("MI_Layers")), FString(TEXT(
+		"Parent = /Game/__MCPTests/Auto/M_Layers.M_Layers\n"
+		"Layer[0]  # from the parent: /Game/__MCPTests/Auto/ML_Script.ML_Script\n"
+		"  Rough = 0.25\n"
+		"Layer[1] = /Game/__MCPTests/Auto/ML_Script.ML_Script, \"More\"\n")));
 	return true;
 }
 

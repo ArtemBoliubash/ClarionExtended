@@ -7,6 +7,7 @@
 #include "Tools/ClaireonAssetUtils.h"
 #include "ClaireonPathResolver.h"
 #include "Tools/ClaireonMaterialEditToolBase.h"
+#include "Tools/ClaireonMaterialInstanceScript.h"
 #include "Tools/ClaireonMaterialScript.h"
 #include "Tools/ClaireonTool_ApplyBlueprintDelta.h"
 #include "Editor.h"
@@ -14,6 +15,7 @@
 #include "MaterialShared.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialFunction.h"
+#include "Materials/MaterialInstanceConstant.h"
 #include "ScopedTransaction.h"
 #include "Subsystems/AssetEditorSubsystem.h"
 
@@ -22,17 +24,19 @@ FString FClaireonMaterialTool_ApplyDelta::GetOperation() const { return TEXT("ap
 
 FString FClaireonMaterialTool_ApplyDelta::GetDescription() const
 {
-	return TEXT("Edit the graph of a material or a material function with 'script', short text. Material instances have the material_instance_* tools. It is the text material_get_text shows. The whole script is checked on a copy first, an error changes nothing.");
+	return TEXT("Edit a material, a material function or a material instance with 'script', short text. It is the text material_get_text shows. The whole script is checked on a copy first, an error changes nothing.");
 }
 
 TSharedPtr<FJsonObject> FClaireonMaterialTool_ApplyDelta::GetInputSchema() const
 {
 	FToolSchemaBuilder S;
 	S.AddString(TEXT("session_id"), TEXT("Existing material edit session id (mutually exclusive with asset_path)."));
-	S.AddString(TEXT("asset_path"), TEXT("UMaterial asset path; opens a temporary session if no session_id is provided. Fail-on-missing."));
+	S.AddString(TEXT("asset_path"), TEXT("Asset path; opens a temporary session if no session_id is provided. Fail-on-missing."));
 	S.AddString(TEXT("script"), TEXT("Edits as text, the form material_get_text shows. 'Multiply as Tint' makes an expression, '#Tint' edits it, "
 		"indented under it 'ConstB = 2' sets a value and 'A <- #Tex.RGB' connects an input ('A <- None' cuts it). Not indented, "
-		"'BaseColor <- #Tint' connects a material output and 'BlendMode = BLEND_Masked' sets a material property. 'Comment as Note' with 'Text = Glow' and 'Nodes = #Tint, #Tex' is a box around these nodes. 'del #Tint', '# comment'."));
+		"'BaseColor <- #Tint' connects a material output and 'BlendMode = BLEND_Masked' sets a material property. 'Comment as Note' with 'Text = Glow' and 'Nodes = #Tint, #Tex' is a box around these nodes. 'del #Tint', '# comment'. "
+		"Instance: 'Roughness = 0.5' sets a parameter, 'del Roughness' takes the parent's value again, 'Parent = /Game/M_Base', 'BasePropertyOverrides.TwoSided = True'. "
+		"Material layers: 'Layer[1] = /Game/ML_Dirt, /Game/MLB_Mask, \"Dirt\", hidden', 'del Layer[1]', in an instance the parameters are indented under 'Layer[1]', those of the blend as 'Blend.Name = 1'."));
 	S.AddBoolean(TEXT("compile"), TEXT("Wait for the shaders of a material and list errors."));
 	S.AddBoolean(TEXT("save"), TEXT("Save, a read-only file is checked out first."));
 	S.AddBoolean(TEXT("dry_run"), TEXT("Only check it."));
@@ -82,8 +86,8 @@ UObject* FClaireonMaterialTool_ApplyDelta::Load(const TSharedPtr<FJsonObject>& A
 		return nullptr;
 	}
 	UObject* Asset = LoadObject<UObject>(nullptr, *Resolved.ResolvedPath.Path);
-	OutError = Asset ? FString::Printf(TEXT("'%s' is a %s, not a Material or a MaterialFunction"), *Path, *Asset->GetClass()->GetName()) : FString::Printf(TEXT("failed to load '%s'"), *Path);
-	return Asset && (Asset->IsA<UMaterial>() || Asset->GetClass() == UMaterialFunction::StaticClass()) ? Asset : nullptr;
+	OutError = Asset ? FString::Printf(TEXT("'%s' is a %s, not a Material, a MaterialFunction or a MaterialInstanceConstant"), *Path, *Asset->GetClass()->GetName()) : FString::Printf(TEXT("failed to load '%s'"), *Path);
+	return Asset && (Asset->IsA<UMaterial>() || Asset->IsA<UMaterialFunction>() || Asset->IsA<UMaterialInstanceConstant>()) ? Asset : nullptr;
 }
 
 IClaireonTool::FToolResult FClaireonMaterialTool_ApplyDelta::RunScript(const TSharedPtr<FJsonObject>& Arguments, const FString& Script)
@@ -94,10 +98,17 @@ IClaireonTool::FToolResult FClaireonMaterialTool_ApplyDelta::RunScript(const TSh
 	{
 		return MakeErrorResult(Error);
 	}
+	UMaterialInstanceConstant* Instance = Cast<UMaterialInstanceConstant>(Asset);
 	{
 		// The copy takes the errors, its undo steps are dropped
 		FScopedTransaction Check(NSLOCTEXT("Claireon", "CheckMaterialScript", "[Claireon] Check Script"));
-		const bool bOk = FClaireonMaterialScript(FClaireonMaterialScript::MakeCopy(Asset)).Run(Script, Error);
+		UObject* Copy = FClaireonMaterialScript::MakeCopy(Asset);
+		UMaterialInstanceConstant* InstanceCopy = Cast<UMaterialInstanceConstant>(Copy);
+		if (InstanceCopy)
+		{
+			InstanceCopy->UpdateCachedData();
+		}
+		const bool bOk = InstanceCopy ? FClaireonMaterialInstanceScript(InstanceCopy, Instance).Run(Script, Error) : FClaireonMaterialScript(Copy).Run(Script, Error);
 		Check.Cancel();
 		if (!bOk)
 		{
@@ -116,9 +127,28 @@ IClaireonTool::FToolResult FClaireonMaterialTool_ApplyDelta::RunScript(const TSh
 	}
 
 	UMaterial* Material = Cast<UMaterial>(Asset);
-	FClaireonMaterialScript Runner(Asset);
 	bool bOk = false;
+	FString Status;
+	if (Instance)
 	{
+		const FScopedTransaction Transaction(NSLOCTEXT("Claireon", "ApplyMaterialInstanceScript", "[Claireon] Apply Script"));
+		for (UObject* Each : { static_cast<UObject*>(Instance), static_cast<UObject*>(Instance->GetEditorOnlyData()) })
+		{
+			Each->SetFlags(RF_Transactional);
+			Each->Modify();
+		}
+		FClaireonMaterialInstanceScript Runner(Instance);
+		bOk = Runner.Run(Script, Error);
+		Status = Runner.Report();
+		Instance->PostEditChange();
+		if (Runner.NeedsShaders())
+		{
+			Instance->UpdateStaticPermutation();
+		}
+	}
+	else
+	{
+		FClaireonMaterialScript Runner(Asset);
 		const FScopedTransaction Transaction(NSLOCTEXT("Claireon", "ApplyMaterialScript", "[Claireon] Apply Script"));
 		Asset->SetFlags(RF_Transactional);
 		Asset->Modify();
@@ -139,13 +169,14 @@ IClaireonTool::FToolResult FClaireonMaterialTool_ApplyDelta::RunScript(const TSh
 			bOk = Runner.Run(Script, Error);
 		}
 		Runner.PlaceNew();
+		Status = Runner.Report();
 	}
 	if (Material)
 	{
 		Material->BuildEditorParameterList();
 		UMaterialEditingLibrary::RecompileMaterial(Material);
 	}
-	else
+	else if (!Instance)
 	{
 		UMaterialEditingLibrary::UpdateMaterialFunction(CastChecked<UMaterialFunction>(Asset));
 	}
@@ -155,12 +186,11 @@ IClaireonTool::FToolResult FClaireonMaterialTool_ApplyDelta::RunScript(const TSh
 		return MakeErrorResult(Error);
 	}
 
-	FString Status = Runner.Report();
 	bool bCompile = false;
 	bool bSave = false;
 	Arguments->TryGetBoolField(TEXT("compile"), bCompile);
 	Arguments->TryGetBoolField(TEXT("save"), bSave);
-	FMaterialResource* Resource = bCompile && Material ? Material->GetMaterialResource(GMaxRHIShaderPlatform) : nullptr;
+	FMaterialResource* Resource = bCompile && (Material || Instance) ? CastChecked<UMaterialInterface>(Asset)->GetMaterialResource(GMaxRHIShaderPlatform) : nullptr;
 	if (Resource)
 	{
 		Resource->FinishCompilation();

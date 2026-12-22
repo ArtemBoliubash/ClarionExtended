@@ -5,6 +5,7 @@
 
 #include "CoreMinimal.h"
 #include "Tools/ClaireonTreeText.h"
+#include "Tools/ClaireonWidgetViewText.h"
 
 class FDelegateProperty;
 class UWidget;
@@ -12,7 +13,7 @@ class UWidgetAnimation;
 class UWidgetBlueprint;
 class UWidgetTree;
 
-/** Widget tree, property bindings and animations of a Widget Blueprint as indented text, read and edited in the same form */
+/** Widget tree, bindings, view models and animations of a Widget Blueprint as indented text, read and edited in the same form */
 class FClaireonWidgetScript
 {
 public:
@@ -33,6 +34,8 @@ private:
 	{
 		UWidget* Widget = nullptr;
 		FName Slot;
+		/** Name of a view model, its lines are settings */
+		FString Model;
 	};
 
 	/** An animation and its lines, the sequence script runs them */
@@ -64,6 +67,7 @@ private:
 
 	UWidgetBlueprint* Blueprint = nullptr;
 	UWidgetTree* Tree = nullptr;
+	FClaireonWidgetViewText View;
 	TArray<UWidget*> NewWidgets;
 	TArray<FString> AnimationReports;
 	bool bStructure = false;

@@ -31,6 +31,8 @@ public:
 	FString Report() const;
 	/** A copy without shaders */
 	static UObject* MakeCopy(UObject* Asset);
+	/** Sets a value of the asset itself, it is compiled once at the end and not here */
+	static bool SetAssetValue(UObject* Asset, const FString& Line, FString& OutError);
 
 private:
 	/** 'Input <- #Source.Output' of an expression, or of the material when Target is null */
@@ -60,8 +62,6 @@ private:
 	/** 'Attributes = BaseColor, Normal' of the nodes that get or set material attributes */
 	bool SetAttributes(UMaterialExpression* Expression, const FString& Line, FString& OutError);
 	static TArray<FGuid>* AttributesOf(UMaterialExpression* Expression);
-	/** Sets a value of the asset itself, it is compiled once at the end and not here */
-	bool SetAssetValue(const FString& Line, FString& OutError);
 
 	FMaterialExpressionCollection& Collection() const;
 	UMaterialExpression* Find(const FString& Id) const;

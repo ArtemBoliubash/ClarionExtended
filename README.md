@@ -28,7 +28,7 @@ The plugin is based on [Claireon 2.2.0](https://github.com/believer-oss/claireon
 - [What changed compared to Claireon](#what-changed-compared-to-claireon)
 - [Reading a graph: JSON vs text](#reading-a-graph-json-vs-text)
 - [Editing a graph in one call](#editing-a-graph-in-one-call)
-- [Other assets as text](#other-assets-as-text): Anim Blueprints, Behavior Trees, State Trees, Level Sequences, Niagara, PCG, widgets, materials, Data Assets
+- [Other assets as text](#other-assets-as-text): Anim Blueprints, Behavior Trees, State Trees, Level Sequences, Niagara, PCG, widgets, materials and their instances, Data Assets
 - [Blueprint search](#blueprint-search)
 - [Console commands](#console-commands)
 - [Tests](#tests)
@@ -460,7 +460,20 @@ Animation as FadeIn
     Widget = Title.Slot
 ```
 
+View models and view bindings (MVVM) too:
+
+```
+PlayerStats as Stats
+#Bar
+  Percent <- Stats.Health
+#Title
+  Text <- KismetTextLibrary.Conv_IntToText(Stats.Level, MinimumIntegralDigits=3)
+#Volume
+  Value <- Stats.Volume, TwoWay
+```
+
 - `<-` takes a function or a variable of the Blueprint, also a path into a struct or object. `<- None` ends the binding.
+- A path that starts with a view model makes a view binding, `#Widget.Property` reads another widget. After the source come the mode and `disabled`. `del #Stats` removes a view model with its bindings.
 - An animation takes the lines of a Level Sequence. `Widget = Title.Slot` animates the slot, `Widget = self` the whole widget. `Animation #FadeIn as FadeOut` renames, `del Animation #FadeIn` removes.
 - `#Title` edits a widget that is there, under another panel it moves. `slot #Name` is a named slot of a user widget.
 - Changed text keeps its localization key.
@@ -469,7 +482,7 @@ Animation as FadeIn
 
 ### Materials
 
-`material_get_text` and `material_apply_delta` do it for materials and material functions:
+`material_get_text` and `material_apply_delta` do it for materials, material functions and material instances:
 
 ```
 BlendMode = BLEND_Masked
@@ -488,6 +501,25 @@ VectorParameter as Color
 - New expressions get a free place left of what they feed, the rest of the graph stays where it is.
 - `Comment as Note` with `Text = "..."` and `Nodes = #Tint, #Color` makes a comment box around these expressions. It follows them when they make room.
 - The material is compiled once at the end, `compile=True` waits for it and lists the errors.
+
+An instance is its parent, the overrides and the parameters it sets. Material layers are part of the text:
+
+```
+Parent = /Game/Materials/M_Wall
+BasePropertyOverrides.TwoSided = True
+Wetness = 0.4
+Use Detail = True
+Layer[0]
+  Color Tint = (R=0.9,G=0.9,B=0.9,A=1)
+Layer[1] = /Game/Materials/ML_Moss, /Game/Materials/MLB_Mask, "Moss"
+  Normal Strength = 2
+  Blend.Mask Contrast = 5
+```
+
+- `del Wetness` takes the value of the parent again, `all=True` also lists the parameters the instance does not set.
+- `Layer[2] = Layer, Blend, "Name", hidden` changes a layer or adds one on top, `del Layer[2]` removes it. The parameters of a layer are below it, those of its blend start with `Blend.`.
+- In a material the same `Layer[1] = ...` lines are values of a `MaterialAttributeLayers` node.
+- 70 real instances take 43,737 characters, with `uobject_get_text` 110,848.
 
 ### Data Assets
 

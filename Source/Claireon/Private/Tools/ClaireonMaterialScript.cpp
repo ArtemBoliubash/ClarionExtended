@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 #include "Tools/ClaireonMaterialScript.h"
+#include "Tools/ClaireonMaterialInstanceScript.h"
+#include "Materials/MaterialExpressionMaterialAttributeLayers.h"
 #include "Tools/ClaireonMaterialHelpers.h"
 #include "Tools/ClaireonPropertyUtils.h"
 
@@ -253,6 +255,13 @@ void FClaireonMaterialScript::WriteExpression(UMaterialExpression* Expression, F
 	{
 		Out += FString::Printf(TEXT("  Attributes = %s\n"), *FString::JoinBy(*Attributes, TEXT(", "), [](const FGuid& Attribute) { return FMaterialAttributeDefinitionMap::GetAttributeName(Attribute); }));
 	}
+	const UMaterialExpressionMaterialAttributeLayers* Layers = Cast<UMaterialExpressionMaterialAttributeLayers>(Expression);
+	for (int32 Index = 0; Layers && Index < Layers->DefaultLayers.Layers.Num(); ++Index)
+	{
+		const FString Line = FClaireonMaterialInstanceScript::WriteLayer(Layers->DefaultLayers, Index);
+		// A new node has an empty layer
+		Out += Line == TEXT("Layer[0] = None") ? FString() : TEXT("  ") + Line + TEXT("\n");
+	}
 	WriteLinks(Expression, TEXT("  "), Out);
 }
 
@@ -269,7 +278,7 @@ FString FClaireonMaterialScript::Values(const UObject* Object, const FString& In
 			++End;
 		}
 		const FProperty* Property = Object->GetClass()->FindPropertyByName(FName(*Line.Mid(Indent.Len(), End - Indent.Len())));
-		if (Property && (Property->HasAnyPropertyFlags(CPF_InstancedReference) || Property->GetName() == TEXT("AttributeSetTypes") || Property->GetName() == TEXT("AttributeGetTypes")))
+		if (Property && (Property->HasAnyPropertyFlags(CPF_InstancedReference) || Property->GetName() == TEXT("DefaultLayers") || Property->GetName() == TEXT("AttributeSetTypes") || Property->GetName() == TEXT("AttributeGetTypes")))
 		{
 			continue;
 		}
@@ -469,7 +478,7 @@ bool FClaireonMaterialScript::RunValue(UMaterialExpression* Expression, const FS
 	++ValuesSet;
 	if (!Expression)
 	{
-		return SetAssetValue(Line, OutError);
+		return SetAssetValue(Owner, Line, OutError);
 	}
 	if (Expression->IsA<UMaterialExpressionComment>() && Line.StartsWith(TEXT("Nodes")) && Line.Split(TEXT("="), &Link.Input, &Link.Source))
 	{
@@ -480,6 +489,17 @@ bool FClaireonMaterialScript::RunValue(UMaterialExpression* Expression, const FS
 	}
 	Expression->SetFlags(RF_Transactional);
 	Expression->Modify();
+	UMaterialExpressionMaterialAttributeLayers* Layers = Cast<UMaterialExpressionMaterialAttributeLayers>(Expression);
+	if (Layers && FClaireonMaterialInstanceScript::IsLayerLine(Line))
+	{
+		int32 Gone = INDEX_NONE;
+		if (!FClaireonMaterialInstanceScript::RunLayer(Layers->DefaultLayers, Line, Gone, OutError))
+		{
+			return false;
+		}
+		Layers->RebuildLayerGraph(/*bReportErrors=*/false);
+		return true;
+	}
 	if (AttributesOf(Expression) && Line.StartsWith(TEXT("Attributes")))
 	{
 		return SetAttributes(Expression, Line, OutError);
@@ -597,7 +617,7 @@ bool FClaireonMaterialScript::SetAttributes(UMaterialExpression* Expression, con
 	return true;
 }
 
-bool FClaireonMaterialScript::SetAssetValue(const FString& Line, FString& OutError)
+bool FClaireonMaterialScript::SetAssetValue(UObject* Asset, const FString& Line, FString& OutError)
 {
 	FString Path;
 	FString Value;
@@ -609,7 +629,7 @@ bool FClaireonMaterialScript::SetAssetValue(const FString& Line, FString& OutErr
 	}
 	Path.TrimStartAndEndInline();
 	Value.TrimStartAndEndInline();
-	const FProperty* Property = ClaireonPropertyUtils::ResolvePropertyByPath(Owner, Path, Container, OutError);
+	const FProperty* Property = ClaireonPropertyUtils::ResolvePropertyByPath(Asset, Path, Container, OutError);
 	if (!Property)
 	{
 		return false;
@@ -627,7 +647,7 @@ bool FClaireonMaterialScript::SetAssetValue(const FString& Line, FString& OutErr
 	{
 		Value = Value.Mid(1, Value.Len() - 2).Replace(TEXT("\\n"), TEXT("\n"));
 	}
-	if (!Property->ImportText_Direct(*Value, Property->ContainerPtrToValuePtr<void>(Container), Owner, PPF_None))
+	if (!Property->ImportText_Direct(*Value, Property->ContainerPtrToValuePtr<void>(Container), Asset, PPF_None))
 	{
 		OutError = FString::Printf(TEXT("property '%s' does not take '%s'"), *Path, *Value);
 		return false;
