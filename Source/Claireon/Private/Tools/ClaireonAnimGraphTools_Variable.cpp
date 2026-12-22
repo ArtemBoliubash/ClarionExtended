@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "Tools/ClaireonAnimGraphTools_Variable.h"
+#include "ClaireonBlueprintNodeFactory.h"
 #include "Tools/ClaireonAnimEditToolBase.h"
 #include "Tools/ClaireonAnimGraphEditBase.h"
 #include "ClaireonBlueprintHelpers.h"
@@ -514,8 +515,7 @@ FToolResult ClaireonAnimGraphTool_AddFunctionOverride::Execute(const TSharedPtr<
 	if (bIsNativeEvent)
 	{
 		// Check for existing event override
-		UK2Node_Event* ExistingOverride = FBlueprintEditorUtils::FindOverrideForFunction(
-			AnimBP, ParentClass, TargetFunc->GetFName());
+		UK2Node_Event* ExistingOverride = ClaireonBlueprintNodeFactory::FindOverride(AnimBP, ParentClass, TargetFunc->GetFName());
 		if (IsValid(ExistingOverride))
 		{
 			return MakeErrorResult(FString::Printf(TEXT("Event override for '%s' already exists (GUID: %s)"),

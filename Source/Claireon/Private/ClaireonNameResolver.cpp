@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "ClaireonNameResolver.h"
+#include "Misc/PackageName.h"
 #include "UObject/UObjectIterator.h"
 #include "UObject/CoreRedirects.h"
 #include "EdGraph/EdGraphPin.h"
@@ -180,6 +181,11 @@ namespace ClaireonNameResolver
 		if (Input.StartsWith(TEXT("/")))
 		{
 			UClass* Found = FindObject<UClass>(nullptr, *Input);
+			if (!IsValid(Found) && !Input.Contains(TEXT(".")))
+			{
+				// A Blueprint by the path of its package, /Game/Dir/BP_Foo
+				Found = LoadObject<UClass>(nullptr, *(Input + TEXT(".") + FPackageName::GetShortName(Input) + TEXT("_C")), nullptr, LOAD_Quiet | LOAD_NoWarn);
+			}
 			if (!IsValid(Found))
 			{
 				// FindObject only sees classes already in memory; a rooted /Game

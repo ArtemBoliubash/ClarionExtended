@@ -10,6 +10,7 @@
 
 #include "ClaireonBlueprintHelpers.h"
 #include "ClaireonModule.h"
+#include "ClaireonSafeExec.h"
 #include "ClaireonServer.h"
 #include "Tools/IClaireonTool.h"
 
@@ -42,12 +43,21 @@
 #include "Subsystems/AssetEditorSubsystem.h"
 #include "Blueprint/UserWidget.h"
 #include "Blueprint/WidgetTree.h"
+#include "BlueprintEditorSettings.h"
 #include "Components/ProgressBar.h"
 #include "Components/TextBlock.h"
 #include "Factories/MaterialFactoryNew.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialExpression.h"
+#include "Channels/MovieSceneChannelProxy.h"
+#include "Channels/MovieSceneDoubleChannel.h"
 #include "Components/StateTreeComponentSchema.h"
+#include "Engine/PointLight.h"
+#include "LevelSequence.h"
+#include "MovieScene.h"
+#include "MovieSceneSection.h"
+#include "Tracks/MovieScene3DTransformTrack.h"
+#include "Tracks/MovieSceneSpawnTrack.h"
 #include "StateTree.h"
 #include "StateTreeEditorData.h"
 #include "StateTreeFactory.h"
@@ -75,14 +85,15 @@ protected:
 			Missing.bIsError = true;
 			return Missing;
 		}
-		return Tool->Execute(Args);
+		return ClaireonSafeExec::ExecuteTool(Tool.Get(), Args).ToolResult;
 	}
 
 	/** Makes an empty Actor Blueprint named after the test */
-	bool MakeBlueprint()
+	bool MakeBlueprint(bool bPlaceholders = false)
 	{
 		AssetPath = TEXT("/Game/__MCPTests/Auto/BP_") + GetTestName();
 		Cleanup();
+		const TGuardValue<bool> Placeholders(GetMutableDefault<UBlueprintEditorSettings>()->bSpawnDefaultBlueprintNodes, bPlaceholders);
 		const TSharedRef<FJsonObject> Args = MakeShared<FJsonObject>();
 		Args->SetStringField(TEXT("asset_path"), AssetPath);
 		Args->SetStringField(TEXT("parent_class"), TEXT("Actor"));
@@ -872,6 +883,7 @@ bool FClarionManyAssetsTest::RunTest(const FString& Parameters)
 		}
 	};
 	TArray<UBlueprint*> Made;
+	const TGuardValue<bool> Placeholders(GetMutableDefault<UBlueprintEditorSettings>()->bSpawnDefaultBlueprintNodes, false);
 	for (const TCHAR* Suffix : { TEXT("A"), TEXT("B") })
 	{
 		Use(Suffix);
@@ -910,6 +922,35 @@ bool FClarionManyAssetsTest::RunTest(const FString& Parameters)
 			TestEqual(TEXT("Class default"), Each->GeneratedClass->GetDefaultObject<AActor>()->InitialLifeSpan, 7.0f);
 		}
 	}
+	return true;
+}
+
+IMPLEMENT_CUSTOM_SIMPLE_AUTOMATION_TEST(FClarionPlaceholdersTest, FClarionExtendedTestBase, "ClarionExtended.Script.Placeholders",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FClarionPlaceholdersTest::RunTest(const FString& Parameters)
+{
+	// A new Blueprint has grey event nodes when the editor settings are the default ones
+	ON_SCOPE_EXIT { Cleanup(); };
+	if (!MakeBlueprint(/*bPlaceholders=*/true))
+	{
+		return false;
+	}
+	TestEqual(TEXT("Grey nodes at the start"), EventGraph()->Nodes.Num(), 3);
+	if (!ApplyOk(TEXT("e = event ReceiveBeginPlay\np = PrintString\ne -> p")) || !ApplyOk(TEXT("event ReceiveTick(DeltaSeconds: float):\n  PrintString(\"Tick\")")))
+	{
+		return false;
+	}
+	for (const TCHAR* Title : { TEXT("BeginPlay"), TEXT("Tick") })
+	{
+		const UK2Node_Event* Event = FindNode<UK2Node_Event>(Title);
+		if (TestNotNull(Title, Event))
+		{
+			TestTrue(TEXT("The event is enabled"), Event->IsNodeEnabled() && !Event->IsAutomaticallyPlacedGhostNode());
+			TestEqual(TEXT("The event runs something"), Event->FindPin(UEdGraphSchema_K2::PN_Then)->LinkedTo.Num(), 1);
+		}
+	}
+	TestEqual(TEXT("Events and their calls, one grey node is left"), EventGraph()->Nodes.Num(), 5);
+	TestLayout();
 	return true;
 }
 
@@ -1437,6 +1478,136 @@ bool FClarionMaterialScriptTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("The pasted name stays"), Read().Contains(TEXT("Add #Add_0\n  ConstA = 4\n")));
 	TestFalse(TEXT("Remove the paste"), Run(TEXT("del #Add_0")).bIsError);
 	TestEqual(TEXT("Text after the way back"), Read(), Text);
+	return true;
+}
+
+IMPLEMENT_CUSTOM_SIMPLE_AUTOMATION_TEST(FClarionSequenceScriptTest, FClarionExtendedTestBase, "ClarionExtended.Sequence.Script",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FClarionSequenceScriptTest::RunTest(const FString& Parameters)
+{
+	AssetPath = TEXT("/Game/__MCPTests/Auto/LS_Script");
+	Cleanup();
+	ON_SCOPE_EXIT { Cleanup(); };
+	ULevelSequence* Sequence = NewObject<ULevelSequence>(CreatePackage(*AssetPath), TEXT("LS_Script"), RF_Public | RF_Standalone | RF_Transactional);
+	Sequence->Initialize();
+	UMovieScene* Scene = Sequence->GetMovieScene();
+	Scene->SetDisplayRate(FFrameRate(30, 1));
+	const auto Run = [&](const FString& Script, bool bDryRun = false)
+	{
+		const TSharedRef<FJsonObject> Args = MakeShared<FJsonObject>();
+		Args->SetStringField(TEXT("asset_path"), AssetPath);
+		Args->SetStringField(TEXT("script"), Script);
+		Args->SetBoolField(TEXT("dry_run"), bDryRun);
+		return Call(TEXT("level_sequence_apply_delta"), Args);
+	};
+	const auto Read = [&]
+	{
+		const TSharedRef<FJsonObject> Args = MakeShared<FJsonObject>();
+		Args->SetStringField(TEXT("asset_path"), AssetPath);
+		const IClaireonTool::FToolResult Result = Call(TEXT("level_sequence_get_text"), Args);
+		return Result.bIsError ? Result.ErrorMessage : Result.Data->GetStringField(TEXT("text"));
+	};
+	const FString Empty = Read();
+	const TCHAR* Script = TEXT(
+		"Playback = 0..150\n"
+		"Spawnable:PointLight as Lamp\n"
+		"  Template.InitialLifeSpan = 5\n"
+		"  3DTransformTrack\n"
+		"    Section\n"
+		"      Location.X = 12.5\n"
+		"      Keys.Location.Z = 0: 100 | 30: 200 linear | 45.5: 250 constant | 2s: 0 user 3.5\n"
+		"      Infinity.Location.Z = Constant, Cycle\n"
+		"  Possessable as LightComponent0\n"
+		"    FloatTrack\n"
+		"      Property = Intensity\n"
+		"      Section\n"
+		"        Default = 8.5\n"
+		"  Possessable:BoxComponent as Box\n"
+		"    ByteTrack\n"
+		"      Property = BodyInstance.CollisionEnabled\n"
+		"      Section\n"
+		"        Default = QueryOnly\n"
+		"  BoolTrack\n"
+		"    Property = bCanBeDamaged\n"
+		"    Section\n"
+		"      Range = 10..60\n"
+		"      EaseIn = 5\n"
+		"      Keys = 10: True | 20..24: False\n"
+		"Spawnable:CineCameraActor as Cam\n"
+		"CameraCutTrack\n"
+		"  Section\n"
+		"    CameraBindingID = #Cam\n"
+		"EventTrack\n"
+		"  DisplayName = \"Doors\"\n"
+		"  Section\n"
+		"    Keys = 30: OpenDoor | 90: CloseDoor\n");
+	const IClaireonTool::FToolResult Dry = Run(Script, /*bDryRun=*/true);
+	TestFalse(TEXT("Dry run: ") + Dry.ErrorMessage, Dry.bIsError);
+	TestEqual(TEXT("A dry run changes nothing"), Read(), Empty);
+	TestNull(TEXT("A dry run makes no Blueprint"), Sequence->GetDirectorBlueprint());
+	const TGuardValue<TEnumAsByte<ESaveOnCompile>> SaveOnCompile(GetMutableDefault<UBlueprintEditorSettings>()->SaveOnCompile, SoC_Always);
+	const IClaireonTool::FToolResult Made = Run(Script);
+	TestFalse(TEXT("Nothing is saved without save"), FPackageName::DoesPackageExist(AssetPath));
+	if (!TestFalse(TEXT("Make a sequence: ") + Made.ErrorMessage, Made.bIsError))
+	{
+		return false;
+	}
+	TestTrue(TEXT("New events are named: ") + Made.Summary, Made.Summary.Contains(TEXT("OpenDoor, CloseDoor")) && !Made.Summary.Contains(TEXT("NOT")));
+	TestEqual(TEXT("Spawnables"), Scene->GetSpawnableCount(), 2);
+	const FGuid Lamp = Scene->GetSpawnable(Scene->GetSpawnable(0).GetName() == TEXT("Lamp") ? 0 : 1).GetGuid();
+	TestNotNull(TEXT("A spawnable gets a spawn track"), Scene->FindTrack(UMovieSceneSpawnTrack::StaticClass(), Lamp));
+	const UMovieSceneTrack* Move = Scene->FindTrack(UMovieScene3DTransformTrack::StaticClass(), Lamp);
+	const TArrayView<FMovieSceneDoubleChannel*> Channels = Move ? Move->GetAllSections()[0]->GetChannelProxy().GetChannels<FMovieSceneDoubleChannel>() : TArrayView<FMovieSceneDoubleChannel*>();
+	if (TestTrue(TEXT("Transform channels"), Channels.Num() == 9))
+	{
+		TestEqual(TEXT("Value without keys"), Channels[0]->GetDefault().Get(0.0), 12.5);
+		TestEqual(TEXT("Keys"), Channels[2]->GetNumKeys(), 4);
+		double Value = 0.0;
+		Channels[2]->Evaluate(ConvertFrameTime(FFrameTime(37), Scene->GetDisplayRate(), Scene->GetTickResolution()), Value);
+		TestTrue(TEXT("Linear between the keys"), Value > 215.0 && Value < 230.0);
+	}
+	const FString Text = Read();
+	for (const TCHAR* Part : { TEXT("Keys.Location.Z = 0: 100 | 30: 200 linear | 45.5: 250 constant | 60: 0 user 3.5\n"), TEXT("Infinity.Location.Z = Constant, Cycle\n"), TEXT("Range = 10..60\n"), TEXT("EaseIn = 5\n"), TEXT("Default = QueryOnly\n"), TEXT("Keys = 10: True | 20..24: False\n"), TEXT("Default = 8.5\n"), TEXT("CameraBindingID = #"), TEXT("Keys = 30: OpenDoor | 90: CloseDoor\n"), TEXT("Template.InitialLifeSpan = 5\n"), TEXT("DisplayName = \"Doors\"\n") })
+	{
+		TestTrue(FString::Printf(TEXT("Read: %s in %s"), Part, *Text), Text.Contains(Part));
+	}
+	const IClaireonTool::FToolResult Same = Run(Text);
+	TestFalse(TEXT("The text is a valid script: ") + Same.ErrorMessage, Same.bIsError);
+	TestEqual(TEXT("Text after its own script"), Read(), Text);
+
+	for (const TCHAR* Wrong : { TEXT("Nope"), TEXT("#Nope\n  Actor = None"), TEXT("#Lamp\n  Nope = 1"), TEXT("#Lamp\n  Template.Nope = 1"), TEXT("#Lamp\n  FloatTrack\n    Section"), TEXT("#Lamp\n  FloatTrack\n    Property = Nope"), TEXT("Section"), TEXT("Spawnable as X"),
+		TEXT("CameraCutTrack"), TEXT("Playback = all"), TEXT("Playback = 9..3"), TEXT("Playback = 0..9\nDisplayRate = 24"), TEXT("Possessable as X\n  Actor = NoSuchActor"), TEXT("#Lamp\n  3DTransformTrack\n    Section\n      Keys.Nope = 0: 1"), TEXT("#Lamp\n  3DTransformTrack\n    Section\n      Keys.Location.X = 0: a"),
+		TEXT("#Lamp\n  3DTransformTrack\n    Section\n      Keys.Location.X = 1"), TEXT("#Lamp\n  3DTransformTrack\n    Section\n      Keys.Location.X = 0: 1 curvy"), TEXT("EventTrack\n  Section\n    Keys = 0: OpenDoor(Nope=1)") })
+	{
+		TestTrue(FString::Printf(TEXT("Refused: %s"), Wrong), Run(FString(TEXT("Spawnable:PointLight as Extra\n")) + Wrong).bIsError);
+	}
+	TestEqual(TEXT("Text after mistakes"), Read(), Text);
+
+	// Single keys and the director Blueprint at the path of the sequence
+	const FString Section = FString::Printf(TEXT("#%s\n"), *Text.Mid(Text.Find(TEXT("3DTransformSection #")) + 20, 4));
+	const IClaireonTool::FToolResult Edit = Run(Section + TEXT("  Keys.Location.Z += 30: 210 | 70: 5\n  del Keys.Location.Z[45.5]"));
+	TestFalse(TEXT("Edit keys: ") + Edit.ErrorMessage, Edit.bIsError);
+	TestTrue(TEXT("Edited keys: ") + Read(), Read().Contains(TEXT("Keys.Location.Z = 0: 100 | 30: 210 | 60: 0 user 3.5 | 70: 5\n")));
+	const TSharedRef<FJsonObject> FillArgs = MakeShared<FJsonObject>();
+	FillArgs->SetStringField(TEXT("asset_path"), AssetPath);
+	FillArgs->SetStringField(TEXT("graph_name"), TEXT("Sequencer Events"));
+	FillArgs->SetStringField(TEXT("script"), TEXT("p = PrintString\nOpenDoor -> p"));
+	FillArgs->SetBoolField(TEXT("compile"), true);
+	const IClaireonTool::FToolResult Fill = Call(TEXT("bp_apply_delta"), FillArgs);
+	TestTrue(TEXT("Edit the event: ") + Fill.ErrorMessage + Fill.Summary, !Fill.bIsError && Fill.Summary.Contains(TEXT("compiled: 0 error(s)")));
+	TestFalse(TEXT("Remove"), Run(TEXT("del #Lamp")).bIsError);
+
+	// An actor of the open level and its component
+	UWorld* World = GEditor->GetEditorWorldContext().World();
+	FActorSpawnParameters Transient;
+	Transient.ObjectFlags = RF_Transient;
+	Transient.bTemporaryEditorActor = true;
+	AActor* Light = World->SpawnActor<APointLight>(FVector::ZeroVector, FRotator::ZeroRotator, Transient);
+	ON_SCOPE_EXIT { World->EditorDestroyActor(Light, false); };
+	const IClaireonTool::FToolResult Bound = Run(FString::Printf(TEXT("Possessable as Sun\n  Actor = %s\n  Possessable as LightComponent0\n    FloatTrack\n      Property = Intensity\n      Section\n        Keys = 0: 1"), *Light->GetName()));
+	TestFalse(TEXT("Bind an actor: ") + Bound.ErrorMessage, Bound.bIsError);
+	TestTrue(TEXT("Bound actor: ") + Read(), Read().Contains(TEXT("Possessable:PointLight as Sun")) && Read().Contains(TEXT(":") + Light->GetName()) && Read().Contains(TEXT("Possessable:PointLightComponent as LightComponent0")));
+	TestEqual(TEXT("Spawnables after the removal"), Scene->GetSpawnableCount(), 1);
 	return true;
 }
 

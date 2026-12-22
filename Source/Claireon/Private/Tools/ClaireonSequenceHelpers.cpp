@@ -621,6 +621,13 @@ bool FClaireonSequenceHelpers::CoerceKeyframeValue(UMovieSceneTrack* Track, cons
 // Director Blueprint event endpoint authoring
 // ---------------------------------------------------------------------------
 
+UBlueprint* FClaireonSequenceHelpers::LoadBlueprintOrDirector(const FString& Path)
+{
+	UObject* Asset = LoadObject<UObject>(nullptr, *Path);
+	const ULevelSequence* Sequence = Cast<ULevelSequence>(Asset);
+	return Sequence ? Sequence->GetDirectorBlueprint() : Cast<UBlueprint>(Asset);
+}
+
 UBlueprint* FClaireonSequenceHelpers::EnsureDirectorBlueprint(ULevelSequence* Sequence, FString& OutError)
 {
 	OutError.Reset();

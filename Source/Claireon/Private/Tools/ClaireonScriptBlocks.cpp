@@ -1021,6 +1021,8 @@ bool FClaireonScriptBlocks::Header(const FLine& Line)
 	const UFunction* Override = Blueprint && Blueprint->ParentClass ? Blueprint->ParentClass->FindFunctionByName(FName(*Name)) : nullptr;
 	// An event the graph has already is used as it is
 	const UK2Node_Event* Existing = Override ? FBlueprintEditorUtils::FindOverrideForFunction(Blueprint, Override->GetOuterUClass(), Override->GetFName()) : nullptr;
+	// The grey placeholder of a new Blueprint gives way to a real node
+	Existing = Existing && Existing->IsAutomaticallyPlacedGhostNode() ? nullptr : Existing;
 	const FString NodeRef = Existing ? Existing->NodeGuid.ToString(EGuidFormats::Digits) : Name;
 	const UEdGraphPin* Then = Existing ? Existing->FindPin(UEdGraphSchema_K2::PN_Then) : nullptr;
 	if (Then && !Then->LinkedTo.IsEmpty())

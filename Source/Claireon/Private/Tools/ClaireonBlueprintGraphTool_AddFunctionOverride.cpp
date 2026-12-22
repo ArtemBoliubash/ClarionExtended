@@ -3,6 +3,7 @@
 
 
 #include "Tools/ClaireonBlueprintGraphTool_AddFunctionOverride.h"
+#include "ClaireonBlueprintNodeFactory.h"
 #include "Tools/FToolSchemaBuilder.h"
 #include "ClaireonBlueprintHelpers.h"
 #include "Dom/JsonObject.h"
@@ -345,8 +346,7 @@ FToolResult ClaireonBlueprintGraphTool_AddFunctionOverride::AddFunctionOverride_
 
 	// 4. Check for existing override via TWO mechanisms
 	// 4a. Check for UK2Node_Event override in EventGraph
-	UK2Node_Event* ExistingEventOverride = FBlueprintEditorUtils::FindOverrideForFunction(
-		Blueprint, ParentClass, TargetFunc->GetFName());
+	UK2Node_Event* ExistingEventOverride = ClaireonBlueprintNodeFactory::FindOverride(Blueprint, ParentClass, TargetFunc->GetFName());
 	if (IsValid(ExistingEventOverride))
 	{
 		return MakeErrorResult(FString::Printf(

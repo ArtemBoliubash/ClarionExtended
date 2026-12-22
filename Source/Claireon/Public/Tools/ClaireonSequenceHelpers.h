@@ -57,6 +57,8 @@ public:
 	static double FrameToSeconds(const ULevelSequence* Sequence, FFrameNumber Frame);
 
 	// Director-Blueprint API
+	/** The Blueprint at a path, or the director Blueprint when the path is a Level Sequence */
+	static UBlueprint* LoadBlueprintOrDirector(const FString& Path);
 	static UBlueprint* EnsureDirectorBlueprint(ULevelSequence* Sequence, FString& OutError);
 	static UFunction* CreateEventEndpointNode(UBlueprint* DirectorBlueprint, FName EndpointName, ESequenceEventEndpointSignature Signature, FString& OutError);
 };

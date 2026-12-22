@@ -48,6 +48,9 @@ public class Claireon : ModuleRules
 			"MovieScene",        // UMovieScene, FMovieScenePossessable, channels
 			"MovieSceneTracks",  // UMovieSceneFloatTrack, UMovieSceneColorTrack, UMovieSceneBoolTrack
 			"LevelSequence",     // ULevelSequence asset type, ALevelSequenceActor
+			"MovieSceneTools",   // Events in the director Blueprint of a sequence
+			"Sequencer",         // Refresh of the open sequence editor
+			"LevelSequenceEditor",
 			"CinematicCamera",   // ACineCameraActor (referenced by ClaireonLevelSequenceTests)
 
 			// PIE actor query and init state dependencies

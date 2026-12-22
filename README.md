@@ -28,7 +28,7 @@ The plugin is based on [Claireon 2.2.0](https://github.com/believer-oss/claireon
 - [What changed compared to Claireon](#what-changed-compared-to-claireon)
 - [Reading a graph: JSON vs text](#reading-a-graph-json-vs-text)
 - [Editing a graph in one call](#editing-a-graph-in-one-call)
-- [Other assets as text](#other-assets-as-text): Behavior Trees, State Trees, widgets, materials, Data Assets
+- [Other assets as text](#other-assets-as-text): Behavior Trees, State Trees, Level Sequences, widgets, materials, Data Assets
 - [Blueprint search](#blueprint-search)
 - [Console commands](#console-commands)
 - [Tests](#tests)
@@ -125,6 +125,9 @@ Internal names are kept from Claireon: module `Claireon`, Python module `claireo
 - **A file checked out by another user** is reported when the Blueprint is opened, not only on save.
 - **Reading works while Play In Editor runs:** graphs, properties, search and logs. Edits stay blocked.
 - **`python_execute`** no longer breaks multiline strings in the sent code, and traceback line numbers match the code.
+- **Nothing is saved without being asked.** With "Save on Compile" in the editor settings every compile by a tool used to save the asset.
+- **Grey placeholder events** of a new Blueprint no longer block `event BeginPlay:` with "already exists".
+- **A Blueprint class** is found by the path of its asset, `/Game/AI/BP_Enemy`.
 - **No crash without rendering (`-nullrhi`):** under automation the plugin does not open asset editor windows.
 
 ## Reading a graph: JSON vs text
@@ -272,6 +275,42 @@ Parameters.Pause:float = 2.5
 - `#Idle` finds a state by name, `#Chase at 0` moves it, `#Idle as Rest` renames it.
 - `compile=True` lists the messages of the State Tree compiler.
 - Property functions and output bindings are kept and shown as comments, the script does not make them.
+
+### Level Sequences
+
+`level_sequence_get_text` and `level_sequence_apply_delta`:
+
+```
+DisplayRate = 30
+Playback = 0..150
+Spawnable:CineCameraActor as Cam
+  3DTransformTrack
+    Section
+      Location.X = -300
+      Keys.Location.Z = 0: 100 | 30: 200 linear | 2.5s: 250 constant
+Possessable as Door
+  Actor = BP_Door
+  Possessable as DoorMesh
+    FloatTrack
+      Property = LDMaxDrawDistance
+      Section
+        Range = 10..60
+        Keys = 10: 500 | 60: 0
+CameraCutTrack
+  Section
+    CameraBindingID = #Cam
+EventTrack
+  Section
+    Keys = 30: OpenDoor | 90: CloseDoor
+```
+
+- `Keys.Channel = ` replaces the keys of a channel, `+=` adds or changes single ones, `del Keys.Location.Z[30]` removes one. `Location.X = 5` is the value without keys.
+- After a value: `linear`, `constant`, `auto`, `user <slope per second>`, `break <in> <out>`, nothing is the smart auto of the editor.
+- `0..20: 5` is a key on every frame, baked animation gets short this way. A channel with more than `max_keys` keys is only counted.
+- `Actor = Label` binds an actor of the open level, a component is found by its name in the actor above. `Template.X = value` changes the object of a spawnable.
+- An event with pins takes values, `30: OpenDoor(Speed=2)`. One that does not exist is made in the director Blueprint without pins and named in the reply. `bp_get_graph` and `bp_apply_delta` open that Blueprint at the path of the sequence.
+- The script runs on a copy first, a mistake leaves the sequence as it was. An open Sequencer shows the changes at once.
+- Five real sequences take 27,777 characters with all keys up to 40 per channel, `level_sequence_inspect` 55,683.
 
 ### Widgets
 

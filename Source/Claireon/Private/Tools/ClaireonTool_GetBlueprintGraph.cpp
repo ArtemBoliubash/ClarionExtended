@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "Tools/ClaireonTool_GetBlueprintGraph.h"
+#include "Tools/ClaireonSequenceHelpers.h"
 #include "Tools/ClaireonGraphExpression.h"
 #include "Tools/ClaireonBlueprintGraphEditToolBase.h" // kBPCategory
 #include "ClaireonPathResolver.h"
@@ -1186,7 +1187,7 @@ IClaireonTool::FToolResult ClaireonTool_GetBlueprintGraph::Execute(const TShared
 
 UBlueprint* ClaireonTool_GetBlueprintGraph::LoadBlueprintFromPath(const FString& AssetPath, FString& OutError)
 {
-	UBlueprint* Blueprint = LoadObject<UBlueprint>(nullptr, *AssetPath);
+	UBlueprint* Blueprint = FClaireonSequenceHelpers::LoadBlueprintOrDirector(AssetPath);
 	if (!IsValid(Blueprint))
 	{
 		OutError = FString::Printf(TEXT("Failed to load Blueprint at path: %s. Ensure the path is correct and the asset is a Blueprint."), *AssetPath);

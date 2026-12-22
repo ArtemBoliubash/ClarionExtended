@@ -9,6 +9,7 @@
 class UBlueprint;
 class UEdGraph;
 class UEdGraphNode;
+class UK2Node_Event;
 
 /**
  * Single source of truth for K2 Blueprint node construction from a typed JSON spec.
@@ -82,4 +83,7 @@ namespace ClaireonBlueprintNodeFactory
 		UEdGraph* Graph,
 		const TSharedPtr<FJsonObject>& Params,
 		const FVector2D& Position);
+
+	/** The event node that overrides a function. A grey placeholder of a new Blueprint does not count and is removed */
+	UK2Node_Event* FindOverride(UBlueprint* Blueprint, UClass* Class, FName FunctionName);
 }

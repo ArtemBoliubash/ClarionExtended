@@ -5,6 +5,7 @@
 #include "ClaireonLog.h"
 
 #include "BlueprintEditorLibrary.h"
+#include "BlueprintEditorSettings.h"
 #include "Dom/JsonObject.h"
 #include "Engine/Blueprint.h"
 
@@ -253,6 +254,8 @@ FClaireonSafeExecResult ClaireonSafeExec::ExecuteTool(
 	const TSharedPtr<FJsonObject>& Arguments)
 {
 	FClaireonSafeExecResult Result;
+	// With "Save on Compile" in the editor settings every compile would save the asset, a tool saves only when asked
+	const TGuardValue<TEnumAsByte<ESaveOnCompile>> NoSave(GetMutableDefault<UBlueprintEditorSettings>()->SaveOnCompile, SoC_Never);
 	TCHAR ExceptionMsg[2048] = {};
 
 	// Reject undeclared arguments BEFORE executing: the tool would ignore them,
@@ -374,6 +377,8 @@ FClaireonSafeExecResult ClaireonSafeExec::ExecuteTool(
 	const TSharedPtr<FJsonObject>& Arguments)
 {
 	FClaireonSafeExecResult Result;
+	// With "Save on Compile" in the editor settings every compile would save the asset, a tool saves only when asked
+	const TGuardValue<TEnumAsByte<ESaveOnCompile>> NoSave(GetMutableDefault<UBlueprintEditorSettings>()->SaveOnCompile, SoC_Never);
 
 	// Same pre-execution gate as the Windows path. See the comment there.
 	{

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "Tools/ClaireonBlueprintGraphEditToolBase.h"
+#include "Tools/ClaireonSequenceHelpers.h"
 #include "Tools/ClaireonAssetUtils.h"
 #include "ClaireonLog.h"
 #include "ClaireonBlueprintHelpers.h"
@@ -937,12 +938,13 @@ bool ClaireonBlueprintGraphEditToolBase::ResolveBlueprintAndGraph(
 	}
 	InOutAssetPath = ResolveResult.ResolvedPath.Path;
 
-	OutBlueprint = LoadObject<UBlueprint>(nullptr, *InOutAssetPath);
+	OutBlueprint = FClaireonSequenceHelpers::LoadBlueprintOrDirector(InOutAssetPath);
 	if (!IsValid(OutBlueprint))
 	{
 		OutError = MakeErrorResult(FString::Printf(TEXT("Failed to load Blueprint: %s"), *InOutAssetPath));
 		return false;
 	}
+	InOutAssetPath = OutBlueprint->GetPathName();
 
 	// Graph: default to EventGraph, or caller-supplied graph_name. Mirrors
 	// bp_open's default handling.

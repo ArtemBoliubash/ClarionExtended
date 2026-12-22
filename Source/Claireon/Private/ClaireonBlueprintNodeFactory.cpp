@@ -1090,8 +1090,7 @@ namespace ClaireonBlueprintNodeFactory
 				return Out;
 			}
 
-			UK2Node_Event* ExistingOverride = FBlueprintEditorUtils::FindOverrideForFunction(
-				Blueprint, EventSourceClass, TargetFunc->GetFName());
+			UK2Node_Event* ExistingOverride = FindOverride(Blueprint, EventSourceClass, TargetFunc->GetFName());
 			if (IsValid(ExistingOverride))
 			{
 				Out.Error = FString::Printf(TEXT("Override for '%s' already exists (node GUID: %s), use that node"),
@@ -1870,5 +1869,17 @@ namespace ClaireonBlueprintNodeFactory
 		Out.Description = Desc;
 		Out.bAlreadyAdded = true; // factory already added to graph
 		return Out;
+	}
+
+	UK2Node_Event* FindOverride(UBlueprint* Blueprint, UClass* Class, FName FunctionName)
+	{
+		UK2Node_Event* Event = FBlueprintEditorUtils::FindOverrideForFunction(Blueprint, Class, FunctionName);
+		if (Event && Event->IsAutomaticallyPlacedGhostNode())
+		{
+			Event->GetGraph()->Modify();
+			Event->GetGraph()->RemoveNode(Event);
+			return nullptr;
+		}
+		return Event;
 	}
 }
