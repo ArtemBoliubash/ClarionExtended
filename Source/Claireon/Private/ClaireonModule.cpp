@@ -759,6 +759,7 @@
 
 // Animation Graph inspection MCP tools
 #include "Tools/ClaireonTool_AnimGraphInspect.h"
+#include "Tools/ClaireonTool_AnimGraphGetText.h"
 #include "Tools/ClaireonTool_AnimGraphGetGraph.h"
 #include "Tools/ClaireonTool_AnimGraphGetNode.h"
 #include "Tools/ClaireonTool_AnimGraphGetStateMachine.h"
@@ -2148,6 +2149,7 @@ TArray<TSharedPtr<IClaireonTool>> FClaireonBuiltinToolProvider::GetTools() const
 
 	// Animation Graph inspection MCP tools
 	Tools.Add(MakeShared<ClaireonTool_AnimGraphInspect>());
+	Tools.Add(MakeShared<ClaireonTool_AnimGraphGetText>());
 	Tools.Add(MakeShared<ClaireonTool_AnimGraphGetGraph>());
 	Tools.Add(MakeShared<ClaireonTool_AnimGraphGetNode>());
 	Tools.Add(MakeShared<ClaireonTool_AnimGraphGetStateMachine>());

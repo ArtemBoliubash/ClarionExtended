@@ -11,8 +11,6 @@
 #include "Tools/ClaireonWidgetScript.h"
 #include "Blueprint/WidgetTree.h"
 #include "Kismet2/BlueprintEditorUtils.h"
-#include "Kismet2/CompilerResultsLog.h"
-#include "Kismet2/KismetEditorUtilities.h"
 #include "ScopedTransaction.h"
 #include "WidgetBlueprint.h"
 
@@ -138,32 +136,7 @@ IClaireonTool::FToolResult FClaireonWidgetBPTool_ApplyDelta::RunScript(const TSh
 	}
 
 	FString Status = Runner.Report();
-	bool bCompile = false;
-	bool bSave = false;
-	bool bSaved = false;
-	Arguments->TryGetBoolField(TEXT("compile"), bCompile);
-	Arguments->TryGetBoolField(TEXT("save"), bSave);
-	if (bCompile || bSave)
-	{
-		FCompilerResultsLog Log;
-		FKismetEditorUtilities::CompileBlueprint(Blueprint, EBlueprintCompileOptions::SkipSave, &Log);
-		Status += FString::Printf(TEXT("\ncompiled: %d error(s), %d warning(s)"), Log.NumErrors, Log.NumWarnings);
-		int32 Shown = 0;
-		for (const TSharedRef<FTokenizedMessage>& Message : Log.Messages)
-		{
-			if (Message->GetSeverity() <= EMessageSeverity::Warning && Shown++ < 10)
-			{
-				Status += TEXT("\n  ") + Message->ToText().ToString();
-			}
-		}
-		Error = TEXT("the Blueprint does not compile");
-		bSaved = bSave && Log.NumErrors == 0 && ClaireonAssetUtils::SaveAsset(Blueprint, Error);
-	}
-	if (bSave)
-	{
-		Status += bSaved ? TEXT("\nsaved") : *(TEXT("\nNOT saved: ") + Error);
-	}
 	const TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
-	Data->SetBoolField(TEXT("saved"), bSaved);
+	Data->SetBoolField(TEXT("saved"), ClaireonAssetUtils::CompileAndSave(Blueprint, Arguments, Status));
 	return MakeSuccessResult(Data, Status);
 }

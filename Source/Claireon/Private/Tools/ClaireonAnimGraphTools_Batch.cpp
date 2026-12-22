@@ -5,6 +5,8 @@
 #include "Tools/ClaireonAnimEditToolBase.h"
 #include "Tools/ClaireonAnimGraphEditBase.h"
 #include "Tools/ClaireonAnimGraphHelpers.h"
+#include "Tools/ClaireonAnimScript.h"
+#include "Tools/ClaireonTreeText.h"
 #include "Tools/ClaireonPropertyUtils.h"
 #include "ClaireonNameResolver.h"
 #include "ClaireonBlueprintHelpers.h"
@@ -120,16 +122,24 @@ FString ClaireonAnimGraphTool_ApplyDelta::GetOperation() const { return TEXT("ap
 
 FString ClaireonAnimGraphTool_ApplyDelta::GetDescription() const
 {
-	return TEXT("Apply a batch of animation graph edits in one call against the open Animation Blueprint session. "
-		"Session-mode tool: open via animbp_open first and pass its session_id. Execution order is fixed: "
-		"disconnect -> remove_nodes -> nodes (create) -> connections. New nodes are referenced by local 'id', "
-		"existing nodes by GUID or title. Returns full graph state with id_map of local-id -> GUID.");
+	return TEXT("Edit the anim graphs, state machines and transition rules of an Anim Blueprint with 'script', short indented text. It is the text animbp_get_text shows. An error changes nothing.");
 }
 
 TSharedPtr<FJsonObject> ClaireonAnimGraphTool_ApplyDelta::GetInputSchema() const
 {
 	FToolSchemaBuilder S;
-	S.AddString(TEXT("session_id"), TEXT("Session ID"), true);
+	S.AddString(TEXT("asset_path"), TEXT("Anim Blueprint asset path, goes with script."));
+	S.AddString(TEXT("script"), TEXT("Edits as text, the form animbp_get_text shows. 'graph AnimGraph' has the lines of bp_apply_delta under it: "
+		"'idle = AnimGraphNode_SequencePlayer', 'idle.Sequence = /Game/Idle', 'idle.bLoopAnimation = true', 'Output <- idle.Pose' feeds the result, "
+		"'n.Alpha <- bind(Movement.Speed)' binds a property, '<- bind(None)' ends it, 'access(Movement.Speed)' reads a path in an expression. "
+		"'m = AnimGraphNode_StateMachine' with 'm.Name = Locomotion' makes a state machine. 'machine Locomotion' has under it 'Entry -> Idle', 'state Idle', 'conduit C' and "
+		"'alias A' (with 'States = Idle, Run' or 'all'), 'Idle -> Run' (a transition). Under a state 'Output <- p.Pose' and its nodes, under a transition "
+		"'Rule <- Speed > 10' or 'Rule = true' and settings like 'CrossfadeDuration = 0.2'. 'state Idle as Rest' renames, 'del Idle', 'del Idle -> Run'. "
+		"'var', 'delvar' and 'default' lines of bp_apply_delta are not indented."));
+	S.AddBoolean(TEXT("compile"), TEXT("Compile and list errors."));
+	S.AddBoolean(TEXT("save"), TEXT("Compile and save, a read-only file is checked out first. Not saved with compile errors."));
+	S.AddBoolean(TEXT("dry_run"), TEXT("Only check it."));
+	S.AddString(TEXT("session_id"), TEXT("Session of animbp_open for the arrays below, not used with script."));
 	S.AddObject(TEXT("disconnect"), TEXT("Array of connections to break first. Each: {node (GUID/title), pin, target_node? (GUID/title for selective disconnect)}"));
 	S.AddObject(TEXT("remove_nodes"), TEXT("Array of node GUIDs or titles to remove"));
 	S.AddObject(TEXT("nodes"), TEXT("Array of nodes to create. Each: {id (local ref), class, position?: {x,y}, properties?: {path: value}}"));
@@ -139,6 +149,16 @@ TSharedPtr<FJsonObject> ClaireonAnimGraphTool_ApplyDelta::GetInputSchema() const
 
 FToolResult ClaireonAnimGraphTool_ApplyDelta::Execute(const TSharedPtr<FJsonObject>& Arguments)
 {
+	FString Script;
+	if (Arguments->TryGetStringField(TEXT("script"), Script))
+	{
+		return FClaireonAnimScript::Apply(Arguments, Script);
+	}
+	FString OptionError;
+	if (FClaireonTreeText::HasScriptOption(Arguments, OptionError))
+	{
+		return MakeErrorResult(OptionError);
+	}
 	FString SessionId;
 	FAnimGraphEditToolData* Data = nullptr;
 	FToolResult Error;

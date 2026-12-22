@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "Tools/ClaireonGraphExpression.h"
+#include "Tools/ClaireonAnimNodeText.h"
 
 #include "ClaireonBlueprintHelpers.h"
 
@@ -337,6 +338,16 @@ bool FClaireonGraphExpression::WriteNode(const UEdGraphPin* Output, int32 Level,
 		{
 			bWritten = WriteMember(Node->FindPin(UEdGraphSchema_K2::PN_Self), Name);
 		}
+	}
+	else if (const FString Access = FClaireonAnimNodeText::AccessPath(Node); !Access.IsEmpty())
+	{
+		bool bPlain = true;
+		for (const TCHAR C : Access)
+		{
+			bPlain &= FChar::IsAlnum(C) || C == TEXT('_') || C == TEXT('.');
+		}
+		Text = TEXT("access(") + (bPlain ? Access : TEXT("\"") + Access + TEXT("\"")) + TEXT(")");
+		bWritten = true;
 	}
 	else if (Node->IsA<UK2Node_Self>())
 	{

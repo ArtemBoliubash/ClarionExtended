@@ -1684,8 +1684,8 @@ namespace ClaireonBlueprintNodeFactory
 			NewNode->CreateNewGuid();
 			NewNode->SetFlags(RF_Transactional);
 			Graph->AddNode(NewNode, false, false);
-			// A return node copies its pins from the return node the function already has
-			if (NewNode->IsA<UK2Node_FunctionResult>())
+			// A return node copies its pins from the return node the function already has, a state machine makes its graph
+			if (NewNode->IsA<UK2Node_FunctionResult>() || NewNode->IsA<UAnimGraphNode_Base>())
 			{
 				NewNode->PostPlacedNewNode();
 			}

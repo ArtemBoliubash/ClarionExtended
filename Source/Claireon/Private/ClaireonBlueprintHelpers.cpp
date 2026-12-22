@@ -923,7 +923,8 @@ namespace ClaireonBlueprintHelpers
 			}
 		}
 
-		return nullptr;
+		// Graphs of states and transitions share names, the path in the Blueprint tells them apart
+		return GraphName.Contains(TEXT(".")) ? FindObject<UEdGraph>(Blueprint, *GraphName) : nullptr;
 	}
 
 	const TCHAR* GraphKindToWireString(EClaireonGraphKind Kind)

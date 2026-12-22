@@ -78,6 +78,9 @@ namespace ClaireonAssetUtils
 	 */
 	CLAIREON_API bool SaveAsset(UObject* Asset, FString& OutError);
 
+	/** Does what the 'compile' and 'save' arguments ask for and adds the result to OutStatus. True when it was saved */
+	CLAIREON_API bool CompileAndSave(UBlueprint* Blueprint, const TSharedPtr<FJsonObject>& Arguments, FString& OutStatus);
+
 	/**
 	 * Assert that an asset's inner UObject name matches its containing
 	 * package's short-name. Returns true on match; on mismatch populates

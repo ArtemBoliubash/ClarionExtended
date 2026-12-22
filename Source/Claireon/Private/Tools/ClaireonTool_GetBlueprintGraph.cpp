@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "Tools/ClaireonTool_GetBlueprintGraph.h"
+#include "Tools/ClaireonAnimNodeText.h"
 #include "Tools/ClaireonSequenceHelpers.h"
 #include "Tools/ClaireonGraphExpression.h"
 #include "Tools/ClaireonBlueprintGraphEditToolBase.h" // kBPCategory
@@ -2101,6 +2102,7 @@ FString ClaireonTool_GetBlueprintGraph::BuildGraphText(const UEdGraph* Graph, co
 					Links.IsEmpty() ? TEXT("") : *(TEXT(" -> ") + FString::Join(Links, TEXT(", "))));
 			}
 		}
+		Out += FClaireonAnimNodeText::Write(Node);
 	}
 	return Out;
 }

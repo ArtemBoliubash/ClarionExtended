@@ -792,6 +792,30 @@ bool FClaireonScriptBlocks::ParsePostfix(FValue& Out)
 				return false;
 			}
 		}
+		else if (Token.Text == TEXT("access"))
+		{
+			// access(Movement.Speed) is a Property Access node
+			FString Path;
+			while (!AtEnd() && !IsSymbol(TEXT(")")))
+			{
+				Path += Tokens[At++].Text;
+			}
+			if (!Expect(TEXT(")")))
+			{
+				return false;
+			}
+			const TSharedRef<FJsonObject> Spec = MakeShared<FJsonObject>();
+			Spec->SetStringField(TEXT("node_type"), TEXT("Generic"));
+			Spec->SetStringField(TEXT("class_name"), TEXT("K2Node_PropertyAccess"));
+			Out.Kind = FValue::EKind::Pin;
+			Out.Node = AddNode(Spec);
+			Out.Pin = TEXT("#out");
+			const TSharedRef<FJsonObject> Default = MakeShared<FJsonObject>();
+			Default->SetStringField(TEXT("node"), Out.Node);
+			Default->SetStringField(TEXT("pin"), TEXT("Path"));
+			Default->SetStringField(TEXT("value"), Path);
+			Defaults.Add(MakeShared<FJsonValueObject>(Default));
+		}
 		else if (!ParseCall(FindFunction(FString(), Token.Text), Token.Text, nullptr, Out))
 		{
 			return false;

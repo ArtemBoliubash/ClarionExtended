@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 #include "Tools/ClaireonTool_ApplyBlueprintDelta.h"
+#include "Tools/ClaireonAnimNodeText.h"
+#include "AnimGraphNode_Base.h"
 #include "Tools/ClaireonBlueprintGraphEditToolBase.h"
 #include "Tools/ClaireonAnimEditToolBase.h" // FToolSchemaBuilder
 #include "ClaireonBlueprintNodeFactory.h"
@@ -207,7 +209,8 @@ namespace ClaireonTool_ApplyBlueprintDelta_Private
 		const FString Wanted = PinName.Replace(TEXT(" "), TEXT(""));
 		for (UEdGraphPin* Pin : Node->Pins)
 		{
-			if (Pin && !Pin->bHidden && Node->GetPinDisplayName(Pin).ToString().Replace(TEXT(" "), TEXT("")).Equals(Wanted, ESearchCase::IgnoreCase))
+			if (Pin && !Pin->bHidden && (Node->GetPinDisplayName(Pin).ToString().Replace(TEXT(" "), TEXT("")).Equals(Wanted, ESearchCase::IgnoreCase)
+				|| Pin->PinName.ToString().Replace(TEXT(" "), TEXT("")).Equals(Wanted, ESearchCase::IgnoreCase)))
 			{
 				return Pin;
 			}
@@ -341,6 +344,11 @@ FToolResult ClaireonTool_ApplyBlueprintDelta::Execute(const TSharedPtr<FJsonObje
 
 FString ClaireonTool_ApplyBlueprintDelta::WithCode(const FString& Message)
 {
+	// The error of a script inside another one has its code
+	if (Message.StartsWith(TEXT("[")))
+	{
+		return Message;
+	}
 	// Quoted names say nothing about the kind of the error
 	FString Plain;
 	bool bQuoted = false;
@@ -572,6 +580,10 @@ FToolResult ClaireonTool_ApplyBlueprintDelta::ApplyOne(const TSharedPtr<FJsonObj
 	TArray<UEdGraphNode*> EditedNodes;
 	const auto RollBack = [&]()
 	{
+		if (bCallerUndoes)
+		{
+			return;
+		}
 		ON_SCOPE_EXIT
 		{
 			// A graph panel adds widgets for new nodes on its next tick, even for nodes taken back by now
@@ -1072,6 +1084,7 @@ FToolResult ClaireonTool_ApplyBlueprintDelta::ApplyOne(const TSharedPtr<FJsonObj
 		FString PinName;
 		FString Value;
 		int32 Index;
+		bool bBinding = false;
 	};
 	TArray<FDeferredDefault> DeferredDefaults;
 	const auto ApplyDefault = [&](UEdGraphNode* Node, UEdGraphPin* Pin, const FString& Given) -> FString
@@ -1155,6 +1168,27 @@ FToolResult ClaireonTool_ApplyBlueprintDelta::ApplyOne(const TSharedPtr<FJsonObj
 				{
 					return CancelAndError(FString::Printf(
 						TEXT("pin_defaults[%d] node '%s': %s"), PinDefaultIdx, *NodeRef, *FindErr));
+				}
+
+				// Settings and bindings of anim graph nodes have no pin
+				bool bBinding = false;
+				EntryObj->TryGetBoolField(TEXT("binding"), bBinding);
+				FClaireonAnimNodeText::ShowPin(Node, PinName, /*bOnlyPoses=*/true);
+				if (bBinding || FClaireonAnimNodeText::IsSetting(Node, PinName))
+				{
+					// The saved pose a node reads may get its name further down, a new link ends the bindings of its array
+					if (bBinding || PinName == TEXT("Cache"))
+					{
+						DeferredDefaults.Add({ Node, PinName, Value, PinDefaultIdx, bBinding });
+					}
+					else if (!FClaireonAnimNodeText::Set(Node, PinName, Value, FindErr))
+					{
+						return CancelAndError(FString::Printf(TEXT("pin_defaults[%d]: %s"), PinDefaultIdx, *FindErr));
+					}
+					EditedNodes.AddUnique(Node);
+					Data->LastOperationAffectedNodes.Add(Node->NodeGuid);
+					++PinDefaultIdx;
+					continue;
 				}
 
 				UEdGraphPin* Pin = BPApplyDelta_FindPinOnNode(Node, PinName, FindErr);
@@ -1281,12 +1315,22 @@ FToolResult ClaireonTool_ApplyBlueprintDelta::ApplyOne(const TSharedPtr<FJsonObj
 				return CancelAndError(FString::Printf(TEXT("connections[%d] to '%s': %s"), ConnIdx, *ToRef, *FindErr));
 			}
 
+			// Anim graph nodes named without a pin give and take their pose
+			if (FromPinName == TEXT("then") && FromNode->IsA<UAnimGraphNode_Base>())
+			{
+				FromPinName = TEXT("#out");
+			}
+			if (ToPinName == TEXT("execute") && ToNode->IsA<UAnimGraphNode_Base>())
+			{
+				ToPinName = TEXT("#0");
+			}
 			UEdGraphPin* FromPin = BPApplyDelta_FindPinOnNode(FromNode, FromPinName, FindErr);
 			if (!FromPin)
 			{
 				FailingConnectionIndex = ConnIdx;
 				return CancelAndError(FString::Printf(TEXT("connections[%d] %s.%s: %s"), ConnIdx, *FromRef, *FromPinName, *FindErr));
 			}
+			FClaireonAnimNodeText::ShowPin(ToNode, ToPinName, /*bOnlyPoses=*/false);
 			UEdGraphPin* ToPin = BPApplyDelta_FindPinOnNode(ToNode, ToPinName, FindErr);
 			if (!ToPin)
 			{
@@ -1396,8 +1440,17 @@ FToolResult ClaireonTool_ApplyBlueprintDelta::ApplyOne(const TSharedPtr<FJsonObj
 	for (const FDeferredDefault& Deferred : DeferredDefaults)
 	{
 		FString DefaultError;
-		UEdGraphPin* Pin = BPApplyDelta_FindPinOnNode(Deferred.Node, Deferred.PinName, DefaultError);
-		if (Pin && Pin->PinType.PinCategory == UEdGraphSchema_K2::PC_Wildcard)
+		const bool bSetting = Deferred.bBinding || FClaireonAnimNodeText::IsSetting(Deferred.Node, Deferred.PinName);
+		UEdGraphPin* Pin = bSetting ? nullptr : BPApplyDelta_FindPinOnNode(Deferred.Node, Deferred.PinName, DefaultError);
+		if (Deferred.bBinding)
+		{
+			FClaireonAnimNodeText::Bind(Deferred.Node, Deferred.PinName, Deferred.Value, DefaultError);
+		}
+		else if (bSetting)
+		{
+			FClaireonAnimNodeText::Set(Deferred.Node, Deferred.PinName, Deferred.Value, DefaultError);
+		}
+		else if (Pin && Pin->PinType.PinCategory == UEdGraphSchema_K2::PC_Wildcard)
 		{
 			DefaultError = FString::Printf(TEXT("pin '%s' has no type yet, wire one of the wildcard pins of the node first"), *Deferred.PinName);
 		}
@@ -1818,6 +1871,23 @@ bool ClaireonTool_ApplyBlueprintDelta::ParseScript(const FString& Script, const 
 		return true;
 	};
 
+	// 'pin <- bind(Path)' of an anim graph node
+	const auto AddBinding = [&PinDefaults](const FString& Text, const FString& Node, const FString& Pin)
+	{
+		FString Path = Text.TrimStartAndEnd();
+		if (!Path.RemoveFromStart(TEXT("bind(")) || !Path.RemoveFromEnd(TEXT(")")))
+		{
+			return false;
+		}
+		TSharedPtr<FJsonObject> Entry = MakeShared<FJsonObject>();
+		Entry->SetStringField(TEXT("node"), Node);
+		Entry->SetStringField(TEXT("pin"), Pin);
+		Entry->SetStringField(TEXT("value"), Path);
+		Entry->SetBoolField(TEXT("binding"), true);
+		PinDefaults.Add(MakeShared<FJsonValueObject>(Entry));
+		return true;
+	};
+
 	TArray<FString> Lines;
 	Script.ParseIntoArrayLines(Lines, false);
 	// Indents count from the least indented line, a script inside indented code shifts every line
@@ -1937,6 +2007,10 @@ bool ClaireonTool_ApplyBlueprintDelta::ParseScript(const FString& Script, const 
 			{
 				const bool bIncoming = Back != INDEX_NONE;
 				const FString Pin = Unquote(StripType(Body.Left(bIncoming ? Back : Arrow)));
+				if (bIncoming && AddBinding(Body.Mid(Back + 2), CurrentNode, Pin))
+				{
+					continue;
+				}
 				if (bIncoming && Blocks.IsUnchanged(Body.Mid(Back + 2), CurrentNode, Pin))
 				{
 					continue;
@@ -1979,7 +2053,7 @@ bool ClaireonTool_ApplyBlueprintDelta::ParseScript(const FString& Script, const 
 		// A bp_get_graph node line starts with the GUID id, the rest of it describes the node
 		const bool bHexId = Words.Num() > 0 && Words[0].Len() >= 8
 			&& !Words[0].Contains(TEXT(".")) && Words[0].Len() == FCString::Strspn(*Words[0], TEXT("0123456789ABCDEFabcdef"));
-		if (bHexId && (Words.Num() == 1 || Words[1] != TEXT("=")) && FindOutsideQuotes(Line, TEXT("->")) == INDEX_NONE)
+		if (bHexId && (Words.Num() == 1 || (Words[1] != TEXT("=") && Words[1] != TEXT("->"))))
 		{
 			CurrentNode = Words[0];
 			const int32 Kind = Words.IndexOfByPredicate([](const FString& Word)
@@ -2156,8 +2230,22 @@ bool ClaireonTool_ApplyBlueprintDelta::ParseScript(const FString& Script, const 
 				OutError = Where + TEXT(": '<-' needs a pin on its left, as in node.pin <- value");
 				return false;
 			}
-			if (Blocks.IsUnchanged(Line.Mid(Feed + 2), NodeRef, PinName))
+			if (AddBinding(Line.Mid(Feed + 2), NodeRef, PinName) || Blocks.IsUnchanged(Line.Mid(Feed + 2), NodeRef, PinName))
 			{
+				continue;
+			}
+			// A pin with spaces in its name, as 'id.Is Moving Fast'
+			FString FromNode, FromPin, NotFound;
+			TMap<FString, UEdGraphNode*> NoIds;
+			ParseEndpoint(Line.Mid(Feed + 2), TEXT(""), FromNode, FromPin);
+			if (Graph && FromPin.Contains(TEXT(" ")) && !Blocks.IsExpression(Line.Mid(Feed + 2)) && BPApplyDelta_ResolveNodeRef(FromNode, NoIds, const_cast<UEdGraph*>(Graph), NotFound))
+			{
+				TSharedPtr<FJsonObject> Entry = MakeShared<FJsonObject>();
+				Entry->SetStringField(TEXT("from"), FromNode);
+				Entry->SetStringField(TEXT("from_pin"), FromPin);
+				Entry->SetStringField(TEXT("to"), NodeRef);
+				Entry->SetStringField(TEXT("to_pin"), PinName);
+				Connections.Add(MakeShared<FJsonValueObject>(Entry));
 				continue;
 			}
 			if (!Blocks.Assign(Line.Mid(Feed + 2), NodeRef, PinName, LineIdx + 1))

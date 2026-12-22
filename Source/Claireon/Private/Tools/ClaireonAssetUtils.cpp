@@ -10,6 +10,8 @@
 #include "AssetRegistry/ARFilter.h"
 #include "Engine/Blueprint.h"
 #include "Kismet2/BlueprintEditorUtils.h"
+#include "Kismet2/CompilerResultsLog.h"
+#include "Kismet2/KismetEditorUtilities.h"
 #include "Dom/JsonValue.h"
 #include "Misc/PackageName.h"
 #include "Misc/Paths.h"
@@ -574,6 +576,37 @@ bool AssertInnerNameMatchesPackage(const UObject* Asset, FString& OutError)
 		*PackageName, *PackageShortName, *InnerName,
 		*Asset->GetClass()->GetName());
 	return false;
+}
+
+bool CompileAndSave(UBlueprint* Blueprint, const TSharedPtr<FJsonObject>& Arguments, FString& OutStatus)
+{
+	bool bCompile = false;
+	bool bSave = false;
+	Arguments->TryGetBoolField(TEXT("compile"), bCompile);
+	Arguments->TryGetBoolField(TEXT("save"), bSave);
+	if (!bCompile && !bSave)
+	{
+		return false;
+	}
+	FCompilerResultsLog Log;
+	FKismetEditorUtilities::CompileBlueprint(Blueprint, EBlueprintCompileOptions::SkipSave, &Log);
+	OutStatus += FString::Printf(TEXT("\ncompiled: %d error(s), %d warning(s)"), Log.NumErrors, Log.NumWarnings);
+	int32 Shown = 0;
+	for (const TSharedRef<FTokenizedMessage>& Message : Log.Messages)
+	{
+		if (Message->GetSeverity() <= EMessageSeverity::Warning && Shown++ < 10)
+		{
+			OutStatus += TEXT("\n  ") + Message->ToText().ToString();
+		}
+	}
+	if (!bSave)
+	{
+		return false;
+	}
+	FString Error = TEXT("the Blueprint does not compile");
+	const bool bSaved = Log.NumErrors == 0 && SaveAsset(Blueprint, Error);
+	OutStatus += bSaved ? TEXT("\nsaved") : *(TEXT("\nNOT saved: ") + Error);
+	return bSaved;
 }
 
 } // namespace ClaireonAssetUtils

@@ -63,10 +63,14 @@
 #include "MovieSceneSection.h"
 #include "Tracks/MovieScene3DTransformTrack.h"
 #include "Tracks/MovieSceneSpawnTrack.h"
+#include "Animation/AnimBlueprint.h"
+#include "Animation/Skeleton.h"
+#include "Factories/AnimBlueprintFactory.h"
 #include "StateTree.h"
 #include "StateTreeEditorData.h"
 #include "StateTreeFactory.h"
 #include "StateTreeState.h"
+#include "UObject/StrongObjectPtr.h"
 #include "WidgetBlueprint.h"
 #include "WidgetBlueprintFactory.h"
 
@@ -2001,6 +2005,129 @@ bool FClarionSequenceScriptTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("Out of the folder"), Run(TEXT("Marks = None\n#Sun\n  Folder = None")).bIsError);
 	TestFalse(TEXT("No folder and marks: ") + Read(), Read().Contains(TEXT("Lights/Key")) || Read().Contains(TEXT("Marks")));
 	TestTrue(TEXT("Refused: marks"), Run(TEXT("Marks = door")).bIsError);
+	return true;
+}
+
+IMPLEMENT_CUSTOM_SIMPLE_AUTOMATION_TEST(FClarionAnimBlueprintScriptTest, FClarionExtendedTestBase, "ClarionExtended.AnimBlueprint.Script",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FClarionAnimBlueprintScriptTest::RunTest(const FString& Parameters)
+{
+	AssetPath = TEXT("/Game/__MCPTests/Auto/ABP_Script");
+	Cleanup();
+	ON_SCOPE_EXIT { Cleanup(); };
+	// The compile collects garbage
+	const TStrongObjectPtr<UAnimBlueprintFactory> Factory(NewObject<UAnimBlueprintFactory>());
+	Factory->TargetSkeleton = LoadObject<USkeleton>(nullptr, TEXT("/Engine/EngineMeshes/SkeletalCube_Skeleton.SkeletalCube_Skeleton"));
+	UBlueprint* Anim = Cast<UBlueprint>(FAssetToolsModule::GetModule().Get().CreateAsset(TEXT("ABP_Script"), TEXT("/Game/__MCPTests/Auto"), UAnimBlueprint::StaticClass(), Factory.Get()));
+	if (!TestNotNull(TEXT("Anim Blueprint"), Anim))
+	{
+		return false;
+	}
+	const auto Run = [&](const FString& Script, bool bDryRun = false)
+	{
+		const TSharedRef<FJsonObject> Args = MakeShared<FJsonObject>();
+		Args->SetStringField(TEXT("asset_path"), AssetPath);
+		Args->SetStringField(TEXT("script"), Script);
+		Args->SetBoolField(TEXT("dry_run"), bDryRun);
+		Args->SetBoolField(TEXT("compile"), true);
+		return Call(TEXT("animbp_apply_delta"), Args);
+	};
+	const auto Read = [&]
+	{
+		const TSharedRef<FJsonObject> Args = MakeShared<FJsonObject>();
+		Args->SetStringField(TEXT("asset_path"), AssetPath);
+		const IClaireonTool::FToolResult Result = Call(TEXT("animbp_get_text"), Args);
+		return Result.bIsError ? Result.ErrorMessage : Result.Data->GetStringField(TEXT("text"));
+	};
+	const FString Empty = Read();
+	const FString Members = TEXT("var Speed float\nvar bHit bool\n");
+	const FString Script = Members + TEXT(
+		"graph AnimGraph\n"
+		"    m = AnimGraphNode_StateMachine\n"
+		"      Name = Locomotion\n"
+		"    save = AnimGraphNode_SaveCachedPose\n"
+		"      CacheName = Base\n"
+		"      Pose <- m.Pose\n"
+		"    use = AnimGraphNode_UseCachedPose\n"
+		"      Cache = Base\n"
+		"    b = AnimGraphNode_LayeredBoneBlend\n"
+		"      BasePose <- use.Pose\n"
+		"      BlendPoses_1 <- i.Pose\n"
+		"      BlendWeights_1 <- access(Speed) * 0.5\n"
+		"      BlendWeights_0 <- bind(Speed)\n"
+		"    i = AnimGraphNode_LocalRefPose\n"
+		"    Output <- b.Pose\n"
+		"machine Locomotion\n"
+		"    Entry -> Idle\n"
+		"    Idle -> \"Run Fast\"\n"
+		"        CrossfadeDuration = 0.4\n"
+		"        Rule <- Speed > 10 and not bHit\n"
+		"    \"Run Fast\" -> Idle\n"
+		"        Rule = true\n"
+		"    Any -> C\n"
+		"        Rule <- bHit\n"
+		"    C -> Idle\n"
+		"        Rule = true\n"
+		"    state Idle\n"
+		"        p = AnimGraphNode_LocalRefPose\n"
+		"        Output <- p.Pose\n"
+		"    state \"Run Fast\"\n"
+		"        bAlwaysResetOnEntry = true\n"
+		"        p = AnimGraphNode_IdentityPose\n"
+		"        Output <- p.Pose\n"
+		"    conduit C\n"
+		"        Rule = true\n"
+		"    alias Any\n"
+		"        States = Idle, \"Run Fast\"\n");
+	const IClaireonTool::FToolResult Dry = Run(Script, /*bDryRun=*/true);
+	TestFalse(TEXT("Dry run: ") + Dry.ErrorMessage, Dry.bIsError);
+	TestEqual(TEXT("A dry run changes nothing"), Read(), Empty);
+	TestEqual(TEXT("Nor the variables"), Anim->NewVariables.Num(), 0);
+	const IClaireonTool::FToolResult Made = Run(Script);
+	if (!TestFalse(TEXT("Make graphs: ") + Made.ErrorMessage, Made.bIsError))
+	{
+		return false;
+	}
+	TestTrue(TEXT("Compiles: ") + Made.Summary, Made.Summary.Contains(TEXT("compiled: 0 error(s)")));
+	const FString Text = Read();
+	for (const TCHAR* Part : { TEXT("BlendWeights_0 <- bind(Speed)\n"), TEXT("BlendWeights_1 <- access(Speed) * 0.5\n"), TEXT("      Cache = Base\n"), TEXT("    Entry -> Idle\n"), TEXT("        Rule <- Speed > 10 and not bHit\n"),
+		TEXT("        CrossfadeDuration = 0.4\n"), TEXT("    conduit C\n        Rule = true\n"), TEXT("    state \"Run Fast\"\n        bAlwaysResetOnEntry = True\n        Output <- ") })
+	{
+		TestTrue(FString::Printf(TEXT("Has '%s': "), Part) + Text, Text.Contains(Part));
+	}
+	const IClaireonTool::FToolResult Same = Run(Text);
+	TestFalse(TEXT("The text is a valid script: ") + Same.ErrorMessage, Same.bIsError);
+	TestEqual(TEXT("Text after its own script"), Read(), Text);
+	{
+		// The text makes the same in another asset
+		const TGuardValue<FString> Path(AssetPath, AssetPath + TEXT("_Paste"));
+		Cleanup();
+		FAssetToolsModule::GetModule().Get().CreateAsset(TEXT("ABP_Script_Paste"), TEXT("/Game/__MCPTests/Auto"), UAnimBlueprint::StaticClass(), Factory.Get());
+		const IClaireonTool::FToolResult Pasted = Run(Members + Text);
+		TestFalse(TEXT("Paste into another asset: ") + Pasted.ErrorMessage, Pasted.bIsError);
+		TestTrue(TEXT("The copy compiles: ") + Pasted.Summary, Pasted.Summary.Contains(TEXT("compiled: 0 error(s)")));
+		TestEqual(TEXT("Lines of the other asset"), Read().Len(), Text.Len());
+		Cleanup();
+	}
+
+	for (const TCHAR* Wrong : { TEXT("nope"), TEXT("machine Nope\n    state A"), TEXT("graph Nope\n    a = AnimGraphNode_LocalRefPose"), TEXT("machine Locomotion\n    Idle -> Nope"), TEXT("machine Locomotion\n    state Idle as C"),
+		TEXT("machine Locomotion\n    del Nope"), TEXT("machine Locomotion\n    del Idle -> C"), TEXT("machine Locomotion\n    conduit Idle"), TEXT("machine Locomotion\n    alias Any\n        States = Nope"),
+		TEXT("machine Locomotion\n    Idle -> C\n        LogicType = Nope"), TEXT("machine Locomotion\n    Idle -> C\n        Rule <- Nope > 1"),
+		TEXT("graph AnimGraph\n    a = AnimGraphNode_SequencePlayer\n      Nope = 1"), TEXT("graph AnimGraph\n    a = AnimGraphNode_SequencePlayer\n      PlayRate <- bind(Nope)"),
+		TEXT("graph AnimGraph\n    a = AnimGraphNode_SequencePlayer\n      Sequence <- bind(Speed)"), TEXT("graph AnimGraph\n    a = AnimGraphNode_UseCachedPose\n      Cache = Nope"), TEXT("graph AnimGraph\n    a = AnimGraphNode_StateMachine\n      Name = AnimGraph") })
+	{
+		TestTrue(FString::Printf(TEXT("Refused: %s"), Wrong), Run(FString(TEXT("machine Locomotion\n    state Extra\n")) + Wrong).bIsError);
+		TestTrue(FString::Printf(TEXT("Refused alone: %s"), Wrong), Run(Wrong).bIsError);
+	}
+	TestEqual(TEXT("Text after mistakes"), Read(), Text);
+
+	const IClaireonTool::FToolResult Edited = Run(TEXT("machine Locomotion\n    state \"Run Fast\" as Run\n    Run -> C\n        Rule = true\n    del Any\n    del C -> Idle\n"));
+	TestTrue(TEXT("Edit the states: ") + Edited.ErrorMessage + Edited.Summary, !Edited.bIsError && Edited.Summary.Contains(TEXT("compiled: 0 error(s)")));
+	const FString After = Read();
+	TestTrue(TEXT("Renamed with its transitions: ") + After, After.Contains(TEXT("    Idle -> Run\n")) && After.Contains(TEXT("    Run -> C\n        Rule = true\n")) && !After.Contains(TEXT("Run Fast")));
+	TestFalse(TEXT("Removed parts are gone: ") + After, After.Contains(TEXT("Any")) || After.Contains(TEXT("C -> Idle")));
+	TestFalse(TEXT("Undo"), !GEditor->UndoTransaction());
+	TestEqual(TEXT("Text after undo"), Read(), Text);
 	return true;
 }
 

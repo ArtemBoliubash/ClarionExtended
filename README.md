@@ -28,7 +28,7 @@ The plugin is based on [Claireon 2.2.0](https://github.com/believer-oss/claireon
 - [What changed compared to Claireon](#what-changed-compared-to-claireon)
 - [Reading a graph: JSON vs text](#reading-a-graph-json-vs-text)
 - [Editing a graph in one call](#editing-a-graph-in-one-call)
-- [Other assets as text](#other-assets-as-text): Behavior Trees, State Trees, Level Sequences, Niagara, PCG, widgets, materials, Data Assets
+- [Other assets as text](#other-assets-as-text): Anim Blueprints, Behavior Trees, State Trees, Level Sequences, Niagara, PCG, widgets, materials, Data Assets
 - [Blueprint search](#blueprint-search)
 - [Console commands](#console-commands)
 - [Tests](#tests)
@@ -62,6 +62,7 @@ Measured in the same UE 5.7 project: 2249 Blueprints, the largest EventGraph has
 | `python_execute` with no tools | ~290 ms | 30-70 ms |
 | 10-node graph, reply size | 18,627 chars of JSON | 435 chars of text |
 | 40-node graph, reply size | 43,150 chars of JSON | 4,417 chars of text |
+| Anim Blueprint with 27 graphs | 27 calls, ~93,000 chars of JSON | 1 call, 15,362 chars of text |
 | `tool_search`, 10 results | 5,034 chars of JSON | 1,837 chars of text |
 | 5 nodes + a variable + links | 5-10 calls, 2-3 s | 1 call, ~20 ms |
 | Same with compile | compile could hang | 140 ms |
@@ -386,6 +387,44 @@ Output
 - `Parameters.Name:type = value` makes a graph parameter. Under a subgraph node `Parameters.Name = value` overrides one of its graph.
 - `Settings = /Game/...` makes a node use a settings asset. A named reroute is read with `Declaration <- #id`.
 - `#id` names a node that is in the graph already, `del #id` removes it. New nodes are laid out.
+
+### Anim Blueprints
+
+`animbp_get_text` reads all anim graphs and state machines of an Anim Blueprint, or one of them with `graph=`. `animbp_apply_delta` takes the same text:
+
+```
+var Speed float
+graph AnimGraph
+    m = AnimGraphNode_StateMachine
+      Name = Locomotion
+    s = AnimGraphNode_Slot
+      SlotName = UpperBody
+      Source <- m.Pose
+    Output <- s.Pose
+machine Locomotion
+    Entry -> Idle
+    state Idle
+        p = AnimGraphNode_SequencePlayer
+          Sequence = /Game/Anims/Idle
+        Output <- p.Pose
+    state Run
+        p = AnimGraphNode_SequencePlayer
+          Sequence = /Game/Anims/Run
+          PlayRate <- bind(Movement.PlayRate)
+        Output <- p.Pose
+    Idle -> Run
+        Rule <- Speed > 10
+        CrossfadeDuration = 0.3
+    Run -> Idle
+        Rule <- Speed <= 10
+```
+
+- Lines under a graph are those of `bp_apply_delta`. A node also takes its settings (`SlotName = UpperBody`), the pins it needs appear on their own.
+- `Pin <- bind(Path)` binds a property to a variable or function, `bind(None)` ends it. `access(Path)` reads a path in an expression.
+- `conduit C` has a `Rule`, `alias A` has `States = Idle, Run` or `all`. Between two states with several transitions `Idle -> Run #id` names one.
+- `state Idle as Rest` renames, `del Idle` removes a state with its transitions, `del Idle -> Run` one transition.
+- An error anywhere takes the whole script back.
+- `bp_get_graph` and `bp_apply_delta` show and take the same settings and bindings for a single graph.
 
 ### Widgets
 

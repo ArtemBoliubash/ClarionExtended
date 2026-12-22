@@ -38,6 +38,9 @@ public:
 	/** Puts a stable code in front of an error, as in [unknown-pin] */
 	static FString WithCode(const FString& Message);
 
+	/** The caller has a transaction open and undoes all of it when a call fails */
+	bool bCallerUndoes = false;
+
 private:
 	/** Edits one graph of one Blueprint */
 	FToolResult ApplyOne(const TSharedPtr<FJsonObject>& Arguments);
