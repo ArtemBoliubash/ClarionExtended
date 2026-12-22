@@ -60,7 +60,7 @@ Measured in the same UE 5.7 project: 2249 Blueprints, the largest EventGraph has
 | What | Claireon | Clarion Extended |
 |---|---|---|
 | Empty call (`ping`) | ~280 ms | 5-15 ms |
-| `python_execute` with no tools | ~290 ms | 30-70 ms |
+| `python_execute` with no tools | ~290 ms | ~23 ms |
 | 10-node graph, reply size | 18,627 chars of JSON | 435 chars of text |
 | 40-node graph, reply size | 43,150 chars of JSON | 4,417 chars of text |
 | Anim Blueprint with 27 graphs | 27 calls, ~93,000 chars of JSON | 1 call, 15,362 chars of text |
@@ -71,6 +71,20 @@ Measured in the same UE 5.7 project: 2249 Blueprints, the largest EventGraph has
 | `bp_search`, repeated | 3.4 s | 0.14-0.4 s |
 | Searching for text that is nowhere | 3.4-27 s | 0.2 s |
 | Layout after an agent edit | a mess, manual cleanup needed | tidy, only the changed part |
+
+And next to the MCP server that ships with Unreal Engine 5.9, median time of a call over HTTP on the same PC:
+
+| What | Unreal 5.9 | Clarion Extended |
+|---|---|---|
+| New Blueprint: 4 variables, 3 events, ~30 nodes, compile | 198 ms, 7 calls | 96 ms, 1 call |
+| Edit of a graph | 92 ms | 34 ms |
+| Edit and compile | 131 ms, 2 calls | 93 ms, 1 call |
+| Read a graph | 17 ms | 28 ms |
+| Smallest call | 17 ms | 23 ms |
+
+- 5.9 ran in an empty project with background throttling off, the plugin in a large game project. With the default editor settings every 5.9 call waits for a throttled frame, about 330 ms.
+- The edits are not the same: in 5.9 a number of an existing node changes, here an event with 7 nodes and a variable is added and laid out.
+- Not counted: the first edit after the editor starts takes up to 2 s, the first edit of a large graph up to 0.5 s, its nodes are measured then.
 
 ## Installation
 
@@ -115,6 +129,8 @@ Internal names are kept from Claireon: module `Claireon`, Python module `claireo
 
 ### Speed
 - **No ~280 ms wait** on every call. The editor throttled its frame rate in the background, and each request waited for the next tick.
+- **An edit is laid out without opening the Blueprint.** Node sizes come from hidden widgets and are remembered, so nodes that look the same are measured once. An edit of a graph with 250 nodes takes 6-20 ms, no window pops up and an open graph keeps its view.
+- **`print` no longer waits for the disk.** Each printed line used to cost 12 ms, 40 lines half a second.
 - **Fixed the hang when compiling a BP through MCP.** It was a Python GIL deadlock during garbage collection.
 - **Edits in one call:** `bp_apply_delta` takes a text script and creates all nodes, links, defaults and variables at once.
 - **`bp_search` with plain text** searches only the Blueprints that contain the text instead of parsing the whole project. See [Blueprint search](#blueprint-search).

@@ -53,7 +53,10 @@
 #include "Subsystems/AssetEditorSubsystem.h"
 #include "BlueprintEditor.h"
 #include "GraphEditor.h"
+#include "Hash/CityHash.h"
+#include "NodeFactory.h"
 #include "SGraphPanel.h"
+#include "Framework/Application/SlateApplication.h"
 #include "SGraphNode.h"
 #include "SGraphPin.h"
 #include "BlueprintEditorModule.h"
@@ -2967,120 +2970,138 @@ namespace ClaireonBlueprintHelpers
 		return ::ClaireonNodeTypeAlias::GetAliasForNodeClass(NodeClass);
 	}
 
-	// Walks the laid out children of Widget down to Target
-	static bool AutoLayout_FindChildGeometry(const SWidget& Widget, const FGeometry& Geometry, const SWidget* Target, FGeometry& OutGeometry)
+	// Finds the pins of a node in one walk over its laid out children
+	static void AutoLayout_CollectPinBoxes(const SWidget& Widget, const FGeometry& Geometry, const TMap<const SWidget*, const UEdGraphPin*>& Pins, TMap<const UEdGraphPin*, FBox2D>& Out)
 	{
 		FArrangedChildren Children(EVisibility::All);
 		Widget.ArrangeChildren(Geometry, Children);
 		for (int32 Index = 0; Index < Children.Num(); ++Index)
 		{
 			const FArrangedWidget& Child = Children[Index];
-			if (&Child.Widget.Get() == Target)
+			const UEdGraphPin* const* Pin = Pins.Find(&Child.Widget.Get());
+			if (!Pin)
 			{
-				OutGeometry = Child.Geometry;
-				return true;
+				AutoLayout_CollectPinBoxes(Child.Widget.Get(), Child.Geometry, Pins, Out);
+				continue;
 			}
-			if (AutoLayout_FindChildGeometry(Child.Widget.Get(), Child.Geometry, Target, OutGeometry))
+			const FVector2D Min(Child.Geometry.GetAbsolutePosition());
+			const FVector2D Size(Child.Geometry.GetAbsoluteSize());
+			if (Size.X >= 1.0 && Size.Y >= 1.0)
 			{
-				return true;
+				Out.Add(*Pin, FBox2D(Min, Min + Size));
 			}
 		}
-		return false;
 	}
 
-	// Box of a pin inside its node widget, laid out directly so nodes off screen measure too; empty when unknown
-	static FBox2D AutoLayout_PinBox(SGraphNode& NodeWidget, const TSharedPtr<SGraphPin>& PinWidget)
+	/** Size of a node and the boxes of its pins by their index */
+	struct FAutoLayout_Measured
 	{
-		FGeometry PinGeometry;
-		if (!PinWidget.IsValid())
+		FIntPoint Size = FIntPoint::ZeroValue;
+		TMap<int32, FBox2D> PinBoxes;
+	};
+	// Nodes that look the same are measured once, in all graphs
+	static TMap<uint64, FAutoLayout_Measured> AutoLayout_Measured;
+
+	// Hash of all that decides how large a node is drawn
+	static uint64 AutoLayout_Look(const UEdGraphNode* Node)
+	{
+		TStringBuilder<1024> Look;
+		Look << Node->GetClass()->GetPathName() << TEXT('|') << Node->GetNodeTitle(ENodeTitleType::FullTitle).ToString() << TEXT('|') << Node->NodeComment
+			<< TEXT('|') << (Node->bHasCompilerMessage ? Node->ErrorMsg : FString());
+		Look.Appendf(TEXT("|%d %d %d %d"), Node->NodeWidth, Node->NodeHeight, static_cast<int32>(Node->AdvancedPinDisplay.GetValue()), static_cast<int32>(Node->GetDesiredEnabledState()));
+		for (const UEdGraphPin* Pin : Node->Pins)
 		{
-			return FBox2D(ForceInit);
+			if (Pin)
+			{
+				Look.Appendf(TEXT("|%d%d%d%d%d%d%d%d "), static_cast<int32>(Pin->Direction), Pin->bHidden ? 1 : 0, Pin->bAdvancedView ? 1 : 0, Pin->LinkedTo.Num() ? 1 : 0,
+					Pin->bOrphanedPin ? 1 : 0, Pin->bNotConnectable ? 1 : 0, Pin->bDefaultValueIsIgnored ? 1 : 0, static_cast<int32>(Pin->PinType.ContainerType));
+				Look << Pin->PinName << TEXT(' ') << Pin->GetDisplayName().ToString() << TEXT(' ') << Pin->PinType.PinCategory << TEXT(' ') << Pin->PinType.PinSubCategory
+					<< TEXT(' ') << GetPathNameSafe(Pin->PinType.PinSubCategoryObject.Get()) << TEXT(' ') << Pin->GetDefaultAsString();
+			}
 		}
-		NodeWidget.SlatePrepass(1.0f);
-		const FGeometry Root = FGeometry::MakeRoot(NodeWidget.GetDesiredSize(), FSlateLayoutTransform());
-		if (!AutoLayout_FindChildGeometry(NodeWidget, Root, PinWidget.Get(), PinGeometry))
-		{
-			return FBox2D(ForceInit);
-		}
-		const FVector2D Min(PinGeometry.GetAbsolutePosition());
-		const FVector2D Size(PinGeometry.GetAbsoluteSize());
-		if (Size.X < 1.0 || Size.Y < 1.0)
-		{
-			return FBox2D(ForceInit);
-		}
-		return FBox2D(Min, Min + Size);
+		return CityHash64(reinterpret_cast<const char*>(Look.GetData()), Look.Len() * sizeof(TCHAR));
 	}
 
-	// Real node widget sizes from the graph editor when the Blueprint is open, the layout estimates the rest, returns the graph
-	// editor when open; the view is left at full zoom and the zoom it had goes to OutViewZoom
-	static TSharedPtr<SGraphEditor> AutoLayout_MeasureNodes(UEdGraph* Graph, FClaireonLayoutMetrics& Metrics, float* OutViewZoom = nullptr)
+	// Real sizes of nodes and pins, the layout estimates what is missing. The widgets are made for it and stay hidden,
+	// a graph that is open keeps its view
+	static void AutoLayout_MeasureNodes(UEdGraph* Graph, FClaireonLayoutMetrics& Metrics)
 	{
-		UBlueprint* Blueprint = FBlueprintEditorUtils::FindBlueprintForGraph(Graph);
-		if (!Blueprint)
+		if (!FApp::CanEverRender() || IsRunningCommandlet() || !FSlateApplication::IsInitialized())
 		{
-			return nullptr;
+			return;
 		}
-		// Node sizes come from the editor widgets, a closed editor is opened when the editor can draw
-		TSharedPtr<IBlueprintEditor> Editor = FKismetEditorUtilities::GetIBlueprintEditorForObject(Blueprint, /*bOpenEditor=*/FApp::CanEverRender() && !IsRunningCommandlet());
-		if (!Editor.IsValid())
+		if (AutoLayout_Measured.Num() > 20000)
 		{
-			return nullptr;
+			AutoLayout_Measured.Reset();
 		}
-		TSharedPtr<SGraphEditor> GraphEditor = Editor->OpenGraphAndBringToFront(Graph, /*bSetFocus=*/false);
-		if (!GraphEditor.IsValid())
-		{
-			return nullptr;
-		}
-		SGraphPanel* Panel = GraphEditor->GetGraphPanel();
-		if (!Panel)
-		{
-			return GraphEditor;
-		}
-		// Nodes drop details when zoomed out, they are measured at full zoom and the wires later too
-		FVector2f ViewLocation;
-		float ViewZoom = 1.0f;
-		GraphEditor->GetViewLocation(ViewLocation, ViewZoom);
-		GraphEditor->SetViewLocation(ViewLocation, 1.0f);
-		if (OutViewZoom)
-		{
-			*OutViewZoom = ViewZoom;
-		}
-		// Nodes added since the last tick, copied getters among them, get their widgets now
-		Panel->Update();
+		TSharedPtr<SGraphPanel> Panel;
 		for (UEdGraphNode* Node : Graph->Nodes)
 		{
 			if (!IsValid(Node))
 			{
 				continue;
 			}
-			TSharedPtr<SGraphNode> Widget = Panel->GetNodeWidgetFromGuid(Node->NodeGuid);
-			if (!Widget.IsValid())
+			FAutoLayout_Measured& Measured = AutoLayout_Measured.FindOrAdd(AutoLayout_Look(Node));
+			if (Measured.Size == FIntPoint::ZeroValue)
 			{
-				continue;
+				if (!Panel.IsValid())
+				{
+					SAssignNew(Panel, SGraphPanel).GraphObj(Graph).IsEditable(true);
+				}
+				const TSharedPtr<SGraphNode> Widget = FNodeFactory::CreateNodeWidget(Node);
+				if (!Widget.IsValid())
+				{
+					continue;
+				}
+				// The node of an open graph goes on with its own widget
+				const TWeakPtr<SGraphNode> Shown = Node->DEPRECATED_NodeWidget;
+				Widget->SetIsEditable(true);
+				Widget->SetOwner(Panel.ToSharedRef());
+				Widget->SlatePrepass(1.0f);
+				Node->DEPRECATED_NodeWidget = Shown;
+
+				TMap<const SWidget*, const UEdGraphPin*> Pins;
+				for (UEdGraphPin* Pin : Node->Pins)
+				{
+					const TSharedPtr<SGraphPin> PinWidget = Pin && !Pin->bHidden ? Widget->FindWidgetForPin(Pin) : nullptr;
+					if (PinWidget.IsValid())
+					{
+						Pins.Add(PinWidget.Get(), Pin);
+					}
+				}
+				const FVector2D Size(Widget->GetDesiredSize());
+				TMap<const UEdGraphPin*, FBox2D> Boxes;
+				AutoLayout_CollectPinBoxes(*Widget, FGeometry::MakeRoot(Size, FSlateLayoutTransform()), Pins, Boxes);
+				Measured.Size = FIntPoint(FMath::CeilToInt(Size.X), FMath::CeilToInt(Size.Y));
+				Measured.PinBoxes.Reset();
+				for (const TPair<const UEdGraphPin*, FBox2D>& Box : Boxes)
+				{
+					Measured.PinBoxes.Add(Node->Pins.IndexOfByKey(Box.Key), Box.Value);
+				}
 			}
-			Widget->SlatePrepass(1.0f);
-			const FVector2D Size = Widget->GetDesiredSize();
-			if (Size.X > 1.0 && Size.Y > 1.0)
+			if (Measured.Size.X > 1 && Measured.Size.Y > 1)
 			{
-				Metrics.Sizes.Add(Node, FIntPoint(FMath::CeilToInt(Size.X), FMath::CeilToInt(Size.Y)));
+				Metrics.Sizes.Add(Node, Measured.Size);
 			}
 
 			// Same visible pin order as the layout node info
-			for (const EEdGraphPinDirection Direction : { EGPD_Input, EGPD_Output })
+			TArray<int32>& InputY = Metrics.InputY.Add(Node);
+			TArray<int32>& OutputY = Metrics.OutputY.Add(Node);
+			for (int32 PinIndex = 0; PinIndex < Node->Pins.Num(); ++PinIndex)
 			{
-				TArray<int32>& PinY = Direction == EGPD_Input ? Metrics.InputY.Add(Node) : Metrics.OutputY.Add(Node);
-				for (UEdGraphPin* Pin : Node->Pins)
+				const UEdGraphPin* Pin = Node->Pins[PinIndex];
+				if (!Pin || Pin->bHidden)
 				{
-					if (!Pin || Pin->bHidden || Pin->Direction != Direction)
-					{
-						continue;
-					}
-					const FBox2D PinBox = AutoLayout_PinBox(*Widget, Widget->FindWidgetForPin(Pin));
-					PinY.Add(PinBox.bIsValid ? FMath::RoundToInt(PinBox.GetCenter().Y) : -1);
+					continue;
+				}
+				const FBox2D* PinBox = Measured.PinBoxes.Find(PinIndex);
+				(Pin->Direction == EGPD_Input ? InputY : OutputY).Add(PinBox ? FMath::RoundToInt(PinBox->GetCenter().Y) : -1);
+				if (PinBox)
+				{
+					Metrics.PinBoxes.Add(Pin, *PinBox);
 				}
 			}
 		}
-		return GraphEditor;
 	}
 
 	static TArray<UEdGraphNode*> AutoLayout_CollectIsland(UEdGraphNode* Start)
@@ -3315,9 +3336,9 @@ namespace ClaireonBlueprintHelpers
 		Graph->RemoveNode(Knot);
 	}
 
-	static FVector2D AutoLayout_PinPoint(UEdGraphPin* Pin, const FIntPoint& NodeSize, SGraphPanel* Panel);
+	static FVector2D AutoLayout_PinPoint(UEdGraphPin* Pin, const FIntPoint& NodeSize, const FClaireonLayoutMetrics& Metrics);
 	static void AutoLayout_RouteAroundNodes(UEdGraph* Graph, const TArray<UEdGraphNode*>& Scope,
-		const TMap<const UEdGraphNode*, FIntPoint>& Sizes, SGraphPanel* Panel, TFunctionRef<bool(const UEdGraphNode*, const UEdGraphNode*)> WantsLink);
+		const TMap<const UEdGraphNode*, FIntPoint>& Sizes, const FClaireonLayoutMetrics& Metrics, TFunctionRef<bool(const UEdGraphNode*, const UEdGraphNode*)> WantsLink);
 
 	void AutoLayoutNodes(UEdGraph* Graph, const TArray<UEdGraphNode*>& LayoutNodes)
 	{
@@ -3507,8 +3528,7 @@ namespace ClaireonBlueprintHelpers
 
 		Graph->Modify();
 		FClaireonLayoutMetrics Metrics;
-		float ViewZoom = 1.0f;
-		TSharedPtr<SGraphEditor> GraphEditor = AutoLayout_MeasureNodes(Graph, Metrics, &ViewZoom);
+		AutoLayout_MeasureNodes(Graph, Metrics);
 		TSet<const UEdGraphNode*> NewNodes;
 		for (const UEdGraphNode* Node : Region)
 		{
@@ -3655,16 +3675,7 @@ namespace ClaireonBlueprintHelpers
 			return Region.Contains(From) || Region.Contains(To)
 				|| FIntPoint(To->NodePosX - From->NodePosX, To->NodePosY - From->NodePosY) != Places.FindRef(To) - Places.FindRef(From);
 		};
-		AutoLayout_RouteAroundNodes(Graph, TArray<UEdGraphNode*>(Graph->Nodes), Metrics.Sizes, GraphEditor.IsValid() ? GraphEditor->GetGraphPanel() : nullptr, WantsLink);
-
-		// The view goes back to the zoom it had
-		if (GraphEditor.IsValid())
-		{
-			FVector2f ViewLocation;
-			float FullZoom = 1.0f;
-			GraphEditor->GetViewLocation(ViewLocation, FullZoom);
-			GraphEditor->SetViewLocation(ViewLocation, ViewZoom);
-		}
+		AutoLayout_RouteAroundNodes(Graph, TArray<UEdGraphNode*>(Graph->Nodes), Metrics.Sizes, Metrics, WantsLink);
 	}
 
 	// Point on the editor wire curve: a Hermite spline whose horizontal tangent grows with both deltas, as in UGraphEditorSettings
@@ -3680,8 +3691,7 @@ namespace ClaireonBlueprintHelpers
 	TArray<FString> FindLayoutProblems(UEdGraph* Graph)
 	{
 		FClaireonLayoutMetrics Metrics;
-		const TSharedPtr<SGraphEditor> GraphEditor = AutoLayout_MeasureNodes(Graph, Metrics);
-		SGraphPanel* Panel = GraphEditor.IsValid() ? GraphEditor->GetGraphPanel() : nullptr;
+		AutoLayout_MeasureNodes(Graph, Metrics);
 		TArray<TPair<const UEdGraphNode*, FBox2D>> Boxes;
 		for (const TPair<const UEdGraphNode*, FIntPoint>& Entry : Metrics.Sizes)
 		{
@@ -3712,7 +3722,7 @@ namespace ClaireonBlueprintHelpers
 				{
 					continue;
 				}
-				const FVector2D From = AutoLayout_PinPoint(Pin, Metrics.Sizes.FindChecked(Node), Panel);
+				const FVector2D From = AutoLayout_PinPoint(Pin, Metrics.Sizes.FindChecked(Node), Metrics);
 				for (UEdGraphPin* Linked : Pin->LinkedTo)
 				{
 					const UEdGraphNode* Target = Linked->GetOwningNode();
@@ -3722,7 +3732,7 @@ namespace ClaireonBlueprintHelpers
 					{
 						continue;
 					}
-					const FVector2D To = AutoLayout_PinPoint(Linked, *TargetSize, Panel);
+					const FVector2D To = AutoLayout_PinPoint(Linked, *TargetSize, Metrics);
 					if (To.X < From.X)
 					{
 						Problems.Add(FString::Printf(TEXT("the wire from %s runs back to %s"), *Name(Node), *Name(Target)));
@@ -3904,23 +3914,15 @@ namespace ClaireonBlueprintHelpers
 		return bChanged;
 	}
 
-	// Graph-space point where a wire meets Pin, read from the pin widget when the graph is open
-	static FVector2D AutoLayout_PinPoint(UEdGraphPin* Pin, const FIntPoint& NodeSize, SGraphPanel* Panel)
+	// Graph-space point where a wire meets Pin, measured or estimated
+	static FVector2D AutoLayout_PinPoint(UEdGraphPin* Pin, const FIntPoint& NodeSize, const FClaireonLayoutMetrics& Metrics)
 	{
 		const UEdGraphNode* Node = Pin->GetOwningNode();
 		const FVector2D NodePos(Node->NodePosX, Node->NodePosY);
 		const bool bOutput = Pin->Direction == EGPD_Output;
-		if (Panel)
+		if (const FBox2D* PinBox = Metrics.PinBoxes.Find(Pin))
 		{
-			TSharedPtr<SGraphNode> NodeWidget = Panel->GetNodeWidgetFromGuid(Node->NodeGuid);
-			if (NodeWidget.IsValid())
-			{
-				const FBox2D PinBox = AutoLayout_PinBox(*NodeWidget, NodeWidget->FindWidgetForPin(Pin));
-				if (PinBox.bIsValid)
-				{
-					return NodePos + FVector2D(bOutput ? PinBox.Max.X : PinBox.Min.X, PinBox.GetCenter().Y);
-				}
-			}
+			return NodePos + FVector2D(bOutput ? PinBox->Max.X : PinBox->Min.X, PinBox->GetCenter().Y);
 		}
 
 		// Estimate: one row per visible pin below the title bar
@@ -3942,7 +3944,7 @@ namespace ClaireonBlueprintHelpers
 	// Gives a wire that crosses another node, or slants far across the graph, a horizontal run on a free height
 	// with a reroute node at each end that is not level with its pin
 	static void AutoLayout_RouteAroundNodes(UEdGraph* Graph, const TArray<UEdGraphNode*>& Scope,
-		const TMap<const UEdGraphNode*, FIntPoint>& Sizes, SGraphPanel* Panel, TFunctionRef<bool(const UEdGraphNode*, const UEdGraphNode*)> WantsLink)
+		const TMap<const UEdGraphNode*, FIntPoint>& Sizes, const FClaireonLayoutMetrics& Metrics, TFunctionRef<bool(const UEdGraphNode*, const UEdGraphNode*)> WantsLink)
 	{
 		TArray<TPair<const UEdGraphNode*, FBox2D>> Obstacles;
 		for (UEdGraphNode* Node : Scope)
@@ -4048,8 +4050,8 @@ namespace ClaireonBlueprintHelpers
 			}
 			UEdGraphNode* SourceNode = Source->GetOwningNode();
 			UEdGraphNode* TargetNode = Target->GetOwningNode();
-			FVector2D From = AutoLayout_PinPoint(Source, Sizes.FindChecked(SourceNode), Panel);
-			FVector2D To = AutoLayout_PinPoint(Target, Sizes.FindChecked(TargetNode), Panel);
+			FVector2D From = AutoLayout_PinPoint(Source, Sizes.FindChecked(SourceNode), Metrics);
+			FVector2D To = AutoLayout_PinPoint(Target, Sizes.FindChecked(TargetNode), Metrics);
 			if (To.X - From.X < 160.0)
 			{
 				continue;
@@ -4423,7 +4425,7 @@ namespace ClaireonBlueprintHelpers
 		}
 
 		FClaireonLayoutMetrics Metrics;
-		TSharedPtr<SGraphEditor> GraphEditor = AutoLayout_MeasureNodes(Graph, Metrics);
+		AutoLayout_MeasureNodes(Graph, Metrics);
 		const TArray<UEdGraphNode*> Scope = IsValid(RestrictToIslandOf) ? AutoLayout_CollectIsland(RestrictToIslandOf) : TArray<UEdGraphNode*>(Graph->Nodes);
 		FIntPoint IslandPos = FIntPoint::ZeroValue;
 		if (IsValid(RestrictToIslandOf))
@@ -4442,16 +4444,11 @@ namespace ClaireonBlueprintHelpers
 				Node->NodePosY += Delta.Y;
 			}
 		}
-		SGraphPanel* Panel = nullptr;
-		if (GraphEditor.IsValid())
-		{
-			Panel = GraphEditor->GetGraphPanel();
-		}
 		if (bRemoveReroutes)
 		{
-			AutoLayout_RouteAroundNodes(Graph, Scope, Sizes, Panel, [](const UEdGraphNode*, const UEdGraphNode*) { return true; });
+			AutoLayout_RouteAroundNodes(Graph, Scope, Sizes, Metrics, [](const UEdGraphNode*, const UEdGraphNode*) { return true; });
 		}
-		if (GraphEditor.IsValid())
+		if (const TSharedPtr<SGraphEditor> GraphEditor = SGraphEditor::FindGraphEditorForGraph(Graph))
 		{
 			GraphEditor->ZoomToFit(/*bOnlySelection=*/false);
 		}

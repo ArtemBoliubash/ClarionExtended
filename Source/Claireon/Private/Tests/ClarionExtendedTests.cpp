@@ -1362,6 +1362,11 @@ bool FClarionPythonStateTest::RunTest(const FString& Parameters)
 	Run(TEXT("import math\nclarion_values = {'a': [1, 2]}\nclarion_actor_class = [unreal.Vector(1, 2, 3)]\ndef clarion_twice(x):\n    return math.floor(x) * 2"));
 	const IClaireonTool::FToolResult Next = Run(TEXT("print('sum', sum(clarion_values['a']) + clarion_twice(4.5), 'clarion_actor_class' in globals())"));
 	TestTrue(TEXT("Plain values, imports and functions stay, Unreal ones do not: ") + Next.Logs, Next.Logs.Contains(TEXT("sum 11 False")));
+	const FString Lines = Run(TEXT("import sys\nprint('a', end='')\nprint('b')\nprint('c\\nd')\nsys.stdout.write('tail')")).Logs.Replace(TEXT("\r\n"), TEXT("\n"));
+	TestTrue(TEXT("Printed lines come without gaps: ") + Lines, Lines.Contains(TEXT("ab\nc\nd\ntail")));
+	const double Start = FPlatformTime::Seconds();
+	Run(TEXT("for i in range(40): print()"));
+	TestTrue(TEXT("Printing does not wait for the disk"), FPlatformTime::Seconds() - Start < 0.25);
 	Run(TEXT("del clarion_values, clarion_twice"));
 
 	const FString Printed = Run(TEXT("r = claireon.Result({'summary': 'Two rows', 'warnings': ['Old'], 'data': {'text': 'A = 1\\n', 'empty': [], 'names': ['x', 'y z'], 'rows': [{'id': 1, 'on': True}, {'id': 2, 'size': 0.5}]}})\nprint(r)\nprint(r['data']['rows'][1]['size'], r.text)")).Logs.Replace(TEXT("\r\n"), TEXT("\n"));

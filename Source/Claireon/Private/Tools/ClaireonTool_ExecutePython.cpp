@@ -27,6 +27,7 @@
 #include "HAL/PlatformProcess.h"
 #include "HAL/Event.h"
 #include "Async/Async.h"
+#include "HAL/Event.h"
 #include "HAL/ThreadHeartBeat.h"
 #include "ClaireonLogCapture.h"
 #include "Serialization/JsonReader.h"
@@ -550,8 +551,27 @@ IClaireonTool::FToolResult ClaireonTool_ExecutePython::Execute(const TSharedPtr<
 	// The except block prints the traceback so it appears in PythonCommand.LogOutput.
 	// Variables live on between calls, each client has its own. Unreal objects are dropped after the call,
 	// a reference to one would keep its map loaded
+	// Printed lines go to the log through a stream of its own, the one of the engine writes the log file to disk after each line
 	FString FullScript = GetPythonPrefix()
-		+ TEXT("import sys as _mcp_sys, types as _mcp_types\n")
+		+ TEXT("import sys as _mcp_sys, types as _mcp_types, io as _mcp_io\n")
+		+ TEXT("class _McpOut(_mcp_io.TextIOBase):\n")
+		+ TEXT("    encoding = 'utf-8'\n")
+		+ TEXT("    def __init__(self, old):\n")
+		+ TEXT("        self.old = old\n")
+		+ TEXT("        self.rest = ''\n")
+		+ TEXT("    @property\n")
+		+ TEXT("    def buffer(self):\n")
+		+ TEXT("        return self.old.buffer\n")
+		+ TEXT("    def writable(self):\n")
+		+ TEXT("        return True\n")
+		+ TEXT("    def write(self, text):\n")
+		+ TEXT("        lines, end, rest = text.rpartition('\\n')\n")
+		+ TEXT("        if end:\n")
+		+ TEXT("            unreal.log(self.rest + lines)\n")
+		+ TEXT("            self.rest = ''\n")
+		+ TEXT("        self.rest += rest\n")
+		+ TEXT("        return len(text)\n")
+		+ TEXT("_mcp_out = _McpOut(_mcp_sys.stdout)\n")
 		+ TEXT("def _mcp_plain(v, depth=0):\n")
 		+ TEXT("    if v is None or isinstance(v, (bool, int, float, str, bytes, _mcp_types.ModuleType)):\n")
 		+ TEXT("        return True\n")
@@ -567,6 +587,7 @@ IClaireonTool::FToolResult ClaireonTool_ExecutePython::Execute(const TSharedPtr<
 		+ TEXT("_mcp_vars.update(unreal=unreal, claireon=claireon)\n")
 		+ TEXT("_mcp_error_handled = False\n")
 		+ TEXT("try:\n")
+		+ TEXT("    _mcp_sys.stdout = _mcp_out\n")
 		+ FString::Printf(TEXT("    with open(r'%s', encoding='utf-8') as _mcp_user_file:\n"), *UserFilePath)
 		+ FString::Printf(TEXT("        _mcp_user_code = compile(_mcp_user_file.read(), r'%s', 'exec')\n"), *UserFilePath)
 		+ TEXT("    exec(_mcp_user_code, _mcp_vars)\n")
@@ -576,6 +597,9 @@ IClaireonTool::FToolResult ClaireonTool_ExecutePython::Execute(const TSharedPtr<
 		+ TEXT("    print(_mcp_error_msg)\n")
 		+ TEXT("    _mcp_error_handled = True\n")
 		+ TEXT("finally:\n")
+		+ TEXT("    _mcp_sys.stdout = _mcp_out.old\n")
+		+ TEXT("    if _mcp_out.rest:\n")
+		+ TEXT("        unreal.log(_mcp_out.rest)\n")
 		+ TEXT("    for _mcp_name in [k for k, v in _mcp_vars.items() if k != '__builtins__' and not _mcp_plain(v)]:\n")
 		+ TEXT("        del _mcp_vars[_mcp_name]\n")
 		+ GetPythonSuffix();
@@ -613,48 +637,36 @@ IClaireonTool::FToolResult ClaireonTool_ExecutePython::Execute(const TSharedPtr<
 	// Shared flags between Execute() (game thread) and the watchdog (pool thread).
 	// Both live on the stack; WatchdogFuture.Wait() below ensures the watchdog
 	// exits before Execute() returns, so these references are always valid.
-	std::atomic<bool> bWatchdogDone{false};
 	std::atomic<bool> bWatchdogFired{false};
+	FEventRef WatchdogStop(EEventMode::ManualReset);
 
 	TFuture<void> WatchdogFuture;
 	if (bWatchdogEnabled)
 	{
-		WatchdogFuture = Async(EAsyncExecution::ThreadPool,
-			[WatchdogTimeoutSeconds, ThisNonce, &bWatchdogDone, &bWatchdogFired]()
+		// A thread of its own, the pool can be full of shader work and the join below would wait for it
+		WatchdogFuture = Async(EAsyncExecution::Thread,
+			[WatchdogTimeoutSeconds, ThisNonce, &WatchdogStop, &bWatchdogFired]()
 			{
-				const double Deadline = FPlatformTime::Seconds() + static_cast<double>(WatchdogTimeoutSeconds);
-				constexpr float PollIntervalSec = 0.05f; // 50 ms poll
-
-				while (!bWatchdogDone.load(std::memory_order_acquire))
+				if (WatchdogStop->Wait(FTimespan::FromSeconds(WatchdogTimeoutSeconds)))
 				{
-					FPlatformProcess::Sleep(PollIntervalSec);
-
-					if (bWatchdogDone.load(std::memory_order_acquire))
-					{
-						break; // execution finished cleanly before deadline
-					}
-
-					if (FPlatformTime::Seconds() >= Deadline)
-					{
-						// Allocate the nonce arg on the heap; the callback owns and
-						// frees it (even if execution already ended by the time it fires).
-						uint64_t* pNonce = new uint64_t(ThisNonce);
-						if (Py_AddPendingCall(&ClaireonPy_WatchdogRaiseTimeout, pNonce) == 0)
-						{
-							bWatchdogFired.store(true, std::memory_order_release);
-						}
-						else
-						{
-							// CPython's pending-call queue is full (max 32 slots); unlikely
-							// but recoverable.  Free the allocation and log; the script
-							// will run until it finishes or the editor is killed.
-							delete pNonce;
-							UE_LOG(LogClaireon, Warning,
-								TEXT("[MCP Execute] Watchdog: Py_AddPendingCall queue full -- "
-								     "timeout injection skipped for this invocation"));
-						}
-						break; // fire once only
-					}
+					return;
+				}
+				// Allocate the nonce arg on the heap; the callback owns and
+				// frees it (even if execution already ended by the time it fires).
+				uint64_t* pNonce = new uint64_t(ThisNonce);
+				if (Py_AddPendingCall(&ClaireonPy_WatchdogRaiseTimeout, pNonce) == 0)
+				{
+					bWatchdogFired.store(true, std::memory_order_release);
+				}
+				else
+				{
+					// CPython's pending-call queue is full (max 32 slots); unlikely
+					// but recoverable.  Free the allocation and log; the script
+					// will run until it finishes or the editor is killed.
+					delete pNonce;
+					UE_LOG(LogClaireon, Warning,
+						TEXT("[MCP Execute] Watchdog: Py_AddPendingCall queue full -- "
+							 "timeout injection skipped for this invocation"));
 				}
 			});
 	}
@@ -671,7 +683,7 @@ IClaireonTool::FToolResult ClaireonTool_ExecutePython::Execute(const TSharedPtr<
 	const double DurationMs = (FPlatformTime::Seconds() - StartTimeSeconds) * 1000.0;
 
 	// Join before reading watchdog results or releasing its referenced stack locals.
-	bWatchdogDone.store(true, std::memory_order_release);
+	WatchdogStop->Trigger();
 	if (WatchdogFuture.IsValid())
 	{
 		WatchdogFuture.Wait();

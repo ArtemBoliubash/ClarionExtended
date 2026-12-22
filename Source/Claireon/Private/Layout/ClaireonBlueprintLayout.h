@@ -15,6 +15,8 @@ struct FClaireonLayoutMetrics
 	TMap<const UEdGraphNode*, FIntPoint> Sizes;
 	TMap<const UEdGraphNode*, TArray<int32>> InputY;
 	TMap<const UEdGraphNode*, TArray<int32>> OutputY;
+	/** Boxes of the visible pins inside their node */
+	TMap<const UEdGraphPin*, FBox2D> PinBoxes;
 };
 
 /** Blueprint graph layout: exec flow left to right on straight rows, data inputs left of their reader on the height of the pin they drive */

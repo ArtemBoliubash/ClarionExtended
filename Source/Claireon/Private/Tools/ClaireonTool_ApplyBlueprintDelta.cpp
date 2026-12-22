@@ -2121,6 +2121,13 @@ bool ClaireonTool_ApplyBlueprintDelta::ParseScript(const FString& Script, const 
 			{
 				return false;
 			}
+			// Short name of the option
+			FString Container;
+			if (Spec->TryGetStringField(TEXT("container"), Container))
+			{
+				Spec->RemoveField(TEXT("container"));
+				Spec->SetStringField(TEXT("container_type"), Container);
+			}
 			for (const auto& Option : Spec->Values)
 			{
 				const TArray<FString> Known = { TEXT("variable_name"), TEXT("variable_type"), TEXT("default_value"), TEXT("container_type"), TEXT("category"), TEXT("tooltip"), TEXT("display_name"),
