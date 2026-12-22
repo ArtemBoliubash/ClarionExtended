@@ -10,13 +10,13 @@
 #include "UObject/StructOnScope.h"
 #include "UObject/UnrealType.h"
 
-FString FClaireonPropertyText::Write(const UObject* Object, const FString& Indent)
+FString FClaireonPropertyText::Write(const UObject* Object, const FString& Indent, const TSet<FName>& Skip)
 {
 	FString Out;
 	const UObject* Defaults = Object->GetArchetype();
 	for (TFieldIterator<FProperty> It(Object->GetClass()); It; ++It)
 	{
-		if (!It->HasAnyPropertyFlags(CPF_Edit) || It->HasAnyPropertyFlags(CPF_Transient | CPF_Deprecated) || It->Identical_InContainer(Object, Defaults, 0, PPF_DeepComparison))
+		if (!It->HasAnyPropertyFlags(CPF_Edit) || It->HasAnyPropertyFlags(CPF_Transient | CPF_Deprecated) || Skip.Contains(It->GetFName()) || It->Identical_InContainer(Object, Defaults, 0, PPF_DeepComparison))
 		{
 			continue;
 		}
@@ -28,6 +28,33 @@ FString FClaireonPropertyText::Write(const UObject* Object, const FString& Inden
 		WriteProperty(*It, It->GetName(), It->ContainerPtrToValuePtr<void>(Object), It->ContainerPtrToValuePtr<void>(Defaults), Object, Indent, Out);
 	}
 	return Out;
+}
+
+FString FClaireonPropertyText::WriteStruct(const UScriptStruct* Struct, const void* Data, const UObject* Owner, const FString& Indent, const TSet<FName>& Skip, const UStruct* Shadow, const FString& ShadowPrefix)
+{
+	FString Out;
+	const FStructOnScope Defaults(Struct);
+	for (TFieldIterator<FProperty> It(Struct); It; ++It)
+	{
+		if (It->HasAnyPropertyFlags(CPF_Edit) && !It->HasAnyPropertyFlags(CPF_Transient | CPF_Deprecated) && !Skip.Contains(It->GetFName()) && !It->Identical_InContainer(Data, Defaults.GetStructMemory(), 0, PPF_DeepComparison))
+		{
+			const bool bShadowed = Shadow && Shadow->FindPropertyByName(It->GetFName());
+			WriteProperty(*It, (bShadowed ? ShadowPrefix : FString()) + It->GetName(), It->ContainerPtrToValuePtr<void>(Data), It->ContainerPtrToValuePtr<void>(Defaults.GetStructMemory()), Owner, Indent, Out);
+		}
+	}
+	return Out;
+}
+
+void FClaireonPropertyText::WriteValue(const FProperty* Property, const FString& Path, const void* Value, const UObject* Owner, const FString& Indent, FString& Out)
+{
+	if (Property->IsA<FArrayProperty>() || Property->IsA<FSetProperty>())
+	{
+		FString Text;
+		Property->ExportTextItem_Direct(Text, Value, nullptr, const_cast<UObject*>(Owner), PPF_None);
+		Out += FString::Printf(TEXT("%s%s = %s\n"), *Indent, *Path, *Text);
+		return;
+	}
+	WriteProperty(Property, Path, Value, nullptr, Owner, Indent, Out);
 }
 
 void FClaireonPropertyText::WriteProperty(const FProperty* Property, const FString& Path, const void* Value, const void* Default, const UObject* Owner, const FString& Indent, FString& Out)

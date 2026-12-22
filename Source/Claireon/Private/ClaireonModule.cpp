@@ -70,6 +70,7 @@
 #include "Tools/ClaireonNiagaraTool_ApplyDelta.h"
 #include "Tools/ClaireonPCGTool_ApplyDelta.h"
 #include "Tools/ClaireonStateTreeTool_ApplyDelta.h"
+#include "Tools/ClaireonStateTreeTool_GetText.h"
 #include "Tools/ClaireonWidgetBPTool_ApplyDelta.h"
 #include "Tools/ClaireonTool_GameplayTagsList.h"
 #include "Tools/ClaireonTool_GameplayTagsAdd.h"
@@ -1347,6 +1348,7 @@ TArray<TSharedPtr<IClaireonTool>> FClaireonBuiltinToolProvider::GetTools() const
 	Tools.Add(MakeShared<FClaireonNiagaraTool_ApplyDelta>());
 	Tools.Add(MakeShared<FClaireonPCGTool_ApplyDelta>());
 	Tools.Add(MakeShared<FClaireonStateTreeTool_ApplyDelta>());
+	Tools.Add(MakeShared<ClaireonStateTreeTool_GetText>());
 	Tools.Add(MakeShared<FClaireonWidgetBPTool_ApplyDelta>());
 	Tools.Add(MakeShared<ClaireonTool_AssetReferences>());
 	Tools.Add(MakeShared<ClaireonTool_AssetSearch>());

@@ -10,6 +10,7 @@
 #include "FileHelpers.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
+#include "Misc/EngineVersionComparison.h"
 
 #include "ProxyTable.h"
 #include "ProxyAsset.h"
@@ -155,6 +156,7 @@ TArray<TSharedPtr<FJsonValue>> SerializeProxyStructOutputs(const TArray<FProxySt
 		OutObj->SetNumberField(TEXT("index"), i);
 
 		// Serialize binding info
+#if UE_VERSION_OLDER_THAN(5, 9, 0)
 		TSharedPtr<FJsonObject> BindingObj = MakeShared<FJsonObject>();
 		TArray<TSharedPtr<FJsonValue>> ChainArray;
 		for (const FName& Name : Output.Binding.PropertyBindingChain)
@@ -164,6 +166,12 @@ TArray<TSharedPtr<FJsonValue>> SerializeProxyStructOutputs(const TArray<FProxySt
 		BindingObj->SetArrayField(TEXT("property_chain"), ChainArray);
 		BindingObj->SetNumberField(TEXT("context_index"), Output.Binding.ContextIndex);
 		OutObj->SetObjectField(TEXT("binding"), BindingObj);
+#else
+		if (Output.OutputBinding.IsValid())
+		{
+			OutObj->SetObjectField(TEXT("binding"), ClaireonChooserHelpers::SerializeInstancedStructToJson(Output.OutputBinding));
+		}
+#endif
 
 		// Serialize the struct value
 		if (Output.Value.IsValid())

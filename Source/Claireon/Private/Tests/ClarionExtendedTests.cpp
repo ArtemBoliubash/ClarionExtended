@@ -47,6 +47,11 @@
 #include "Factories/MaterialFactoryNew.h"
 #include "Materials/Material.h"
 #include "Materials/MaterialExpression.h"
+#include "Components/StateTreeComponentSchema.h"
+#include "StateTree.h"
+#include "StateTreeEditorData.h"
+#include "StateTreeFactory.h"
+#include "StateTreeState.h"
 #include "WidgetBlueprint.h"
 #include "WidgetBlueprintFactory.h"
 
@@ -1432,6 +1437,106 @@ bool FClarionMaterialScriptTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("The pasted name stays"), Read().Contains(TEXT("Add #Add_0\n  ConstA = 4\n")));
 	TestFalse(TEXT("Remove the paste"), Run(TEXT("del #Add_0")).bIsError);
 	TestEqual(TEXT("Text after the way back"), Read(), Text);
+	return true;
+}
+
+IMPLEMENT_CUSTOM_SIMPLE_AUTOMATION_TEST(FClarionStateTreeScriptTest, FClarionExtendedTestBase, "ClarionExtended.StateTree.Script",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FClarionStateTreeScriptTest::RunTest(const FString& Parameters)
+{
+	AssetPath = TEXT("/Game/__MCPTests/Auto/ST_Script");
+	Cleanup();
+	ON_SCOPE_EXIT { Cleanup(); };
+	UStateTreeFactory* Factory = NewObject<UStateTreeFactory>();
+	Factory->SetSchemaClass(UStateTreeComponentSchema::StaticClass());
+	UStateTree* Tree = Cast<UStateTree>(FAssetToolsModule::GetModule().Get().CreateAsset(TEXT("ST_Script"), TEXT("/Game/__MCPTests/Auto"), UStateTree::StaticClass(), Factory));
+	UStateTreeEditorData* Data = Tree ? Cast<UStateTreeEditorData>(Tree->EditorData) : nullptr;
+	if (!TestNotNull(TEXT("State Tree"), Data))
+	{
+		return false;
+	}
+	const auto Run = [&](const FString& Script, bool bDryRun = false)
+	{
+		const TSharedRef<FJsonObject> Args = MakeShared<FJsonObject>();
+		Args->SetStringField(TEXT("asset_path"), AssetPath);
+		Args->SetStringField(TEXT("script"), Script);
+		Args->SetBoolField(TEXT("dry_run"), bDryRun);
+		Args->SetBoolField(TEXT("compile"), true);
+		return Call(TEXT("statetree_apply_delta"), Args);
+	};
+	const auto Read = [&]
+	{
+		const TSharedRef<FJsonObject> Args = MakeShared<FJsonObject>();
+		Args->SetStringField(TEXT("asset_path"), AssetPath);
+		const IClaireonTool::FToolResult Result = Call(TEXT("statetree_get_text"), Args);
+		return Result.bIsError ? Result.ErrorMessage : Result.Data->GetStringField(TEXT("text"));
+	};
+	const FString Empty = Read();
+	const TCHAR* Script = TEXT(
+		"Parameters.Pause:float = 2.5\n"
+		"Parameters.Count:int32 = 1\n"
+		"Parameters.Spots:Vector[] = ((X=1,Y=2,Z=3))\n"
+		"StateTreeDelayTask\n"
+		"  bRunForever = true\n"
+		"#Root\n"
+		"  State as Idle\n"
+		"    StateTreeDelayTask as Wait\n"
+		"      RandomDeviation = 0.5\n"
+		"      Duration <- Parameters.Pause\n"
+		"    Transition\n"
+		"      State = #Chase\n"
+		"      Priority = High\n"
+		"      StateTreeCompareFloatCondition\n"
+		"        Left <- #Wait.Duration\n"
+		"        Right = 7\n"
+		"        Operator = Greater\n"
+		"  State as Chase\n"
+		"    StateTreeCompareIntCondition\n"
+		"      bInvert = true\n"
+		"      Left <- Parameters.Count\n"
+		"      Right = 3\n"
+		"    StateTreeDelayTask\n"
+		"      bRunForever = true\n"
+		"    Transition\n"
+		"      Trigger = OnTick\n"
+		"      State = #Idle\n");
+	const IClaireonTool::FToolResult Dry = Run(Script, /*bDryRun=*/true);
+	TestFalse(TEXT("Dry run: ") + Dry.ErrorMessage, Dry.bIsError);
+	TestEqual(TEXT("A dry run changes nothing"), Read(), Empty);
+	const IClaireonTool::FToolResult Made = Run(Script);
+	if (!TestFalse(TEXT("Make a tree: ") + Made.ErrorMessage, Made.bIsError))
+	{
+		return false;
+	}
+	TestTrue(TEXT("Compiles: ") + Made.Summary, Made.Summary.Contains(TEXT("\ncompiled")));
+	TestTrue(TEXT("Ready to run"), Tree->IsReadyToRun());
+	TestEqual(TEXT("Child states"), Data->SubTrees[0]->Children.Num(), 2);
+	TestEqual(TEXT("Bindings"), Data->EditorBindings.GetBindings().Num(), 3);
+	const FString Text = Read();
+	TestTrue(TEXT("Values and bindings are read: ") + Text, Text.Contains(TEXT("Parameters.Pause:float = 2.5\n")) && Text.Contains(TEXT("Duration <- Parameters.Pause\n")) && Text.Contains(TEXT("Priority = High\n")));
+	const IClaireonTool::FToolResult Same = Run(Text);
+	TestFalse(TEXT("The text is a valid script: ") + Same.ErrorMessage, Same.bIsError);
+	TestEqual(TEXT("Text after its own script"), Read(), Text);
+
+	for (const TCHAR* Wrong : { TEXT("Nope"), TEXT("#Nope\n  Weight = 1"), TEXT("#Idle\n  Nope = 1"), TEXT("#Idle\n  Type = Nope"), TEXT("StateTreeCompareIntCondition"), TEXT("Transition"), TEXT("#Idle\n  Transition\n    State = #Nope"),
+		TEXT("#Idle\n  Transition\n    State = Nope"), TEXT("#Root under"), TEXT("#Chase\n  #Root"), TEXT("Parameters.New = 1"), TEXT("Parameters.New:Nope = 1"), TEXT("#Idle\n  StateTreeDelayTask\n    Duration <- Parameters.Nope"),
+		TEXT("#Idle\n  StateTreeDelayTask\n    Duration <- Parameters.Spots"), TEXT("#Idle\n  StateTreeDelayTask\n    Nope <- Parameters.Pause"), TEXT("#Idle\n  StateTreeDelayTask at 0 as First\n    Duration <- #Wait.Duration") })
+	{
+		TestTrue(FString::Printf(TEXT("Refused: %s"), Wrong), Run(FString(TEXT("State as Extra\n")) + Wrong).bIsError);
+	}
+	TestEqual(TEXT("Text after mistakes"), Read(), Text);
+
+	const IClaireonTool::FToolResult Moved = Run(TEXT("#Root\n  #Chase at 0\n#Idle as Rest"));
+	TestFalse(TEXT("Move and rename: ") + Moved.ErrorMessage, Moved.bIsError);
+	TestEqual(TEXT("Moved state"), Data->SubTrees[0]->Children[0]->Name, FName(TEXT("Chase")));
+	TestEqual(TEXT("New name in the link"), Data->SubTrees[0]->Children[0]->Transitions[0].State.Name, FName(TEXT("Rest")));
+
+	const IClaireonTool::FToolResult Linked = Run(TEXT("State as Shared\n  Type = Subtree\n  Parameters.Speed:double = 4\n  StateTreeDelayTask\n#Root\n  State as Use\n    Type = Linked\n    LinkedSubtree = #Shared\n    Parameters.Speed = 9"));
+	TestFalse(TEXT("Linked state: ") + Linked.ErrorMessage, Linked.bIsError);
+	const FString WithLink = Read();
+	TestTrue(TEXT("Own value of a linked state: ") + WithLink, WithLink.Contains(TEXT("Parameters.Speed:double = 9\n")) && WithLink.Contains(TEXT("Parameters.Speed:double = 4\n")));
+	TestFalse(TEXT("Remove"), Run(TEXT("del #Use\ndel #Shared\ndel Parameters.Spots")).bIsError);
+	TestFalse(TEXT("Removed parts are gone"), Read().Contains(TEXT("Speed")) || Read().Contains(TEXT("Spots")));
 	return true;
 }
 

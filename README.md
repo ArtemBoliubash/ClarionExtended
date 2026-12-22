@@ -28,7 +28,7 @@ The plugin is based on [Claireon 2.2.0](https://github.com/believer-oss/claireon
 - [What changed compared to Claireon](#what-changed-compared-to-claireon)
 - [Reading a graph: JSON vs text](#reading-a-graph-json-vs-text)
 - [Editing a graph in one call](#editing-a-graph-in-one-call)
-- [Other assets as text](#other-assets-as-text): Behavior Trees, widgets, materials, Data Assets
+- [Other assets as text](#other-assets-as-text): Behavior Trees, State Trees, widgets, materials, Data Assets
 - [Blueprint search](#blueprint-search)
 - [Console commands](#console-commands)
 - [Tests](#tests)
@@ -245,6 +245,33 @@ Root
 - `@Class` adds a decorator or a service.
 - Nodes are placed without overlaps, loose service and decorator copies are cleaned up.
 - The script runs on a copy first, a mistake leaves the tree as it was. `dry_run=True` stops there.
+
+### State Trees
+
+`statetree_get_text` and `statetree_apply_delta`:
+
+```
+Parameters.Pause:float = 2.5
+#Root
+  State as Idle
+    StateTreeDelayTask as Wait
+      Duration <- Parameters.Pause
+    Transition
+      State = #Chase
+      StateTreeCompareFloatCondition
+        Left <- #Wait.Duration
+        Right = 7
+  State as Chase
+    StateTreeDelayTask
+      bRunForever = true
+```
+
+- Conditions, tasks and considerations are written by class under their state, conditions of a transition under the transition. The kind decides the list they go to.
+- `Property <- source` binds. A source is `#id.Property`, `#state.Parameters.Name`, `#transition.Event`, `Parameters.Name` or context data by name. A source that does not run before the node is refused with the list of those that do.
+- Not indented: parameters of the tree, global tasks, evaluators and `Schema.Name = value`.
+- `#Idle` finds a state by name, `#Chase at 0` moves it, `#Idle as Rest` renames it.
+- `compile=True` lists the messages of the State Tree compiler.
+- Property functions and output bindings are kept and shown as comments, the script does not make them.
 
 ### Widgets
 

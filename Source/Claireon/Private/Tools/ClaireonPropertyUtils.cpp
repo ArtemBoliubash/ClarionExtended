@@ -17,6 +17,7 @@
 #include "Engine/SimpleConstructionScript.h"
 #include "Engine/SCS_Node.h"
 #include "StructUtils/InstancedStruct.h"
+#include "StructUtils/PropertyBag.h"
 
 namespace ClaireonPropertyUtils
 {
@@ -130,6 +131,29 @@ static UObject* Cl625Prop_FindSCSComponentTemplate(UStruct* OwnerStruct, const F
 // (e.g. "MyComp.SomeField"), and a caller that needs Modify() or a change
 // notification to land on the right object cannot recover it from the void*
 // container alone.
+/** Steps from an instanced struct or a property bag to the struct inside of it */
+static bool EnterWrappedStruct(UStruct*& Struct, void*& Container, FString& OutError)
+{
+	FStructView Inner;
+	if (Struct == TBaseStructure<FInstancedStruct>::Get())
+	{
+		FInstancedStruct* Instanced = static_cast<FInstancedStruct*>(Container);
+		Inner = FStructView(Instanced->GetScriptStruct(), Instanced->GetMutableMemory());
+	}
+	else if (Struct == TBaseStructure<FInstancedPropertyBag>::Get())
+	{
+		Inner = static_cast<FInstancedPropertyBag*>(Container)->GetMutableValue();
+	}
+	else
+	{
+		return true;
+	}
+	Struct = const_cast<UScriptStruct*>(Inner.GetScriptStruct());
+	Container = Inner.GetMemory();
+	OutError = TEXT("the instanced struct is empty");
+	return Struct && Container;
+}
+
 bool ResolvePath(
 	UStruct* Struct,
 	void* Container,
@@ -187,6 +211,10 @@ bool ResolvePath(
 			{
 				CurrentStruct = InnerStruct->Struct;
 				CurrentContainer = ElementPtr;
+				if (!EnterWrappedStruct(CurrentStruct, CurrentContainer, OutError))
+				{
+					return false;
+				}
 			}
 			else if (FObjectProperty* InnerObj = CastField<FObjectProperty>(Inner))
 			{
@@ -220,6 +248,10 @@ bool ResolvePath(
 			{
 				CurrentContainer = StructProp->ContainerPtrToValuePtr<void>(CurrentContainer);
 				CurrentStruct = StructProp->Struct;
+				if (!EnterWrappedStruct(CurrentStruct, CurrentContainer, OutError))
+				{
+					return false;
+				}
 			}
 			else if (FObjectProperty* ObjProp = CastField<FObjectProperty>(Prop))
 			{

@@ -10,7 +10,11 @@ class FClaireonPropertyText
 {
 public:
 	/** Lines of the editable properties that differ from the defaults of the class, each starting with Indent */
-	static FString Write(const UObject* Object, const FString& Indent);
+	static FString Write(const UObject* Object, const FString& Indent, const TSet<FName>& Skip = {});
+	/** The same for a struct. Names that Shadow has too get ShadowPrefix */
+	static FString WriteStruct(const UScriptStruct* Struct, const void* Data, const UObject* Owner, const FString& Indent, const TSet<FName>& Skip = {}, const UStruct* Shadow = nullptr, const FString& ShadowPrefix = FString());
+	/** One whole value as 'Path = value' */
+	static void WriteValue(const FProperty* Property, const FString& Path, const void* Value, const UObject* Owner, const FString& Indent, FString& Out);
 	/** Whether a script line sets a property: 'Path = value' or 'Path += value' */
 	static bool IsAssignment(const FString& Line);
 	/** Runs 'Path = value', 'Path += value' (adds an array element) or 'del Path[2]' */

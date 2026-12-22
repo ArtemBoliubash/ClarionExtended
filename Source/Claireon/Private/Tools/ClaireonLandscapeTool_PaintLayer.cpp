@@ -78,7 +78,7 @@ FToolResult ClaireonLandscapeTool_PaintLayer::Execute(const TSharedPtr<FJsonObje
 	{
 		const FString Name = LayerSettings.GetLayerName().ToString();
 		AvailableLayerNames.Add(Name);
-		if (LayerSettings.LayerInfoObj && LayerSettings.LayerInfoObj->LayerName == FName(*LayerName))
+		if (LayerSettings.LayerInfoObj && LayerSettings.LayerInfoObj->GetLayerName() == FName(*LayerName))
 		{
 			LayerInfoObj = LayerSettings.LayerInfoObj;
 		}
