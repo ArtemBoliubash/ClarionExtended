@@ -903,7 +903,7 @@ IClaireonTool::FToolResult ClaireonTool_ExecutePython::Execute(const TSharedPtr<
 
 	// Route stdout ("Logs") and uelog streams through the disk-spill gate (per D6).
 	// python_execute has no structured "data" stream.  The conversation id comes
-	// from FClaireonBridge::GetCurrentConversationId(), set by the REPL before dispatch.
+	// from FClaireonBridge::GetCurrentConversationId().
 	return FClaireonOutputGate::RouteResult(
 		MoveTemp(FinalResult),
 		TEXT("python_execute"),

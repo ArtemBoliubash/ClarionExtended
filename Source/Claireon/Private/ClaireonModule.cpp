@@ -5,7 +5,6 @@
 #include "ClaireonFuzzTestTags.h"
 #include "ClaireonLog.h"
 #include "ClaireonPIEManager.h"
-#include "ClaireonRichTextStyle.h"
 #include "ClaireonToolbarStyle.h"
 #include "Styling/SlateStyle.h" // Full definition of FSlateStyleSet (ClaireonToolbarStyle.h forward-declares only)
 #include "ClaireonServer.h"
@@ -81,6 +80,7 @@
 #include "Tools/ClaireonTool_GameplayTagsRemove.h"
 #include "Tools/ClaireonTool_GameplayTagsReload.h"
 #include "Tools/ClaireonTool_ReloadMCPContent.h"
+#include "Tools/ClaireonTool_LastResult.h"
 #include "Tools/ClaireonTool_InstructionsList.h"
 #include "Tools/ClaireonTool_InstructionsRead.h"
 #include "Tools/ClaireonTool_StructInspect.h"
@@ -1018,6 +1018,7 @@ TArray<TSharedPtr<IClaireonTool>> FClaireonBuiltinToolProvider::GetTools() const
 	Tools.Add(MakeShared<ClaireonTool_GameplayTagsAdd>());
 	Tools.Add(MakeShared<ClaireonTool_GameplayTagsRemove>());
 	Tools.Add(MakeShared<ClaireonTool_GameplayTagsReload>());
+	Tools.Add(MakeShared<ClaireonTool_LastResult>());
 	Tools.Add(MakeShared<ClaireonTool_ReloadMCPContent>());
 	// Expose the shared instruction registries to callers with tool-only access.
 	Tools.Add(MakeShared<ClaireonTool_InstructionsList>());
@@ -1538,7 +1539,6 @@ void FClaireonModule::StartupModule()
 
 	// UDeveloperSettings registers these settings automatically.
 
-	FClaireonRichTextStyle::Initialize();
 	FClaireonToolbarStyle::Initialize();
 
 	UToolMenus::RegisterStartupCallback(FSimpleMulticastDelegate::FDelegate::CreateRaw(this, &FClaireonModule::RegisterMenus));
@@ -1630,7 +1630,6 @@ void FClaireonModule::ShutdownModule()
 	// A pending next-tick reconstruct would call into this module after it unloads.
 	ClaireonPCGEditorSync::ShutdownReconstructScheduler();
 
-	FClaireonRichTextStyle::Shutdown();
 	FClaireonToolbarStyle::Shutdown();
 
 	IModularFeatures::Get().OnModularFeatureRegistered().RemoveAll(this);
@@ -1643,19 +1642,6 @@ void FClaireonModule::ShutdownModule()
 			PythonPlugin->OnPythonInitialized().Remove(PythonInitHandle);
 		}
 		PythonInitHandle.Reset();
-	}
-
-	// Unsubscribe from settings changes
-	if (SettingsChangedHandle.IsValid())
-	{
-		if (UObjectInitialized())
-		{
-			if (UClaireonSettings* MutableSettings = GetMutableDefault<UClaireonSettings>(); IsValid(MutableSettings))
-			{
-				MutableSettings->OnSettingsChanged.Remove(SettingsChangedHandle);
-			}
-		}
-		SettingsChangedHandle.Reset();
 	}
 
 	StopServer();
@@ -2397,7 +2383,7 @@ void FClaireonModule::RegisterMenus()
 			WindowSection.AddMenuEntry(
 				TEXT("Claireon"),
 				LOCTEXT("WindowClaireonLabel", "Claireon"),
-				LOCTEXT("WindowClaireonTooltip", "Open the Claireon panel (activity log, feedback, and agent launch)"),
+				LOCTEXT("WindowClaireonTooltip", "Open the Claireon panel (activity log and agent launch)"),
 				FSlateIcon(FAppStyle::GetAppStyleSetName(), TEXT("Icons.Comment")),
 				FUIAction(FExecuteAction::CreateLambda([]()
 			{

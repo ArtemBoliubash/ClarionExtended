@@ -101,13 +101,6 @@ struct FMCPDiagnosticsEntry
 	FString ContentPreview;
 
 	/**
-	 * True when this entry contains a feedback() call -- either the tool name
-	 * matches "feedback" or the request body contains the substring "feedback(".
-	 * Populated by FClaireonServer::AddDiagnosticsEntry.
-	 */
-	bool bIsFeedbackCall = false;
-
-	/**
 	 * True when this entry was injected by the editor itself (not from MCP traffic).
 	 * System messages are displayed with a distinct style in the Activity panel
 	 * and do not affect request counts or error rates.

@@ -120,9 +120,6 @@ private:
 	/** Built-in tool provider (owns the ~99 built-in tool definitions) */
 	TUniquePtr<IClaireonToolProvider> BuiltinToolProvider;
 
-	/** Handle for UClaireonSettings::OnSettingsChanged subscription. */
-	FDelegateHandle SettingsChangedHandle;
-
 	/** True if -MCPServerPort= was passed on the command line; suppresses settings-change restart. */
 	bool bPortOverriddenByCommandLine = false;
 

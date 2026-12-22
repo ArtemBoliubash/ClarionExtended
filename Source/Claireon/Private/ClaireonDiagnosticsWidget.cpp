@@ -7,15 +7,11 @@
 #include "ClaireonServer.h"
 #include "ClaireonLog.h"
 #include "ClaireonSettings.h"
-#include "ClaireonREPLWidget.h"
-#include "ClaireonFeedbackLog.h"
-#include "ClaireonFeedbackReport.h"
 #include "ClaireonToolbarStyle.h"
 #include "Styling/SlateStyle.h"
 #include "Widgets/Layout/SBorder.h"
 #include "Widgets/Layout/SBox.h"
 #include "Widgets/Layout/SScrollBox.h"
-#include "Widgets/Layout/SWidgetSwitcher.h"
 #include "Widgets/Layout/SSplitter.h"
 #include "Widgets/Input/SButton.h"
 #include "Widgets/Input/SEditableTextBox.h"
@@ -47,8 +43,6 @@
 #include "HAL/PlatformFileManager.h"
 #include "HAL/FileManager.h"
 #include "HAL/PlatformProcess.h"
-
-#include <initializer_list>
 
 #define LOCTEXT_NAMESPACE "ClaireonDiagnostics"
 
@@ -103,188 +97,6 @@ namespace ClaireonColors
 	}
 }
 
-namespace ClaireonFeedbackPanel
-{
-	static bool TryGetStringAny(const TSharedPtr<FJsonObject>& Object,
-		std::initializer_list<const TCHAR*> FieldNames, FString& OutValue)
-	{
-		if (!Object.IsValid())
-		{
-			return false;
-		}
-		for (const TCHAR* FieldName : FieldNames)
-		{
-			if (Object->TryGetStringField(FieldName, OutValue))
-			{
-				return true;
-			}
-		}
-		return false;
-	}
-
-	static bool TryGetBoolAny(const TSharedPtr<FJsonObject>& Object,
-		std::initializer_list<const TCHAR*> FieldNames, bool& OutValue)
-	{
-		if (!Object.IsValid())
-		{
-			return false;
-		}
-		for (const TCHAR* FieldName : FieldNames)
-		{
-			if (Object->TryGetBoolField(FieldName, OutValue))
-			{
-				return true;
-			}
-		}
-		return false;
-	}
-
-	static bool FindStringFieldRecursive(const TSharedPtr<FJsonObject>& Object,
-		const FString& FieldName, FString& OutValue)
-	{
-		if (!Object.IsValid())
-		{
-			return false;
-		}
-		if (Object->TryGetStringField(FieldName, OutValue))
-		{
-			return true;
-		}
-		for (const auto& Pair : Object->Values)
-		{
-			if (!Pair.Value.IsValid())
-			{
-				continue;
-			}
-			if (Pair.Value->Type == EJson::Object)
-			{
-				if (FindStringFieldRecursive(Pair.Value->AsObject(), FieldName, OutValue))
-				{
-					return true;
-				}
-			}
-			else if (Pair.Value->Type == EJson::Array)
-			{
-				for (const TSharedPtr<FJsonValue>& ArrayValue : Pair.Value->AsArray())
-				{
-					if (ArrayValue.IsValid() && ArrayValue->Type == EJson::Object &&
-						FindStringFieldRecursive(ArrayValue->AsObject(), FieldName, OutValue))
-					{
-						return true;
-					}
-				}
-			}
-		}
-		return false;
-	}
-
-	static FString ExtractFeedbackEntryId(const FString& RawJson)
-	{
-		TSharedPtr<FJsonObject> RootObject;
-		const TSharedRef<TJsonReader<>> Reader = TJsonReaderFactory<>::Create(RawJson);
-		if (!FJsonSerializer::Deserialize(Reader, RootObject) || !RootObject.IsValid())
-		{
-			return FString();
-		}
-
-		FString EntryId;
-		FindStringFieldRecursive(RootObject, TEXT("entry_id"), EntryId);
-		return EntryId;
-	}
-
-	static FString MakePreview(FString Text)
-	{
-		Text.ReplaceInline(TEXT("\r\n"), TEXT(" "));
-		Text.ReplaceInline(TEXT("\n"), TEXT(" "));
-		Text.ReplaceInline(TEXT("\r"), TEXT(" "));
-		Text.TrimStartAndEndInline();
-		return Text.Left(180);
-	}
-
-	static void AppendEntriesFromDir(const FString& FeedbackDir,
-		const TSet<FString>& CurrentSessionIds,
-		TArray<TSharedPtr<FClaireonFeedbackPanelEntry>>& OutEntries)
-	{
-		const FString IndexPath = FeedbackDir / TEXT("index.json");
-		FString IndexJson;
-		if (!FFileHelper::LoadFileToString(IndexJson, *IndexPath))
-		{
-			return;
-		}
-
-		TSharedPtr<FJsonObject> IndexObject;
-		const TSharedRef<TJsonReader<>> IndexReader = TJsonReaderFactory<>::Create(IndexJson);
-		if (!FJsonSerializer::Deserialize(IndexReader, IndexObject) || !IndexObject.IsValid())
-		{
-			return;
-		}
-
-		const TArray<TSharedPtr<FJsonValue>>* EntriesArray = nullptr;
-		if (!IndexObject->TryGetArrayField(TEXT("entries"), EntriesArray))
-		{
-			return;
-		}
-
-		for (const TSharedPtr<FJsonValue>& EntryValue : *EntriesArray)
-		{
-			const TSharedPtr<FJsonObject>* IndexEntryPtr = nullptr;
-			if (!EntryValue.IsValid() || !EntryValue->TryGetObject(IndexEntryPtr) || !(*IndexEntryPtr).IsValid())
-			{
-				continue;
-			}
-
-			const TSharedPtr<FJsonObject>& IndexEntry = *IndexEntryPtr;
-			TSharedPtr<FClaireonFeedbackPanelEntry> Entry = MakeShared<FClaireonFeedbackPanelEntry>();
-			Entry->SourceDir = FeedbackDir;
-
-			IndexEntry->TryGetStringField(TEXT("id"), Entry->Id);
-			IndexEntry->TryGetStringField(TEXT("textPreview"), Entry->TextPreview);
-			IndexEntry->TryGetBoolField(TEXT("isBug"), Entry->bIsBug);
-			IndexEntry->TryGetBoolField(TEXT("isFeedback"), Entry->bIsFeedback);
-			IndexEntry->TryGetBoolField(TEXT("isSuggestion"), Entry->bIsSuggestion);
-
-			FString TimestampStr;
-			if (IndexEntry->TryGetStringField(TEXT("timestamp"), TimestampStr))
-			{
-				FDateTime::ParseIso8601(*TimestampStr, Entry->Timestamp);
-			}
-
-			if (!Entry->Id.IsEmpty())
-			{
-				Entry->EntryFilePath = FeedbackDir / TEXT("entries") / (Entry->Id + TEXT(".json"));
-				FString EntryJson;
-				if (FFileHelper::LoadFileToString(EntryJson, *Entry->EntryFilePath))
-				{
-					Entry->RawJson = EntryJson;
-
-					TSharedPtr<FJsonObject> EntryObject;
-					const TSharedRef<TJsonReader<>> EntryReader = TJsonReaderFactory<>::Create(EntryJson);
-					if (FJsonSerializer::Deserialize(EntryReader, EntryObject) && EntryObject.IsValid())
-					{
-						TryGetStringAny(EntryObject, { TEXT("text"), TEXT("feedback") }, Entry->Text);
-						TryGetBoolAny(EntryObject, { TEXT("is_bug"), TEXT("isBug") }, Entry->bIsBug);
-						TryGetBoolAny(EntryObject, { TEXT("is_feedback"), TEXT("isFeedback") }, Entry->bIsFeedback);
-						TryGetBoolAny(EntryObject, { TEXT("is_suggestion"), TEXT("isSuggestion") }, Entry->bIsSuggestion);
-					}
-				}
-			}
-
-			if (Entry->Text.IsEmpty())
-			{
-				Entry->Text = Entry->TextPreview;
-			}
-			if (Entry->TextPreview.IsEmpty())
-			{
-				Entry->TextPreview = MakePreview(Entry->Text);
-			}
-
-			Entry->RequestSummary = TEXT("feedback_submit");
-			Entry->bFromCurrentSession = CurrentSessionIds.Contains(Entry->Id);
-			OutEntries.Add(Entry);
-		}
-	}
-}
-
 // ---------------------------------------------------------------------------
 // Tab ID
 // ---------------------------------------------------------------------------
@@ -306,7 +118,7 @@ void SClaireonDiagnosticsWidget::RegisterTabSpawner()
 				];
 		}))
 		.SetDisplayName(LOCTEXT("TabTitle", "Claireon"))
-		.SetTooltipText(LOCTEXT("TabTooltip", "Claireon panel -- activity log, feedback, and agent launch"))
+		.SetTooltipText(LOCTEXT("TabTooltip", "Claireon panel - activity log and agent launch"))
 		.SetGroup(WorkspaceMenu::GetMenuStructure().GetDeveloperToolsMiscCategory())
 		.SetIcon(FSlateIcon(FAppStyle::GetAppStyleSetName(), TEXT("Icons.Comment")));
 }
@@ -362,13 +174,6 @@ void SClaireonDiagnosticsWidget::Construct(const FArguments& InArgs)
 		}
 	}
 
-	// REPL widget (Chat tab) - only constructed when bEnableREPLChat is set
-	const UClaireonSettings* Settings = UClaireonSettings::Get();
-	if (IsValid(Settings) && Settings->bEnableREPLChat)
-	{
-		SAssignNew(REPLWidget, SClaireonREPLWidget, Module.GetServer());
-	}
-
 	// Proxy pulse animation
 	ProxyPulseSequence = FCurveSequence(0.0f, 0.8f, ECurveEaseFunction::CubicInOut);
 	ProxyPulseHandle = ProxyPulseSequence.AddCurve(0.0f, 0.8f, ECurveEaseFunction::CubicInOut);
@@ -380,8 +185,6 @@ void SClaireonDiagnosticsWidget::Construct(const FArguments& InArgs)
 		{
 			return EActiveTimerReturnType::Continue;
 		}));
-
-	const bool bShowChat = REPLWidget.IsValid();
 
 	ChildSlot
 	[
@@ -405,27 +208,7 @@ void SClaireonDiagnosticsWidget::Construct(const FArguments& InArgs)
 		+ SVerticalBox::Slot()
 		.FillHeight(1.0f)
 		[
-			SAssignNew(TabSwitcher, SWidgetSwitcher)
-
-			// Tab 0: Activity
-			+ SWidgetSwitcher::Slot()
-			[
-				BuildActivityTab()
-			]
-
-			// Tab 1: Feedback
-			+ SWidgetSwitcher::Slot()
-			[
-				BuildFeedbackTab()
-			]
-
-			// Tab 2: Chat (optional)
-			+ SWidgetSwitcher::Slot()
-			[
-				bShowChat
-					? REPLWidget.ToSharedRef()
-					: StaticCastSharedRef<SWidget>(SNew(SBox))
-			]
+			BuildActivityTab()
 		]
 	];
 }
@@ -450,9 +233,6 @@ SClaireonDiagnosticsWidget::~SClaireonDiagnosticsWidget()
 // ---------------------------------------------------------------------------
 TSharedRef<SWidget> SClaireonDiagnosticsWidget::BuildTabBar()
 {
-	const UClaireonSettings* Settings = UClaireonSettings::Get();
-	const bool bShowChat = IsValid(Settings) && Settings->bEnableREPLChat;
-
 	return SNew(SBorder)
 		.BorderImage(FAppStyle::GetBrush("ToolPanel.GroupBorder"))
 		.Padding(FMargin(4.0f, 2.0f))
@@ -461,44 +241,12 @@ TSharedRef<SWidget> SClaireonDiagnosticsWidget::BuildTabBar()
 
 			+ SHorizontalBox::Slot()
 			.AutoWidth()
+			.VAlign(VAlign_Center)
+			.Padding(FMargin(6.0f, 0.0f))
 			[
-				SNew(SButton)
-				.ButtonStyle(FAppStyle::Get(), "SimpleButton")
-				.OnClicked_Lambda([this]() -> FReply { SetActiveTab(0); return FReply::Handled(); })
-				[
-					SAssignNew(ActivityTabLabel, STextBlock)
-					.Text(LOCTEXT("ActivityTab", "Activity"))
-					.ColorAndOpacity(FSlateColor(ClaireonColors::Fg1))
-				]
-			]
-
-			+ SHorizontalBox::Slot()
-			.AutoWidth()
-			.Padding(FMargin(4.0f, 0.0f, 0.0f, 0.0f))
-			[
-				SNew(SButton)
-				.ButtonStyle(FAppStyle::Get(), "SimpleButton")
-				.OnClicked_Lambda([this]() -> FReply { SetActiveTab(1); return FReply::Handled(); })
-				[
-					SAssignNew(FeedbackTabLabel, STextBlock)
-					.Text(LOCTEXT("FeedbackTab", "Feedback"))
-					.ColorAndOpacity(FSlateColor(ClaireonColors::Fg2))
-				]
-			]
-
-			+ SHorizontalBox::Slot()
-			.AutoWidth()
-			.Padding(FMargin(4.0f, 0.0f, 0.0f, 0.0f))
-			[
-				SNew(SButton)
-				.ButtonStyle(FAppStyle::Get(), "SimpleButton")
-				.Visibility(bShowChat ? EVisibility::Visible : EVisibility::Collapsed)
-				.OnClicked_Lambda([this]() -> FReply { SetActiveTab(2); return FReply::Handled(); })
-				[
-					SNew(STextBlock)
-					.Text(LOCTEXT("ChatTab", "Chat"))
-					.ColorAndOpacity(FSlateColor(ClaireonColors::Fg2))
-				]
+				SAssignNew(ActivityTabLabel, STextBlock)
+				.Text(LOCTEXT("ActivityTab", "Activity"))
+				.ColorAndOpacity(FSlateColor(ClaireonColors::Fg1))
 			]
 
 			// Right-side controls
@@ -1016,119 +764,6 @@ TSharedRef<SWidget> SClaireonDiagnosticsWidget::BuildActivityTab()
 	];
 }
 
-TSharedRef<SWidget> SClaireonDiagnosticsWidget::BuildFeedbackTab()
-{
-	return SNew(SVerticalBox)
-
-	// Toolbar: persisted count + scope toggle + export + report
-	+ SVerticalBox::Slot()
-	.AutoHeight()
-	[
-		SNew(SBorder)
-		.BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
-		.BorderBackgroundColor(ClaireonColors::BgPanel)
-		.Padding(FMargin(18.0f, 10.0f))
-		[
-			SNew(SHorizontalBox)
-
-			+ SHorizontalBox::Slot()
-			.FillWidth(1.0f)
-			.VAlign(VAlign_Center)
-			[
-				SNew(STextBlock)
-				.Text_Lambda([this]() -> FText
-				{
-					const FString ScopeText = bFeedbackAllWorktrees
-						? TEXT("all worktrees")
-						: FClaireonFeedbackLog::Get().GetFeedbackDir();
-					return FText::FromString(FString::Printf(
-						TEXT("%d persisted entries  |  %s"),
-						FeedbackItems.Num(),
-						*ScopeText));
-				})
-				.Font(FCoreStyle::GetDefaultFontStyle("Regular", 9))
-				.ColorAndOpacity(FSlateColor(ClaireonColors::Fg2))
-			]
-
-			+ SHorizontalBox::Slot()
-			.AutoWidth()
-			.Padding(FMargin(4.0f, 0.0f, 0.0f, 0.0f))
-			.VAlign(VAlign_Center)
-			[
-				SNew(SButton)
-				.Text(this, &SClaireonDiagnosticsWidget::GetFeedbackScopeButtonText)
-				.OnClicked(this, &SClaireonDiagnosticsWidget::OnFeedbackScopeToggled)
-			]
-
-			+ SHorizontalBox::Slot()
-			.AutoWidth()
-			.Padding(FMargin(8.0f, 0.0f, 0.0f, 0.0f))
-			.VAlign(VAlign_Center)
-			[
-				SNew(SButton)
-				.Text(LOCTEXT("ExportJsonl", "Export .jsonl"))
-				.OnClicked(this, &SClaireonDiagnosticsWidget::OnExportFeedbackJsonlClicked)
-			]
-
-			+ SHorizontalBox::Slot()
-			.AutoWidth()
-			.Padding(FMargin(8.0f, 0.0f, 0.0f, 0.0f))
-			.VAlign(VAlign_Center)
-			[
-				SNew(SButton)
-				.ButtonColorAndOpacity(ClaireonColors::Accent)
-				.Text(this, &SClaireonDiagnosticsWidget::GetFeedbackReportButtonText)
-				.IsEnabled(this, &SClaireonDiagnosticsWidget::IsFeedbackReportEnabled)
-				.OnClicked(this, &SClaireonDiagnosticsWidget::OnGenerateFeedbackReportClicked)
-			]
-		]
-	]
-
-	// Two-column split
-	+ SVerticalBox::Slot()
-	.FillHeight(1.0f)
-	[
-		SNew(SSplitter)
-		.Orientation(Orient_Horizontal)
-
-		// Left: feedback entry list
-		+ SSplitter::Slot()
-		.Value(0.35f)
-		[
-			SAssignNew(FeedbackList, SListView<TSharedPtr<FClaireonFeedbackPanelEntry>>)
-			.ListItemsSource(&FeedbackItems)
-			.OnGenerateRow(this, &SClaireonDiagnosticsWidget::OnGenerateFeedbackRow)
-			.SelectionMode(ESelectionMode::Single)
-			.OnSelectionChanged(this, &SClaireonDiagnosticsWidget::OnFeedbackEntrySelected)
-		]
-
-		// Right: detail view
-		+ SSplitter::Slot()
-		.Value(0.65f)
-		[
-			SAssignNew(FeedbackDetailBorder, SBorder)
-			.BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
-			.BorderBackgroundColor(ClaireonColors::Bg3)
-			.Padding(0.0f)
-			[
-				SAssignNew(FeedbackDetailPane, SScrollBox)
-			]
-		]
-	];
-}
-
-// ---------------------------------------------------------------------------
-// Tab switching
-// ---------------------------------------------------------------------------
-void SClaireonDiagnosticsWidget::SetActiveTab(int32 Index)
-{
-	ActiveTabIndex = Index;
-	if (TabSwitcher.IsValid())
-	{
-		TabSwitcher->SetActiveWidgetIndex(Index);
-	}
-}
-
 // ---------------------------------------------------------------------------
 // Status strip
 // ---------------------------------------------------------------------------
@@ -1374,9 +1009,7 @@ TSharedRef<ITableRow> SClaireonDiagnosticsWidget::OnGenerateActivityRow(
 	// Strip "claireon_" prefix for brevity
 	MethodDisplay.RemoveFromStart(TEXT("claireon_"));
 
-	const FLinearColor MethodColor = Item->bIsFeedbackCall
-		? ClaireonColors::Accent
-		: (Item->bIsError ? ClaireonColors::Err : ClaireonColors::Info);
+	const FLinearColor MethodColor = Item->bIsError ? ClaireonColors::Err : ClaireonColors::Info;
 
 	const FLinearColor DurColor = ClaireonColors::DurationColor(Item->DurationMs);
 
@@ -1545,25 +1178,18 @@ void SClaireonDiagnosticsWidget::OnDiagnosticsEntryAdded(const FMCPDiagnosticsEn
 			static_cast<SClaireonDiagnosticsWidget&>(*Pinned);
 
 		Self.ListItems.Add(Copy);
-		Self.RememberCurrentSessionFeedbackId(*Copy);
 		if (Self.ListItems.Num() > FClaireonServer::MaxDiagnosticsEntries)
 		{
 			Self.ListItems.RemoveAt(0);
 		}
 
 		Self.RebuildFilteredItems();
-		Self.RebuildFeedbackItems();
 
 		// Update tab labels
 		if (Self.ActivityTabLabel.IsValid())
 		{
 			Self.ActivityTabLabel->SetText(FText::FromString(
 				FString::Printf(TEXT("Activity (%d)"), Self.FilteredItems.Num())));
-		}
-		if (Self.FeedbackTabLabel.IsValid() && Self.FeedbackItems.Num() > 0)
-		{
-			Self.FeedbackTabLabel->SetText(FText::FromString(
-				FString::Printf(TEXT("Feedback (%d)"), Self.FeedbackItems.Num())));
 		}
 
 		if (Self.bIsLive && Self.ActivityList.IsValid())
@@ -1573,11 +1199,6 @@ void SClaireonDiagnosticsWidget::OnDiagnosticsEntryAdded(const FMCPDiagnosticsEn
 			{
 				Self.ActivityList->RequestScrollIntoView(Self.FilteredItems.Last());
 			}
-		}
-
-		if (Self.FeedbackList.IsValid())
-		{
-			Self.FeedbackList->RequestListRefresh();
 		}
 	});
 }
@@ -1594,25 +1215,17 @@ void SClaireonDiagnosticsWidget::RefreshList()
 			for (const FMCPDiagnosticsEntry& E : Server->GetDiagnosticsEntries())
 			{
 				ListItems.Add(MakeShared<FMCPDiagnosticsEntry>(E));
-				RememberCurrentSessionFeedbackId(E);
 			}
 		}
 	}
 
 	RebuildFilteredItems();
-	RebuildFeedbackItems();
 
 	if (ActivityList.IsValid()) ActivityList->RequestListRefresh();
-	if (FeedbackList.IsValid()) FeedbackList->RequestListRefresh();
 	if (ActivityTabLabel.IsValid())
 	{
 		ActivityTabLabel->SetText(FText::FromString(
 			FString::Printf(TEXT("Activity (%d)"), FilteredItems.Num())));
-	}
-	if (FeedbackTabLabel.IsValid())
-	{
-		FeedbackTabLabel->SetText(FText::FromString(
-			FString::Printf(TEXT("Feedback (%d)"), FeedbackItems.Num())));
 	}
 }
 
@@ -1628,58 +1241,6 @@ void SClaireonDiagnosticsWidget::RebuildFilteredItems()
 		{
 			FilteredItems.Add(Item);
 		}
-	}
-}
-
-void SClaireonDiagnosticsWidget::RebuildFeedbackItems()
-{
-	FeedbackItems.Empty();
-
-	TArray<FString> FeedbackDirs;
-	if (bFeedbackAllWorktrees)
-	{
-		FeedbackDirs = FClaireonFeedbackLog::FindAllWorktreeFeedbackDirs();
-	}
-	else
-	{
-		FeedbackDirs.Add(FClaireonFeedbackLog::Get().GetFeedbackDir());
-	}
-
-	for (const FString& FeedbackDir : FeedbackDirs)
-	{
-		ClaireonFeedbackPanel::AppendEntriesFromDir(FeedbackDir, CurrentSessionFeedbackIds, FeedbackItems);
-	}
-
-	FeedbackItems.Sort([](const TSharedPtr<FClaireonFeedbackPanelEntry>& A,
-		const TSharedPtr<FClaireonFeedbackPanelEntry>& B)
-	{
-		if (!A.IsValid() || !B.IsValid())
-		{
-			return A.IsValid();
-		}
-		if (A->bFromCurrentSession != B->bFromCurrentSession)
-		{
-			return A->bFromCurrentSession;
-		}
-		return A->Timestamp > B->Timestamp;
-	});
-}
-
-void SClaireonDiagnosticsWidget::RememberCurrentSessionFeedbackId(const FMCPDiagnosticsEntry& Entry)
-{
-	if (!Entry.bIsFeedbackCall)
-	{
-		return;
-	}
-
-	FString EntryId = ClaireonFeedbackPanel::ExtractFeedbackEntryId(Entry.ResponseBody);
-	if (EntryId.IsEmpty())
-	{
-		EntryId = ClaireonFeedbackPanel::ExtractFeedbackEntryId(Entry.RequestBody);
-	}
-	if (!EntryId.IsEmpty())
-	{
-		CurrentSessionFeedbackIds.Add(EntryId);
 	}
 }
 
@@ -1708,7 +1269,6 @@ FReply SClaireonDiagnosticsWidget::OnClearLogClicked()
 {
 	ListItems.Empty();
 	FilteredItems.Empty();
-	CurrentSessionFeedbackIds.Empty();
 	SelectedActivityItem.Reset();
 
 	FClaireonModule& Module = FClaireonModule::Get();
@@ -1721,405 +1281,9 @@ FReply SClaireonDiagnosticsWidget::OnClearLogClicked()
 	}
 
 	if (ActivityList.IsValid()) ActivityList->RequestListRefresh();
-	RebuildFeedbackItems();
-	if (FeedbackList.IsValid()) FeedbackList->RequestListRefresh();
 	if (ActivityTabLabel.IsValid()) ActivityTabLabel->SetText(LOCTEXT("ActivityTab", "Activity"));
-	if (FeedbackTabLabel.IsValid())
-	{
-		FeedbackTabLabel->SetText(FText::FromString(
-			FString::Printf(TEXT("Feedback (%d)"), FeedbackItems.Num())));
-	}
 
 	return FReply::Handled();
-}
-
-// ---------------------------------------------------------------------------
-// Feedback tab
-// ---------------------------------------------------------------------------
-TSharedRef<ITableRow> SClaireonDiagnosticsWidget::OnGenerateFeedbackRow(
-	TSharedPtr<FClaireonFeedbackPanelEntry> Item,
-	const TSharedRef<STableViewBase>& OwnerTable)
-{
-	if (!Item.IsValid())
-	{
-		return SNew(STableRow<TSharedPtr<FClaireonFeedbackPanelEntry>>, OwnerTable);
-	}
-
-	const FString Snippet = Item->TextPreview.IsEmpty()
-		? ClaireonFeedbackPanel::MakePreview(Item->Text)
-		: Item->TextPreview;
-	const FString TypeLabel = Item->bIsBug
-		? TEXT("bug")
-		: (Item->bIsSuggestion ? TEXT("suggestion") : TEXT("feedback"));
-	const FString EntryIdDisplay = Item->Id.IsEmpty() ? TypeLabel : Item->Id;
-
-	// Capture item ID so the selection lambda stays valid across list rebuilds
-	FString ItemId = Item->Id;
-	const bool bCurrentSession = Item->bFromCurrentSession;
-
-	return SNew(STableRow<TSharedPtr<FClaireonFeedbackPanelEntry>>, OwnerTable)
-	[
-		// [2px left stripe] [main content bg]
-		SNew(SHorizontalBox)
-
-		// Left selection stripe — accent orange when selected, transparent otherwise
-		+ SHorizontalBox::Slot()
-		.AutoWidth()
-		[
-			SNew(SBox)
-			.WidthOverride(2.0f)
-			[
-				SNew(SBorder)
-				.BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
-				.BorderBackgroundColor_Lambda([this, ItemId]() -> FLinearColor
-				{
-					return (SelectedFeedbackItemId == ItemId)
-						? ClaireonColors::Accent
-						: FLinearColor::Transparent;
-				})
-			]
-		]
-
-		// Main content with selection-aware background
-		+ SHorizontalBox::Slot()
-		.FillWidth(1.0f)
-		[
-			SNew(SBorder)
-			.BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
-			.BorderBackgroundColor_Lambda([this, ItemId, bCurrentSession]() -> FLinearColor
-			{
-				// Selected takes priority; otherwise current-session entries use BgRowSel
-				// (same warm tint, so the session highlight persists when not clicked)
-				if (SelectedFeedbackItemId == ItemId)
-					return ClaireonColors::BgRowSel;
-				return bCurrentSession ? ClaireonColors::BgRowSel : ClaireonColors::BgRow;
-			})
-			.Padding(FMargin(14.0f, 10.0f, 14.0f, 12.0f))
-			[
-				SNew(SVerticalBox)
-				+ SVerticalBox::Slot().AutoHeight().Padding(FMargin(0.0f, 0.0f, 0.0f, 6.0f))
-				[
-					SNew(SHorizontalBox)
-					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
-					[
-						SNew(STextBlock)
-						.Text(FText::FromString(EntryIdDisplay))
-						.Font(FCoreStyle::GetDefaultFontStyle("Mono", 9))
-						.ColorAndOpacity(FSlateColor(ClaireonColors::Fg2))
-					]
-					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
-					.Padding(FMargin(8.0f, 0.0f, 0.0f, 0.0f))
-					[
-						SNew(STextBlock)
-						.Visibility(bCurrentSession ? EVisibility::Visible : EVisibility::Collapsed)
-						.Text(LOCTEXT("CurrentSessionFeedbackTag", "current"))
-						.Font(FCoreStyle::GetDefaultFontStyle("Bold", 9))
-						.ColorAndOpacity(FSlateColor(ClaireonColors::AccentHi))
-					]
-					+ SHorizontalBox::Slot().FillWidth(1.0f)
-					+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center)
-					[
-						SNew(SButton)
-						.ButtonStyle(FAppStyle::Get(), "SimpleButton")
-						.ToolTipText(LOCTEXT("CopyFeedbackTip", "Copy feedback text"))
-						.OnClicked_Lambda([TextToCopy = Item->Text]() -> FReply
-						{
-							FPlatformApplicationMisc::ClipboardCopy(*TextToCopy);
-							return FReply::Handled();
-						})
-						[
-							SNew(STextBlock)
-							.Text(LOCTEXT("CopyFeedback", "Copy"))
-							.ColorAndOpacity(FSlateColor(ClaireonColors::Fg3))
-							.Font(FCoreStyle::GetDefaultFontStyle("Regular", 9))
-						]
-					]
-				]
-				+ SVerticalBox::Slot().AutoHeight()
-				[
-					SNew(STextBlock)
-					.Text(FText::FromString(Snippet))
-					.Font(FCoreStyle::GetDefaultFontStyle(bCurrentSession ? "Bold" : "Regular", 10))
-					.ColorAndOpacity(FSlateColor(ClaireonColors::Fg1))
-					.AutoWrapText(true)
-				]
-			]
-		]
-	];
-}
-
-void SClaireonDiagnosticsWidget::OnFeedbackEntrySelected(
-	TSharedPtr<FClaireonFeedbackPanelEntry> Item, ESelectInfo::Type /*SelectInfo*/)
-{
-	SelectedFeedbackItemId = Item.IsValid() ? Item->Id : TEXT("");
-	if (Item.IsValid())
-	{
-		PopulateFeedbackDetail(*Item);
-	}
-}
-
-void SClaireonDiagnosticsWidget::PopulateFeedbackDetail(const FClaireonFeedbackPanelEntry& Entry)
-{
-	if (!FeedbackDetailPane.IsValid()) return;
-	FeedbackDetailPane->ClearChildren();
-
-	FeedbackDetailPane->AddSlot().Padding(FMargin(18.0f, 14.0f, 18.0f, 10.0f))
-	[
-		SNew(STextBlock)
-		.Text(FText::FromString(FString::Printf(TEXT("ENTRY %s  %s"),
-			Entry.Id.IsEmpty() ? TEXT("--") : *Entry.Id,
-			*Entry.Timestamp.ToString(TEXT("%H:%M:%S")))))
-		.Font(FCoreStyle::GetDefaultFontStyle("Bold", 10))
-		.ColorAndOpacity(FSlateColor(ClaireonColors::Fg3))
-	];
-
-	// Megaphone quote block
-	FeedbackDetailPane->AddSlot().Padding(FMargin(18.0f, 8.0f, 18.0f, 18.0f))
-	[
-		SNew(SBorder)
-		.BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
-		.BorderBackgroundColor(ClaireonColors::AccentSoft)
-		.Padding(FMargin(14.0f))
-		[
-			SNew(STextBlock)
-			.Text(FText::FromString(Entry.Text))
-			.Font(FCoreStyle::GetDefaultFontStyle("Regular", 12))
-			.ColorAndOpacity(FSlateColor(ClaireonColors::Fg1))
-			.AutoWrapText(true)
-		]
-	];
-
-	// Metadata k/v grid
-	auto AddKV = [this](const FString& Key, const FString& Val)
-	{
-		FeedbackDetailPane->AddSlot().Padding(FMargin(18.0f, 2.0f))
-		[
-			SNew(SHorizontalBox)
-			+ SHorizontalBox::Slot().AutoWidth()
-			[
-				SNew(SBox).WidthOverride(100.0f)
-				[
-					SNew(STextBlock)
-					.Text(FText::FromString(Key))
-					.Font(FCoreStyle::GetDefaultFontStyle("Bold", 8))
-					.ColorAndOpacity(FSlateColor(ClaireonColors::Fg3))
-				]
-			]
-			+ SHorizontalBox::Slot().FillWidth(1.0f)
-			[
-				SNew(STextBlock)
-				.Text(FText::FromString(Val))
-				.Font(FCoreStyle::GetDefaultFontStyle("Mono", 8))
-				.ColorAndOpacity(FSlateColor(ClaireonColors::Fg2))
-			]
-		];
-	};
-
-	AddKV(TEXT("recorded"),    Entry.Timestamp.ToString(TEXT("%Y-%m-%d %H:%M:%S")));
-	AddKV(TEXT("request"),     Entry.RequestSummary);
-	AddKV(TEXT("entry id"),    Entry.Id);
-	AddKV(TEXT("source"),      Entry.bFromCurrentSession ? TEXT("current session") : TEXT("persisted"));
-	AddKV(TEXT("type"),        Entry.bIsBug ? TEXT("bug") : (Entry.bIsSuggestion ? TEXT("suggestion") : TEXT("feedback")));
-	AddKV(TEXT("duration"),    FString::Printf(TEXT("%.1fms"), Entry.DurationMs));
-	AddKV(TEXT("persisted to"),Entry.EntryFilePath.IsEmpty() ? Entry.SourceDir : Entry.EntryFilePath);
-
-	// Raw request block
-	FeedbackDetailPane->AddSlot().Padding(FMargin(18.0f, 18.0f, 18.0f, 0.0f))
-	[
-		SNew(STextBlock)
-		.Text(LOCTEXT("RawFeedbackLabel", "Raw entry"))
-		.Font(FCoreStyle::GetDefaultFontStyle("Bold", 8))
-		.ColorAndOpacity(FSlateColor(ClaireonColors::Fg3))
-	];
-
-	FeedbackDetailPane->AddSlot().Padding(FMargin(18.0f, 6.0f, 18.0f, 18.0f))
-	[
-		SNew(SBorder)
-		.BorderImage(FCoreStyle::Get().GetBrush("WhiteBrush"))
-		.BorderBackgroundColor(ClaireonColors::BgCode)
-		.Padding(12.0f)
-		[
-			SNew(STextBlock)
-			.Text(FText::FromString(Entry.RawJson.IsEmpty() ? Entry.Text : PrettyPrintJson(Entry.RawJson)))
-			.Font(FCoreStyle::GetDefaultFontStyle("Mono", 8))
-			.ColorAndOpacity(FSlateColor(ClaireonColors::Fg2))
-			.AutoWrapText(true)
-		]
-	];
-}
-
-FReply SClaireonDiagnosticsWidget::OnExportFeedbackJsonlClicked()
-{
-	// Export persistent feedback log entries to Saved/Claireon/Feedback/YYYY-MM-DD.jsonl.
-	// Scope respects the current All Worktrees / This Worktree toggle.
-	FString Today = FDateTime::Now().ToString(TEXT("%Y-%m-%d"));
-	FString OutPath = FPaths::Combine(
-		FPaths::ProjectSavedDir(),
-		TEXT("Claireon"), TEXT("Feedback"),
-		Today + TEXT(".jsonl"));
-
-	IFileManager::Get().MakeDirectory(*FPaths::GetPath(OutPath), true);
-
-	// Collect feedback dirs based on scope
-	TArray<FString> FeedbackDirs;
-	if (bFeedbackAllWorktrees)
-	{
-		FeedbackDirs = FClaireonFeedbackLog::FindAllWorktreeFeedbackDirs();
-	}
-	else
-	{
-		FeedbackDirs.Add(FClaireonFeedbackLog::Get().GetFeedbackDir());
-	}
-
-	FString Lines;
-	int32 EntryCount = 0;
-
-	for (const FString& FeedbackDir : FeedbackDirs)
-	{
-		const FString IndexPath = FeedbackDir / TEXT("index.json");
-		FString IndexJson;
-		if (!FFileHelper::LoadFileToString(IndexJson, *IndexPath))
-		{
-			continue;
-		}
-
-		TSharedPtr<FJsonObject> IndexObj;
-		TSharedRef<TJsonReader<>> IdxReader = TJsonReaderFactory<>::Create(IndexJson);
-		if (!FJsonSerializer::Deserialize(IdxReader, IndexObj) || !IndexObj.IsValid())
-		{
-			continue;
-		}
-
-		const TArray<TSharedPtr<FJsonValue>>* EntriesArray = nullptr;
-		if (!IndexObj->TryGetArrayField(TEXT("entries"), EntriesArray))
-		{
-			continue;
-		}
-
-		for (const TSharedPtr<FJsonValue>& EntryValue : *EntriesArray)
-		{
-			const TSharedPtr<FJsonObject>* EntryObjPtr = nullptr;
-			if (!EntryValue->TryGetObject(EntryObjPtr) || !(*EntryObjPtr).IsValid())
-			{
-				continue;
-			}
-			const TSharedPtr<FJsonObject>& EntryObj = *EntryObjPtr;
-
-			// Try to load full text from the per-entry file
-			FString Id;
-			EntryObj->TryGetStringField(TEXT("id"), Id);
-			FString FullText;
-			if (!Id.IsEmpty())
-			{
-				FString EntryJson;
-				const FString EntryPath = FeedbackDir / TEXT("entries") / (Id + TEXT(".json"));
-				if (FFileHelper::LoadFileToString(EntryJson, *EntryPath))
-				{
-					TSharedPtr<FJsonObject> FullObj;
-					TSharedRef<TJsonReader<>> EntryReader = TJsonReaderFactory<>::Create(EntryJson);
-					if (FJsonSerializer::Deserialize(EntryReader, FullObj) && FullObj.IsValid())
-					{
-						FullObj->TryGetStringField(TEXT("text"), FullText);
-					}
-				}
-			}
-			if (FullText.IsEmpty())
-			{
-				EntryObj->TryGetStringField(TEXT("textPreview"), FullText);
-			}
-
-			// Build output JSONL record: copy index fields + add full text + source dir
-			TSharedPtr<FJsonObject> OutObj = MakeShared<FJsonObject>();
-			for (const auto& Pair : EntryObj->Values)
-			{
-				OutObj->SetField(Pair.Key, Pair.Value);
-			}
-			OutObj->SetStringField(TEXT("text"), FullText);
-			OutObj->SetStringField(TEXT("worktreeDir"), FeedbackDir);
-
-			FString Line;
-			TSharedRef<TJsonWriter<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>> W =
-				TJsonWriterFactory<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>::Create(&Line);
-			FJsonSerializer::Serialize(OutObj.ToSharedRef(), W);
-			Lines += Line + TEXT("\n");
-			++EntryCount;
-		}
-	}
-
-	if (FFileHelper::SaveStringToFile(Lines, *OutPath))
-	{
-		// Open Explorer with the exported file selected
-		FPlatformProcess::ExploreFolder(*OutPath);
-
-		FNotificationInfo Info(FText::FromString(
-			FString::Printf(TEXT("Exported %d entries"), EntryCount)));
-		Info.ExpireDuration = 3.0f;
-		FSlateNotificationManager::Get().AddNotification(Info);
-	}
-
-	return FReply::Handled();
-}
-
-FReply SClaireonDiagnosticsWidget::OnFeedbackScopeToggled()
-{
-	bFeedbackAllWorktrees = !bFeedbackAllWorktrees;
-	RebuildFeedbackItems();
-	if (FeedbackList.IsValid())
-	{
-		FeedbackList->RequestListRefresh();
-	}
-	if (FeedbackDetailPane.IsValid())
-	{
-		FeedbackDetailPane->ClearChildren();
-	}
-	if (FeedbackTabLabel.IsValid())
-	{
-		FeedbackTabLabel->SetText(FText::FromString(
-			FString::Printf(TEXT("Feedback (%d)"), FeedbackItems.Num())));
-	}
-	return FReply::Handled();
-}
-
-FText SClaireonDiagnosticsWidget::GetFeedbackScopeButtonText() const
-{
-	return bFeedbackAllWorktrees
-		? LOCTEXT("ScopeAllWorktrees", "All Worktrees")
-		: LOCTEXT("ScopeThisWorktree", "This Worktree");
-}
-
-FReply SClaireonDiagnosticsWidget::OnGenerateFeedbackReportClicked()
-{
-	bGeneratingFeedbackReport = true;
-	TWeakPtr<SWidget> WeakSelf = AsShared();
-
-	FClaireonFeedbackReport::Generate(
-		bFeedbackAllWorktrees,
-		FOnFeedbackReportComplete::CreateLambda([WeakSelf](bool bSuccess, const FString& Message)
-	{
-		AsyncTask(ENamedThreads::GameThread, [WeakSelf, bSuccess, Message]()
-		{
-			TSharedPtr<SWidget> Pinned = WeakSelf.Pin();
-			if (!Pinned.IsValid()) return;
-			SClaireonDiagnosticsWidget& Self =
-				static_cast<SClaireonDiagnosticsWidget&>(*Pinned);
-			Self.bGeneratingFeedbackReport = false;
-			UE_LOG(LogClaireon, Display, TEXT("[MCP] Feedback report: %s"), *Message);
-		});
-	}));
-
-	return FReply::Handled();
-}
-
-FText SClaireonDiagnosticsWidget::GetFeedbackReportButtonText() const
-{
-	return bGeneratingFeedbackReport
-		? LOCTEXT("GeneratingReport", "Generating...")
-		: LOCTEXT("GenerateReport", "Feedback Report");
-}
-
-bool SClaireonDiagnosticsWidget::IsFeedbackReportEnabled() const
-{
-	return !bGeneratingFeedbackReport;
 }
 
 // ---------------------------------------------------------------------------
@@ -2162,9 +1326,9 @@ FText SClaireonDiagnosticsWidget::GetToggleButtonText() const
 // ---------------------------------------------------------------------------
 void SClaireonDiagnosticsWidget::HandleGlobalEmergencyStop()
 {
-	if (REPLWidget.IsValid())
+	if (FClaireonServer* Server = FClaireonModule::Get().GetServer())
 	{
-		REPLWidget->TriggerEmergencyStop();
+		Server->ActivateUserStop();
 	}
 }
 
@@ -2175,13 +1339,6 @@ FReply SClaireonDiagnosticsWidget::OnKeyDown(const FGeometry& MyGeometry,
 	{
 		HandleGlobalEmergencyStop();
 		return FReply::Handled();
-	}
-	if (InKeyEvent.GetKey() == EKeys::Escape)
-	{
-		if (REPLWidget.IsValid() && REPLWidget->HandleEscapeKey())
-		{
-			return FReply::Handled();
-		}
 	}
 	return SCompoundWidget::OnKeyDown(MyGeometry, InKeyEvent);
 }

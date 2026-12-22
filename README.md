@@ -129,6 +129,7 @@ Internal names are kept from Claireon: module `Claireon`, Python module `claireo
 - **A file checked out by another user** is reported when the Blueprint is opened, not only on save.
 - **Reading works while Play In Editor runs:** graphs, properties, search and logs. Edits stay blocked.
 - **`python_execute`** no longer breaks multiline strings in the sent code, and traceback line numbers match the code.
+- **The reply of a long call is not lost.** Many clients stop waiting after a minute, the editor goes on. It keeps the last five replies that took over 50 seconds, the next call says so and `mcp_last_result()` gives them.
 - **Nothing is saved without being asked.** With "Save on Compile" in the editor settings every compile by a tool used to save the asset.
 - **Grey placeholder events** of a new Blueprint no longer block `event BeginPlay:` with "already exists".
 - **An asset deleted and made again** under the same path is edited, before the old session answered "no longer valid".
@@ -146,6 +147,7 @@ The step by step tools that a text script replaces are gone, so an agent picks f
 | Node, state, transition and variable tools of Anim Blueprints | `animbp_get_text`, `animbp_apply_delta` |
 | Widget, animation, binding and view model tools of Widget Blueprints | `widgetbp_get_text`, `widgetbp_apply_delta` |
 | Row tools of Data Tables, all tools of Blackboards, Input Actions, Input Mapping Contexts, Sound Classes, Sound Mixes, attenuation and concurrency, `audio_inspect` | `uobject_get_text`, `uobject_apply_script`, `asset_create` for a new one |
+| The chat window in the editor and the feedback tab of the panel | any MCP client; the activity log and the emergency stop (Ctrl+. in the panel) stay |
 | Every `*_apply_spec` tool and the `spec_json` mode of `bp_diff` | the text scripts |
 | `nodes` / `connections` / `disconnect` JSON arrays of the edit tools | their `script` |
 | `feedback_submit` and the reminder to call it | not needed |

@@ -171,6 +171,18 @@ public:
 	/** Unregister all tools registered by the given source provider. No-op if NAME_None. */
 	CLAIREON_API void UnregisterToolsBySource(FName SourceProvider);
 
+	/** Reply of a call that ran so long that the client may have stopped waiting for it */
+	struct FSlowCall
+	{
+		FString Tool;
+		FString Text;
+		int32 Seconds = 0;
+		FDateTime Finished;
+	};
+
+	/** The last long calls, newest last */
+	const TArray<FSlowCall>& GetSlowCalls() const { return SlowCalls; }
+
 	/** Delegate broadcast when tools are added or removed. */
 	FOnToolsChanged OnToolsChanged;
 
@@ -211,7 +223,7 @@ public:
 	 */
 	double GetLastRequestTime() const { return LastRequestTime; }
 
-	/** Get the registered tools map (for REPL API client). */
+	/** Get the registered tools map. */
 	const TMap<FString, TSharedPtr<IClaireonTool>>& GetTools() const { return Tools; }
 
 	/** Find a registered tool by name. Returns nullptr if not found. */
@@ -378,6 +390,10 @@ private:
 	 * logged. Regenerated per StartServer call so a torn-down + restarted
 	 * editor does not share credentials with its predecessor.
 	 */
+	TArray<FSlowCall> SlowCalls;
+	/** The next reply tells about the last long call */
+	bool bTellSlowCall = false;
+
 	FString SessionToken;
 
 	/** Whether the server is running */

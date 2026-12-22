@@ -902,6 +902,7 @@ TSharedPtr<FJsonObject> FClaireonServer::HandleToolsCall(const FMCPRequestContex
 	UE_LOG(LogClaireon, Log, TEXT("[MCP] Calling tool: %s%s"), *ToolName,
 		bSuppressOutput ? TEXT(" (suppress_output)") : TEXT(""));
 
+	const double Started = FPlatformTime::Seconds();
 	IClaireonTool::FToolResult ToolResult;
 	{
 		FScopeLock Lock(&GameThreadCriticalSection);
@@ -1080,6 +1081,22 @@ TSharedPtr<FJsonObject> FClaireonServer::HandleToolsCall(const FMCPRequestContex
 
 	// Regenerate XML at the MCP transport boundary.
 	FString ContentText = FClaireonXmlFormatter::FormatExecuteResult(ToolResult);
+	if (bTellSlowCall)
+	{
+		const FSlowCall& Last = SlowCalls.Last();
+		ContentText += FString::Printf(TEXT("\nThe call before this one (%s) took %d s and finished. If its reply did not come, claireon.mcp_last_result() gives it, do not run it again."), *Last.Tool, Last.Seconds);
+		bTellSlowCall = false;
+	}
+	const int32 Seconds = FMath::RoundToInt32(FPlatformTime::Seconds() - Started);
+	if (Seconds > 50)
+	{
+		SlowCalls.Add({ ToolName, ContentText, Seconds, FDateTime::Now() });
+		if (SlowCalls.Num() > 5)
+		{
+			SlowCalls.RemoveAt(0);
+		}
+		bTellSlowCall = true;
+	}
 
 	TSharedPtr<FJsonObject> Result = MakeShared<FJsonObject>();
 	TSharedPtr<FJsonObject> ContentObj = MakeShared<FJsonObject>();
@@ -1467,12 +1484,6 @@ void FClaireonServer::AddDiagnosticsEntry(FMCPDiagnosticsEntry&& Entry)
 	if (Entry.ContentPreview.IsEmpty())
 	{
 		Entry.ContentPreview = ExtractContentPreviewFromEntry(Entry.RequestBody, Entry.ToolName);
-	}
-	if (!Entry.bIsFeedbackCall)
-	{
-		Entry.bIsFeedbackCall =
-			Entry.ToolName.Contains(TEXT("feedback"), ESearchCase::IgnoreCase) ||
-			Entry.RequestBody.Contains(TEXT("feedback("), ESearchCase::IgnoreCase);
 	}
 
 	if (DiagnosticsEntries.Num() >= MaxDiagnosticsEntries)

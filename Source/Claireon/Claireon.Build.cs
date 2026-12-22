@@ -99,8 +99,7 @@ public class Claireon : ModuleRules
 			"TraceAnalysis",     // UE::Trace::IAnalyzer, FAnalysisContext
 			"TraceServices",     // IAnalysisSession, ITimingProfilerProvider, IFrameProvider, IThreadProvider
 
-			// REPL widget dependencies
-			"HTTP",              // FHttpModule for REPL outbound API calls
+			"HTTP",              // Requests to the MCP proxy
 			"Settings",          // ISettingsModule for settings gear deep-link
 			"DeveloperSettings", // UDeveloperSettings base class for UClaireonSettings
 			"ContentBrowser",    // Rich text asset path navigation

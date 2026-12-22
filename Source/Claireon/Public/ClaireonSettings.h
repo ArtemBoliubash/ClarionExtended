@@ -7,8 +7,6 @@
 #include "Engine/DeveloperSettings.h"
 #include "ClaireonSettings.generated.h"
 
-DECLARE_MULTICAST_DELEGATE(FOnClaireonSettingsChanged);
-
 /**
  * Live-editable settings for Claireon.
  * All values are read fresh on each API call — change in Editor Preferences,
@@ -27,95 +25,6 @@ public:
     /** Get the singleton. Safe to call from game thread. */
     static const UClaireonSettings* Get();
 
-    // --- Connection ---
-    // Server > Server Port is no longer exposed: the editor's MCP listener
-    // binds the per-worktree SHA port computed by
-    // Claireon::DeriveDefaultMcpPort; there is no editor-facing port setting.
-
-    /** Anthropic API key. Stored via the platform credential store, not in config. */
-    UPROPERTY(Transient, EditAnywhere, Category="Connection",
-        meta=(DisplayName="Anthropic API Key", PasswordField=true,
-              EditCondition="bEnableREPLChat", HideEditConditionToggle))
-    FString AnthropicApiKey;
-
-    /** API endpoint. Override for proxies or local testing. */
-    UPROPERTY(Config, EditAnywhere, Category="Connection",
-        meta=(DisplayName="API Endpoint URL",
-              EditCondition="bEnableREPLChat", HideEditConditionToggle))
-    FString ApiEndpointUrl = TEXT("https://api.anthropic.com/v1/messages");
-
-    /** anthropic-version header value. */
-    UPROPERTY(Config, EditAnywhere, Category="Connection",
-        meta=(DisplayName="Anthropic-Version Header",
-              EditCondition="bEnableREPLChat", HideEditConditionToggle))
-    FString AnthropicVersion = TEXT("2023-06-01");
-
-    // --- Model ---
-
-    /**
-     * Model ID to use. Default is Haiku for low cost.
-     * Common options: claude-haiku-4-5, claude-sonnet-4-6, claude-opus-4-6
-     */
-    UPROPERTY(Config, EditAnywhere, Category="Model",
-        meta=(DisplayName="Model ID", GetOptions="GetModelOptions",
-              EditCondition="bEnableREPLChat", HideEditConditionToggle))
-    FString ModelId = TEXT("claude-haiku-4-5-20251001");
-
-    /** Maximum tokens per response. */
-    UPROPERTY(Config, EditAnywhere, Category="Model",
-        meta=(DisplayName="Max Tokens", ClampMin=256, ClampMax=16384,
-              EditCondition="bEnableREPLChat", HideEditConditionToggle))
-    int32 MaxTokens = 4096;
-
-    /**
-     * Maximum tool-use loop iterations per user message.
-     * Safety valve to prevent runaway tool chains.
-     */
-    UPROPERTY(Config, EditAnywhere, Category="Model",
-        meta=(DisplayName="Tool-Use Depth Limit", ClampMin=1, ClampMax=20,
-              EditCondition="bEnableREPLChat", HideEditConditionToggle))
-    int32 ToolUseDepthLimit = 10;
-
-    // --- Prompt ---
-
-    /**
-     * System prompt sent with every API request.
-     * Edit here to change Claude's behavior without recompiling.
-     * Leave empty to use the built-in default prompt.
-     */
-    UPROPERTY(Config, EditAnywhere, Category="Prompt",
-        meta=(DisplayName="System Prompt Override", MultiLine=true,
-              EditCondition="bEnableREPLChat", HideEditConditionToggle))
-    FString SystemPromptOverride;
-
-    // --- Display ---
-
-    /** Render assistant messages with rich formatting (bold, code blocks, tables).
-     *  When unchecked, messages display as plain text. */
-    UPROPERTY(Config, EditAnywhere, Category="Display",
-        meta=(DisplayName="Enable Rich Text Formatting",
-              EditCondition="bEnableREPLChat", HideEditConditionToggle))
-    bool bEnableRichText = true;
-
-    // --- Logging ---
-
-    /** Directory for JSONL conversation log files. Relative to project root. Fixed at Saved/Claireon/Logs. */
-    UPROPERTY(Config, VisibleAnywhere, Category="Logging",
-        meta=(DisplayName="Log Directory"))
-    FString LogDirectory = TEXT("Saved/Claireon/Logs");
-
-    /** How often (seconds) to flush the log buffer to disk. */
-    UPROPERTY(Config, EditAnywhere, Category="Logging",
-        meta=(DisplayName="Log Flush Interval (seconds)", ClampMin=1, ClampMax=60,
-              EditCondition="bEnableREPLChat", HideEditConditionToggle))
-    float LogFlushIntervalSeconds = 5.0f;
-
-    /** Whether to write conversation logs at all. */
-    UPROPERTY(Config, EditAnywhere, Category="Logging",
-        meta=(DisplayName="Enable Conversation Logging",
-              EditCondition="bEnableREPLChat", HideEditConditionToggle))
-    bool bEnableLogging = true;
-
     // --- Emergency Stop ---
 
     /**
@@ -125,44 +34,6 @@ public:
     UPROPERTY(Config, EditAnywhere, Category="Emergency Stop",
         meta=(DisplayName="User Stop Cooldown (seconds)", ClampMin=1, ClampMax=30))
     float UserStopCooldownSeconds = 5.0f;
-
-    // --- Reliability ---
-
-    /** Maximum number of automatic retry attempts for transient API failures (429, 5xx, timeouts). Set to 0 to disable retries. */
-    UPROPERTY(Config, EditAnywhere, Category="Reliability",
-        meta=(DisplayName="Max Retry Attempts", ClampMin=0, ClampMax=10,
-              EditCondition="bEnableREPLChat", HideEditConditionToggle))
-    int32 MaxRetryAttempts = 10;
-
-    /** Base delay in seconds for exponential backoff between retries. Actual delay: min(base * 2^attempt + jitter, max). */
-    UPROPERTY(Config, EditAnywhere, Category="Reliability",
-        meta=(DisplayName="Initial Retry Delay (seconds)", ClampMin=0.5, ClampMax=10.0,
-              EditCondition="bEnableREPLChat", HideEditConditionToggle))
-    float InitialRetryDelaySeconds = 1.0f;
-
-    /** Maximum delay in seconds between retries. Caps exponential growth and Retry-After header values. */
-    UPROPERTY(Config, EditAnywhere, Category="Reliability",
-        meta=(DisplayName="Max Retry Delay (seconds)", ClampMin=5.0, ClampMax=120.0,
-              EditCondition="bEnableREPLChat", HideEditConditionToggle))
-    float MaxRetryDelaySeconds = 30.0f;
-
-    /** Minimum interval in seconds between outgoing API calls. Prevents burst traffic during tool-use loops. */
-    UPROPERTY(Config, EditAnywhere, Category="Reliability",
-        meta=(DisplayName="Min Request Interval (seconds)", ClampMin=0.0, ClampMax=5.0,
-              EditCondition="bEnableREPLChat", HideEditConditionToggle))
-    float MinRequestIntervalSeconds = 0.2f;
-
-    /** HTTP request timeout in seconds. If the API does not respond within this time, the request is cancelled and retried. */
-    UPROPERTY(Config, EditAnywhere, Category="Reliability",
-        meta=(DisplayName="Request Timeout (seconds)", ClampMin=10.0, ClampMax=300.0,
-              EditCondition="bEnableREPLChat", HideEditConditionToggle))
-    float RequestTimeoutSeconds = 60.0f;
-
-    /** When enabled, log full request/response bodies on API errors. Useful for debugging but produces large log entries. */
-    UPROPERTY(Config, EditAnywhere, Category="Reliability",
-        meta=(DisplayName="Verbose Network Logging",
-              EditCondition="bEnableREPLChat", HideEditConditionToggle))
-    bool bVerboseNetworkLogging = false;
 
     // --- Python Execution ---
 
@@ -258,15 +129,6 @@ public:
               ClampMin=0, ClampMax=365))
     int32 ResultSpillRetentionDays = 7;
 
-    // --- Debug ---
-
-    /** Log all REPL tool calls (name, arguments, results) to the Unreal output log.
-     *  Also logs the full API request/response JSON for each turn. Very verbose. */
-    UPROPERTY(Config, EditAnywhere, Category="Debug",
-        meta=(DisplayName="Log All Tool Calls",
-              EditCondition="bEnableREPLChat", HideEditConditionToggle))
-    bool bLogAllToolCalls = false;
-
     // --- Claude Code Launch ---
 
     /** Initial prompt sent to Claude Code on launch.
@@ -317,63 +179,10 @@ public:
     // ProxyIdleTimeoutSeconds is no longer exposed: the singleton proxy runs
     // until SIGINT/SIGTERM, so the setting has no consumer.
 
-    /** Extra arguments appended to the proxy spawn command line (whitespace-separated). */
-    UPROPERTY(Config, EditAnywhere, Category="MCP Proxy",
-        meta=(DisplayName="Proxy Extra Python Args"))
-    FString ProxyExtraPythonArgs;
-
     /** HTTP forward timeout (seconds) the plugin uses when sending MCP traffic to the proxy. */
     UPROPERTY(Config, EditAnywhere, Category="MCP Proxy",
         meta=(DisplayName="Proxy Forward Timeout (seconds)", ClampMin=5, ClampMax=3600))
     int32 ProxyForwardTimeoutSeconds = 600;
-
-    // --- Launch Agent ---
-
-    /**
-     * Command passed to the Launch Agent toolbar button. The default "claude"
-     * launches the Claude Code CLI. Override with a custom path or wrapper if
-     * needed. The command is launched in a terminal at the project root.
-     */
-    UPROPERTY(Config, EditAnywhere, Category="Launch Agent",
-        meta=(DisplayName="Agent Launch Command"))
-    FString AgentLaunchCommand = TEXT("claude");
-
-    // --- Advanced / REPL ---
-
-    /**
-     * Show the in-editor REPL Chat tab inside the Claireon panel.
-     * Disabled by default -- the primary interaction path is via the
-     * Launch Agent toolbar button (Claude Code CLI). Requires an
-     * Anthropic API key to be set in the Connection category above.
-     */
-    UPROPERTY(Config, EditAnywhere, Category="Advanced",
-        meta=(DisplayName="Enable In-Editor REPL Chat"))
-    bool bEnableREPLChat = false;
-
-    // --- Helpers ---
-
-    /** Returns the effective system prompt (override if set, else built-in default). */
-    FString GetEffectiveSystemPrompt() const;
-
-    /** Read the Anthropic API key from platform storage. */
-    FString GetAnthropicApiKey() const;
-
-    /** True when an API key is available in platform storage. */
-    bool HasAnthropicApiKey() const;
-
-    /** Save or clear the Anthropic API key in platform storage. */
-    void SetAnthropicApiKey(const FString& NewApiKey);
-
-    /** Broadcast when any property changes in the editor UI. */
-    FOnClaireonSettingsChanged OnSettingsChanged;
-
-    /** Returns suggested model ID options for the property dropdown. */
-    UFUNCTION()
-    TArray<FString> GetModelOptions() const;
-
-#if WITH_EDITOR
-    virtual void PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent) override;
-#endif
 
     virtual FName GetCategoryName() const override { return TEXT("Plugins"); }
     virtual FName GetSectionName() const override { return TEXT("Claireon"); }

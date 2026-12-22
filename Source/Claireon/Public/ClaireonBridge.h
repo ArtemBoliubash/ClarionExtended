@@ -117,11 +117,10 @@ public:
 	friend class FClaireonBridgeInvocationScope;
 
 	/** Set the conversation id propagated to FClaireonOutputGate::RouteResult for spill
-	 *  file paths.  Called by the Anthropic REPL client before invoking a tool; pass
-	 *  TEXT("default") for direct invocations (diagnostics widget, test harness). */
+	 *  file paths.  TEXT("default") unless a caller sets its own. */
 	static void SetCurrentConversationId(const FString& InConversationId);
 
-	/** Read the current conversation id (for non-REPL call sites like python_execute). */
+	/** Read the current conversation id. */
 	static const FString& GetCurrentConversationId();
 
 	/**
