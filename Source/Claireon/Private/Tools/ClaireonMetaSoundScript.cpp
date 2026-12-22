@@ -478,7 +478,8 @@ FString FClaireonMetaSoundScript::Write() const
 		}
 		Out += FString::Printf(TEXT("Preset = %s\n"), *Parent);
 	}
-	Out += FClaireonPropertyText::Write(Asset, FString(), { TEXT("RootMetasoundDocument") });
+	// A preset has the output format of its parent
+	Out += FClaireonPropertyText::Write(Asset, FString(), { TEXT("RootMetasoundDocument"), Builder.IsPreset() ? TEXT("OutputFormat") : TEXT("None") });
 	for (const FMetasoundFrontendVersion& Version : Document.Interfaces)
 	{
 		FMetasoundFrontendInterface Interface;
@@ -491,6 +492,17 @@ FString FClaireonMetaSoundScript::Write() const
 		if (!bFixed && !Version.Name.ToString().StartsWith(TEXT("UE.OutputFormat.")) && !Builder.IsPreset())
 		{
 			Out += FString::Printf(TEXT("Interfaces += %s\n"), *Version.Name.ToString());
+		}
+	}
+
+	// A new asset has these, this one does not
+	for (const FMetasoundFrontendInterface& Each : ISearchEngine::Get().FindAllInterfaces())
+	{
+		const FName Name = Each.Metadata.Version.Name;
+		const bool bDefault = Each.Metadata.UClassOptions.ContainsByPredicate([this](const FMetasoundFrontendInterfaceUClassOptions& Options) { return Options.ClassPath == Asset->GetClass()->GetClassPathName() && Options.bIsDefault; });
+		if (bDefault && !Name.ToString().StartsWith(TEXT("UE.OutputFormat.")) && !Builder.IsPreset() && !Builder.IsInterfaceDeclared(Name))
+		{
+			Out += FString::Printf(TEXT("del Interfaces.%s\n"), *Name.ToString());
 		}
 	}
 
@@ -581,16 +593,10 @@ FString FClaireonMetaSoundScript::Write() const
 
 	for (const TPair<FGuid, FMetaSoundFrontendGraphComment>& Comment : Graph().Style.Comments)
 	{
-		const FBox2D Box(FVector2D(Comment.Value.Position.X, Comment.Value.Position.Y), FVector2D(Comment.Value.Position.X + Comment.Value.Size.X, Comment.Value.Position.Y + Comment.Value.Size.Y));
-		TArray<FString> Inside;
-		for (const FMetasoundFrontendNode* Node : Order)
-		{
-			if (ClassType(*Node) == EMetasoundFrontendClassType::External && Box.IsInside(Place(*Node)))
-			{
-				Inside.Add(TEXT("#") + Id(Node->GetID()));
-			}
-		}
-		Out += FString::Printf(TEXT("# comment '%s': %s\n"), *Comment.Value.Comment.Replace(TEXT("\r"), TEXT("")).Replace(TEXT("\n"), TEXT(" ")), *FString::Join(Inside, TEXT(", ")));
+		Out += FString::Printf(TEXT("Comment #%s\n  Text = \"%s\"\n"), *Id(Comment.Key), *Comment.Value.Comment.Replace(TEXT("\r"), TEXT("")).Replace(TEXT("\n"), TEXT("\\n")));
+		Out += Comment.Value.Color == FLinearColor::White ? FString() : FString::Printf(TEXT("  Color = %s\n"), *Comment.Value.Color.ToString());
+		const TArray<FGuid> Inside = NodesIn(Comment.Value);
+		Out += Inside.IsEmpty() ? FString() : FString::Printf(TEXT("  Nodes = %s\n"), *FString::JoinBy(Inside, TEXT(", "), [](const FGuid& Each) { return TEXT("#") + Id(Each); }));
 	}
 	int32 Pages = 0;
 	Root.IterateGraphPages([&Pages](const FMetasoundFrontendGraph&) { ++Pages; });
@@ -599,6 +605,60 @@ FString FClaireonMetaSoundScript::Write() const
 		Out += FString::Printf(TEXT("# the graph has %d pages, this is the one that is edited\n"), Pages);
 	}
 	return Out;
+}
+
+TArray<FGuid> FClaireonMetaSoundScript::NodesIn(const FMetaSoundFrontendGraphComment& Comment) const
+{
+	const FVector2D Corner(Comment.Position.X, Comment.Position.Y);
+	const FBox2D Box(Corner, Corner + FVector2D(Comment.Size.X, Comment.Size.Y));
+	TArray<FGuid> Out;
+	for (const FMetasoundFrontendNode& Node : Graph().Nodes)
+	{
+		if (ClassType(Node) == EMetasoundFrontendClassType::External && Box.IsInside(Place(Node)))
+		{
+			Out.Add(Node.GetID());
+		}
+	}
+	return Out;
+}
+
+FGuid FClaireonMetaSoundScript::FindComment(const FString& Name) const
+{
+	const FGuid* Named = Names.Find(Name);
+	for (const TPair<FGuid, FMetaSoundFrontendGraphComment>& Comment : Graph().Style.Comments)
+	{
+		if (Id(Comment.Key) == Name || (Named && *Named == Comment.Key))
+		{
+			return Comment.Key;
+		}
+	}
+	return FGuid();
+}
+
+bool FClaireonMetaSoundScript::SetNodes(const FGuid& Comment, const FString& Text, FString& OutError)
+{
+	TArray<FString> Parts;
+	Text.ParseIntoArray(Parts, TEXT(","));
+	TArray<FGuid> Nodes;
+	for (FString Part : Parts)
+	{
+		Part.TrimStartAndEndInline();
+		Part.RemoveFromStart(TEXT("#"));
+		OutError = TEXT("'Nodes' takes nodes of the graph");
+		const FMetasoundFrontendNode* Node = Find(Part, OutError);
+		if (!Node)
+		{
+			return false;
+		}
+		Nodes.AddUnique(Node->GetID());
+	}
+	const TArray<FGuid> Old = NodesIn(*Builder.FindGraphComment(Comment));
+	const bool bSame = Old.Num() == Nodes.Num() && !Old.ContainsByPredicate([&Nodes](const FGuid& Each) { return !Nodes.Contains(Each); });
+	if (!bSame && !Nodes.IsEmpty())
+	{
+		Boxes.Add(Comment, Nodes);
+	}
+	return true;
 }
 
 void FClaireonMetaSoundScript::WriteNode(const FMetasoundFrontendNode& Node, FString& Out) const
@@ -667,6 +727,15 @@ bool FClaireonMetaSoundScript::Run(const FString& Script, FString& OutError)
 			return false;
 		}
 	}
+	for (int32 Index = 0; bOk && Index < BoxLines.Num(); ++Index)
+	{
+		FString Error;
+		if (Graph().Style.Comments.Contains(BoxLines[Index].Node) && !SetNodes(BoxLines[Index].Node, BoxLines[Index].Source, Error))
+		{
+			OutError = FString::Printf(TEXT("script line 'Nodes = %s': %s"), *BoxLines[Index].Source, *Error);
+			return false;
+		}
+	}
 	Builder.RemoveUnusedDependencies();
 	return bOk;
 }
@@ -674,6 +743,12 @@ bool FClaireonMetaSoundScript::Run(const FString& Script, FString& OutError)
 bool FClaireonMetaSoundScript::RunNode(const FClaireonTreeText::FNodeLine& Line, FGuid& OutNode, FString& OutError)
 {
 	const FString Name = !Line.Id.IsEmpty() ? Line.Id : Line.Name;
+	OutNode = Name.IsEmpty() ? FGuid() : FindComment(Name);
+	if (OutNode.IsValid())
+	{
+		OutError = FString::Printf(TEXT("the name '%s' is a comment"), *Name);
+		return Line.Name.IsEmpty() && (Line.Class.IsEmpty() || Line.Class == TEXT("Comment"));
+	}
 	FString Error;
 	if (const FMetasoundFrontendNode* Node = Name.IsEmpty() ? nullptr : Find(Name, Error))
 	{
@@ -695,6 +770,22 @@ bool FClaireonMetaSoundScript::RunNode(const FClaireonTreeText::FNodeLine& Line,
 	{
 		OutError = TEXT("a preset has no graph of its own, only 'Inputs.Name = value'. 'Preset = None' makes the graph editable");
 		return false;
+	}
+
+	if (Line.Class == TEXT("Comment"))
+	{
+		OutNode = FGuid::NewGuid();
+		FMetaSoundFrontendGraphComment& Comment = Builder.FindOrAddGraphComment(OutNode);
+		Comment.Color = FLinearColor::White;
+		Comment.FontSize = 18;
+		Comment.bColorBubble = false;
+		Comment.Size = FIntVector2(400, 100);
+		NewComments.Add(OutNode);
+		if (!Name.IsEmpty())
+		{
+			Names.Add(Name, OutNode);
+		}
+		return true;
 	}
 
 	const FMetasoundFrontendNode* Made = nullptr;
@@ -739,6 +830,11 @@ bool FClaireonMetaSoundScript::RunValue(const FGuid& NodeId, const FString& Line
 	FLink Link;
 	if (FClaireonTreeText::IsLink(Line) && Line.Split(TEXT("<-"), &Link.Pin, &Link.Source))
 	{
+		if (Builder.FindGraphComment(NodeId))
+		{
+			OutError = TEXT("a comment has no pins, it takes 'Text', 'Color' and 'Nodes = #id, #id'");
+			return false;
+		}
 		Link.Node = NodeId;
 		Link.Pin.TrimStartAndEndInline();
 		Link.Source.TrimStartAndEndInline();
@@ -788,7 +884,29 @@ bool FClaireonMetaSoundScript::RunValue(const FGuid& NodeId, const FString& Line
 		{
 			return RunMember(Line, OutError);
 		}
+		if (Name == TEXT("OutputFormat") && Builder.IsPreset())
+		{
+			OutError = TEXT("a preset has the output format of its parent");
+			return false;
+		}
 		return FClaireonPropertyText::Apply(Asset, Line, OutError);
+	}
+
+	if (Builder.FindGraphComment(NodeId))
+	{
+		FMetaSoundFrontendGraphComment& Comment = Builder.FindOrAddGraphComment(NodeId);
+		if (Name == TEXT("Nodes") && !bDelete)
+		{
+			BoxLines.Add({ NodeId, Name, Value });
+			return true;
+		}
+		if (Name == TEXT("Text") && !bDelete)
+		{
+			Comment.Comment = Value.TrimQuotes().Replace(TEXT("\\n"), TEXT("\n"));
+			return true;
+		}
+		OutError = FString::Printf(TEXT("'%s' is not expected here, a comment takes 'Text', 'Color = (R=1,G=1,B=1,A=1)' and 'Nodes = #id, #id'"), *Line);
+		return Name == TEXT("Color") && !bDelete && Comment.Color.InitFromString(Value);
 	}
 
 	const FMetasoundFrontendNode* Node = Builder.FindNode(NodeId);
@@ -911,7 +1029,7 @@ bool FClaireonMetaSoundScript::RunMember(const FString& Line, FString& OutError)
 			All.Add(Each.Metadata.Version.Name.ToString());
 		}
 		OutError = FString::Printf(TEXT("the interface '%s' was not changed. Interfaces: %s"), *Interface, *FString::Join(All, TEXT(", ")));
-		return All.Contains(Interface) && (bDelete ? Builder.RemoveInterface(FName(*Interface)) : Builder.IsInterfaceDeclared(FName(*Interface)) || Builder.AddInterface(FName(*Interface)));
+		return All.Contains(Interface) && (bDelete ? !Builder.IsInterfaceDeclared(FName(*Interface)) || Builder.RemoveInterface(FName(*Interface)) : Builder.IsInterfaceDeclared(FName(*Interface)) || Builder.AddInterface(FName(*Interface)));
 	}
 
 	FString Kind;
@@ -1233,6 +1351,13 @@ void FClaireonMetaSoundScript::RemoveUnused(FGuid NodeId)
 
 bool FClaireonMetaSoundScript::Remove(const FString& Name, FString& OutError)
 {
+	const FGuid Comment = FindComment(Name);
+	if (Comment.IsValid())
+	{
+		NewComments.Remove(Comment);
+		++Removed;
+		return Builder.RemoveGraphComment(Comment);
+	}
 	const FMetasoundFrontendNode* Node = Find(Name, OutError);
 	if (!Node)
 	{
@@ -1289,6 +1414,20 @@ void FClaireonMetaSoundScript::PlaceNew()
 	{
 		return IsHidden(Node) ? FVector2D(180, 50) : FVector2D(260, 70 + 26 * FMath::Max(Node.Interface.Inputs.Num(), Node.Interface.Outputs.Num()));
 	};
+	// A box follows its nodes when they make room
+	TMap<FGuid, FVector2D> Before;
+	TMap<FGuid, TArray<FGuid>> Groups = Boxes;
+	for (const TPair<FGuid, FMetaSoundFrontendGraphComment>& Comment : Graph().Style.Comments)
+	{
+		if (!Boxes.Contains(Comment.Key))
+		{
+			Groups.Add(Comment.Key, NodesIn(Comment.Value));
+		}
+	}
+	for (const FMetasoundFrontendNode& Node : Graph().Nodes)
+	{
+		Before.Add(Node.GetID(), Place(Node));
+	}
 	TArray<FGuid> Placed;
 	for (const FMetasoundFrontendNode& Node : Graph().Nodes)
 	{
@@ -1400,6 +1539,69 @@ void FClaireonMetaSoundScript::PlaceNew()
 		const int32 Pin = User ? User->Interface.Inputs.IndexOfByPredicate([Edge](const FMetasoundFrontendVertex& Input) { return Input.VertexID == Edge->ToVertexID; }) : 0;
 		PutDown(Each, User ? Place(*User) + FVector2D(-220, 26 * Pin) : FVector2D::ZeroVector);
 	}
+
+	// The shown inputs and variables that feed only these nodes belong to them
+	const auto WithInputs = [&](TArray<FGuid> Nodes)
+	{
+		for (const FGuid& Each : Placed)
+		{
+			const auto IsUse = [&Each](const FMetasoundFrontendEdge& Edge) { return Edge.FromNodeID == Each; };
+			const auto IsUseOutside = [&](const FMetasoundFrontendEdge& Edge) { return Edge.FromNodeID == Each && !Nodes.Contains(Edge.ToNodeID); };
+			if (IsHidden(*Builder.FindNode(Each)) && Graph().Edges.ContainsByPredicate(IsUse) && !Graph().Edges.ContainsByPredicate(IsUseOutside))
+			{
+				Nodes.AddUnique(Each);
+			}
+		}
+		return Nodes;
+	};
+	const auto BoxOf = [&](const TArray<FGuid>& Nodes, int32 Title)
+	{
+		FBox2D Box(ForceInit);
+		for (const FGuid& Each : Nodes)
+		{
+			const FMetasoundFrontendNode& Node = *Builder.FindNode(Each);
+			Box += FBox2D(Place(Node), Place(Node) + Size(Node));
+		}
+		return FBox2D(Box.Min - FVector2D(15, 15 + Title), Box.Max + FVector2D(15, 15));
+	};
+	Groups.ValueSort([](const TArray<FGuid>& Left, const TArray<FGuid>& Right) { return Left.Num() < Right.Num(); });
+	for (const TPair<FGuid, TArray<FGuid>>& Group : Groups)
+	{
+		// New nodes move down until no other node is in their box
+		const bool bNew = !Group.Value.ContainsByPredicate([this](const FGuid& Each) { return !NewNodes.Contains(Each); });
+		const TArray<FGuid> Nodes = WithInputs(Group.Value);
+		const int32 Title = Builder.FindGraphComment(Group.Key)->FontSize * 2;
+		for (bool bMoved = bNew && Boxes.Contains(Group.Key); bMoved;)
+		{
+			bMoved = false;
+			for (const FGuid& Other : Placed)
+			{
+				const FMetasoundFrontendNode& Node = *Builder.FindNode(Other);
+				const FBox2D Box = BoxOf(Nodes, Title);
+				const FBox2D Taken(Place(Node), Place(Node) + Size(Node));
+				if (Nodes.Contains(Other) || !Box.Intersect(Taken))
+				{
+					continue;
+				}
+				bMoved = true;
+				for (const FGuid& Each : Nodes)
+				{
+					Builder.SetNodeLocation(Each, Place(*Builder.FindNode(Each)) + FVector2D(0, Taken.Max.Y + 20 - Box.Min.Y));
+				}
+			}
+		}
+	}
+	for (const TPair<FGuid, TArray<FGuid>>& Group : Groups)
+	{
+		const bool bMoved = Group.Value.ContainsByPredicate([&](const FGuid& Each) { return Before.FindRef(Each) != Place(*Builder.FindNode(Each)); });
+		if (!Group.Value.IsEmpty() && (bMoved || Boxes.Contains(Group.Key)))
+		{
+			FMetaSoundFrontendGraphComment& Comment = Builder.FindOrAddGraphComment(Group.Key);
+			const FBox2D Box = BoxOf(WithInputs(Group.Value), Comment.FontSize * 2);
+			Comment.Position = Box.Min;
+			Comment.Size = Box.GetSize();
+		}
+	}
 }
 
 FString FClaireonMetaSoundScript::Report() const
@@ -1415,5 +1617,6 @@ FString FClaireonMetaSoundScript::Report() const
 		}
 	}
 	FString Out = FString::Printf(TEXT("%d node(s) added, %d value(s) set, %d link(s), %d removed"), Made.Num(), ValuesSet, LinksMade, Removed);
-	return Made.IsEmpty() ? Out : Out + TEXT("\nnew: ") + FString::Join(Made, TEXT(", "));
+	Out += Made.IsEmpty() ? FString() : TEXT("\nnew: ") + FString::Join(Made, TEXT(", "));
+	return NewComments.IsEmpty() ? Out : Out + TEXT("\nnew comments: ") + FString::JoinBy(NewComments, TEXT(", "), [](const FGuid& Each) { return TEXT("#") + Id(Each); });
 }

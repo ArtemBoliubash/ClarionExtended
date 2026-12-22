@@ -49,6 +49,12 @@ private:
 	bool Remove(const FString& Id, FString& OutError);
 
 	const FMetasoundFrontendNode* Find(const FString& Id, FString& OutError) const;
+	/** Comment box with the id or the name of the script, not valid when there is none */
+	FGuid FindComment(const FString& Id) const;
+	/** Nodes whose corner is inside the box */
+	TArray<FGuid> NodesIn(const FMetaSoundFrontendGraphComment& Comment) const;
+	/** 'Nodes = #id, #id' of a comment, the box goes around them once they have their place */
+	bool SetNodes(const FGuid& Comment, const FString& Text, FString& OutError);
 	const FMetasoundFrontendVertex* FindPin(const TArray<FMetasoundFrontendVertex>& Pins, const FString& Name) const;
 	EMetasoundFrontendClassType ClassType(const FMetasoundFrontendNode& Node) const;
 	/** Whether the node only shows an input, a variable or a wire */
@@ -79,6 +85,9 @@ private:
 	TMap<FString, FGuid> Names;
 	TArray<FGuid> NewNodes;
 	TArray<FLink> Links;
+	TArray<FLink> BoxLines;
+	TArray<FGuid> NewComments;
+	TMap<FGuid, TArray<FGuid>> Boxes;
 	int32 ValuesSet = 0;
 	int32 LinksMade = 0;
 	int32 Removed = 0;

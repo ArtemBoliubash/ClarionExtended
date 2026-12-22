@@ -3440,108 +3440,179 @@ namespace ClaireonBlueprintHelpers
 				Places.Add(Node, FIntPoint(Node->NodePosX, Node->NodePosY));
 			}
 		}
-		TMap<const UEdGraphNode*, FIntPoint> Kept;
-		for (const UEdGraphNode* Node : Region)
+		// Edits in different places of the graph are pieces of their own, together they would pull these places next to each other
+		TArray<TArray<UEdGraphNode*>> Pieces;
+		TSet<UEdGraphNode*> Taken;
+		for (UEdGraphNode* Start : Region)
 		{
-			Kept.Add(Node, FIntPoint(Node->NodePosX, Node->NodePosY));
+			if (Taken.Contains(Start))
+			{
+				continue;
+			}
+			TArray<UEdGraphNode*>& Piece = Pieces.AddDefaulted_GetRef();
+			Piece.Add(Start);
+			Taken.Add(Start);
+			for (int32 Index = 0; Index < Piece.Num(); ++Index)
+			{
+				for (const UEdGraphPin* Pin : Piece[Index]->Pins)
+				{
+					for (const UEdGraphPin* Linked : Pin ? Pin->LinkedTo : TArray<UEdGraphPin*>())
+					{
+						UEdGraphNode* Other = Linked->GetOwningNode();
+						if (Region.Contains(Other) && !Taken.Contains(Other))
+						{
+							Piece.Add(Other);
+							Taken.Add(Other);
+						}
+					}
+				}
+			}
+			// The order of the nodes decides which of two branches is above
+			Piece.Sort([&Region](const UEdGraphNode& A, const UEdGraphNode& B) { return Region.IndexOfByKey(&A) < Region.IndexOfByKey(&B); });
 		}
+
 		Graph->Modify();
 		FClaireonLayoutMetrics Metrics;
 		float ViewZoom = 1.0f;
 		TSharedPtr<SGraphEditor> GraphEditor = AutoLayout_MeasureNodes(Graph, Metrics, &ViewZoom);
-		const TMap<const UEdGraphNode*, FIntPoint> Sizes = FClaireonBlueprintLayout::Arrange(Region, Metrics);
-		const auto SizeOf = [&Sizes, &Metrics](const UEdGraphNode* Node)
-		{
-			if (const FIntPoint* Size = Sizes.Find(Node))
-			{
-				return *Size;
-			}
-			if (const FIntPoint* Size = Metrics.Sizes.Find(Node))
-			{
-				return *Size;
-			}
-			return FIntPoint(200, 100);
-		};
-
-		// The piece keeps the place of its leftmost old exec node, a new piece follows the exec node wired into it
 		const TMap<FGuid, FAutoLayout_NodeState>* State = AutoLayout_GraphStates.Find(Graph);
-		const UEdGraphNode* Anchor = nullptr;
 		TSet<const UEdGraphNode*> NewNodes;
 		for (const UEdGraphNode* Node : Region)
 		{
-			const bool bOld = State ? State->Contains(Node->NodeGuid) : !LayoutNodes.Contains(Node);
-			const bool bExec = HasExecPin(Node);
-			if (!bOld)
+			if (State ? !State->Contains(Node->NodeGuid) : LayoutNodes.Contains(Node))
 			{
 				NewNodes.Add(Node);
 			}
-			if (bOld && bExec && (!Anchor || Kept.FindChecked(Node).X < Kept.FindChecked(Anchor).X))
+		}
+		// From the left, a piece makes room for the ones after it
+		const auto LeftOf = [&NewNodes](const TArray<UEdGraphNode*>& Piece)
+		{
+			int32 Left = MAX_int32;
+			for (const UEdGraphNode* Node : Piece)
 			{
-				Anchor = Node;
+				Left = NewNodes.Contains(Node) ? Left : FMath::Min(Left, Node->NodePosX);
+			}
+			return Left;
+		};
+		Pieces.StableSort([&LeftOf](const TArray<UEdGraphNode*>& A, const TArray<UEdGraphNode*>& B) { return LeftOf(A) < LeftOf(B); });
+		// New events are arranged together, one under the other
+		TArray<UEdGraphNode*> Alone;
+		for (int32 Index = Pieces.Num() - 1; Index >= 0; --Index)
+		{
+			const TArray<UEdGraphNode*>& Piece = Pieces[Index];
+			const bool bWired = LeftOf(Piece) != MAX_int32 || Piece.ContainsByPredicate([&Piece](const UEdGraphNode* Node)
+			{
+				return Node->Pins.ContainsByPredicate([&Piece](const UEdGraphPin* Pin)
+				{
+					return Pin && Pin->LinkedTo.ContainsByPredicate([&Piece](const UEdGraphPin* Linked) { return !Piece.Contains(Linked->GetOwningNode()); });
+				});
+			});
+			if (!bWired)
+			{
+				Alone.Insert(Piece, 0);
+				Pieces.RemoveAt(Index);
 			}
 		}
-		FIntPoint Offset = Kept.FindChecked(Region[0]) - FIntPoint(Region[0]->NodePosX, Region[0]->NodePosY);
-		if (Anchor)
+		if (!Alone.IsEmpty())
 		{
-			Offset = Kept.FindChecked(Anchor) - FIntPoint(Anchor->NodePosX, Anchor->NodePosY);
+			Pieces.Add(Alone);
 		}
-		else
+		// New nodes of the pieces that are not placed yet, nothing makes room for them
+		TSet<const UEdGraphNode*> Waiting = NewNodes;
+		for (const TArray<UEdGraphNode*>& Piece : Pieces)
 		{
-			bool bFollowed = false;
-			for (const UEdGraphNode* Node : Region)
+			TMap<const UEdGraphNode*, FIntPoint> Kept;
+			for (const UEdGraphNode* Node : Piece)
 			{
+				Kept.Add(Node, FIntPoint(Node->NodePosX, Node->NodePosY));
+				Waiting.Remove(Node);
+			}
+			const TMap<const UEdGraphNode*, FIntPoint> Sizes = FClaireonBlueprintLayout::Arrange(Piece, Metrics);
+			const auto SizeOf = [&Sizes, &Metrics](const UEdGraphNode* Node)
+			{
+				if (const FIntPoint* Size = Sizes.Find(Node))
+				{
+					return *Size;
+				}
+				if (const FIntPoint* Size = Metrics.Sizes.Find(Node))
+				{
+					return *Size;
+				}
+				return FIntPoint(200, 100);
+			};
+
+			// The piece keeps the place of its leftmost old exec node, a new piece follows the exec node wired into it
+			const UEdGraphNode* Anchor = nullptr;
+			for (const UEdGraphNode* Node : Piece)
+			{
+				if (!NewNodes.Contains(Node) && HasExecPin(Node) && (!Anchor || Kept.FindChecked(Node).X < Kept.FindChecked(Anchor).X))
+				{
+					Anchor = Node;
+				}
+			}
+			FIntPoint Offset = Kept.FindChecked(Piece[0]) - FIntPoint(Piece[0]->NodePosX, Piece[0]->NodePosY);
+			if (Anchor)
+			{
+				Offset = Kept.FindChecked(Anchor) - FIntPoint(Anchor->NodePosX, Anchor->NodePosY);
+			}
+			else
+			{
+				bool bFollowed = false;
+				for (const UEdGraphNode* Node : Piece)
+				{
+					for (const UEdGraphPin* Pin : Node->Pins)
+					{
+						if (bFollowed || !Pin || Pin->Direction != EGPD_Input || Pin->PinType.PinCategory != UEdGraphSchema_K2::PC_Exec)
+						{
+							continue;
+						}
+						for (const UEdGraphPin* Linked : Pin->LinkedTo)
+						{
+							const UEdGraphNode* Before = Linked ? Linked->GetOwningNodeUnchecked() : nullptr;
+							if (!bFollowed && IsValid(Before) && !Piece.Contains(Before))
+							{
+								Offset = FIntPoint(Before->NodePosX + SizeOf(Before).X + 140, Before->NodePosY) - FIntPoint(Node->NodePosX, Node->NodePosY);
+								bFollowed = true;
+							}
+						}
+					}
+				}
+			}
+
+			// The whole piece, inputs included, starts right of the exec nodes wired into it
+			int32 PieceLeft = MAX_int32;
+			int32 PredecessorsRight = MIN_int32;
+			for (const UEdGraphNode* Node : Piece)
+			{
+				PieceLeft = FMath::Min(PieceLeft, Node->NodePosX + Offset.X);
 				for (const UEdGraphPin* Pin : Node->Pins)
 				{
-					if (bFollowed || !Pin || Pin->Direction != EGPD_Input || Pin->PinType.PinCategory != UEdGraphSchema_K2::PC_Exec)
+					if (!Pin || Pin->Direction != EGPD_Input || Pin->PinType.PinCategory != UEdGraphSchema_K2::PC_Exec)
 					{
 						continue;
 					}
 					for (const UEdGraphPin* Linked : Pin->LinkedTo)
 					{
 						const UEdGraphNode* Before = Linked ? Linked->GetOwningNodeUnchecked() : nullptr;
-						if (!bFollowed && IsValid(Before) && !Region.Contains(Before))
+						if (IsValid(Before) && !Piece.Contains(Before) && Before->NodePosX < Node->NodePosX + Offset.X)
 						{
-							Offset = FIntPoint(Before->NodePosX + SizeOf(Before).X + 140, Before->NodePosY) - FIntPoint(Node->NodePosX, Node->NodePosY);
-							bFollowed = true;
+							PredecessorsRight = FMath::Max(PredecessorsRight, Before->NodePosX + SizeOf(Before).X + 80);
 						}
 					}
 				}
 			}
-		}
-
-		// The whole piece, inputs included, starts right of the exec nodes wired into it
-		int32 PieceLeft = MAX_int32;
-		int32 PredecessorsRight = MIN_int32;
-		for (const UEdGraphNode* Node : Region)
-		{
-			PieceLeft = FMath::Min(PieceLeft, Node->NodePosX + Offset.X);
-			for (const UEdGraphPin* Pin : Node->Pins)
+			if (PredecessorsRight > PieceLeft)
 			{
-				if (!Pin || Pin->Direction != EGPD_Input || Pin->PinType.PinCategory != UEdGraphSchema_K2::PC_Exec)
-				{
-					continue;
-				}
-				for (const UEdGraphPin* Linked : Pin->LinkedTo)
-				{
-					const UEdGraphNode* Before = Linked ? Linked->GetOwningNodeUnchecked() : nullptr;
-					if (IsValid(Before) && !Region.Contains(Before) && Before->NodePosX < Node->NodePosX + Offset.X)
-					{
-						PredecessorsRight = FMath::Max(PredecessorsRight, Before->NodePosX + SizeOf(Before).X + 80);
-					}
-				}
+				Offset.X += PredecessorsRight - PieceLeft;
 			}
-		}
-		if (PredecessorsRight > PieceLeft)
-		{
-			Offset.X += PredecessorsRight - PieceLeft;
-		}
 
-		for (UEdGraphNode* Node : Region)
-		{
-			Node->NodePosX += Offset.X;
-			Node->NodePosY += Offset.Y;
+			for (UEdGraphNode* Node : Piece)
+			{
+				Node->NodePosX += Offset.X;
+				Node->NodePosY += Offset.Y;
+			}
+			FClaireonBlueprintLayout::MakeRoom(Graph, Piece, NewNodes, Waiting, Kept, Metrics);
 		}
-		FClaireonBlueprintLayout::MakeRoom(Graph, Region, NewNodes, Kept, Metrics);
 
 		// Wires of the piece, and those whose ends moved apart, go around the nodes in their way
 		const auto WantsLink = [&Region, &Places](const UEdGraphNode* From, const UEdGraphNode* To)

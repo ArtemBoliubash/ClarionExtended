@@ -27,7 +27,7 @@ TSharedPtr<FJsonObject> ClaireonMetaSoundTool_ApplyDelta::GetInputSchema() const
 		"indented under it 'Loop = true' sets a pin and 'Play <- Inputs.OnPlay' or 'In <- #id.Out' links it ('In <- None' cuts it). "
 		"Not indented: 'Inputs.Gain:Float = 0.5', 'Outputs.Level:Float <- #id.Out', 'Variables.Last:Float = 0' with 'Variables.Last <- #id.Out' to set it, "
 		"'Interfaces += Name', 'OutputFormat = Stereo'. 'Preset = /Game/Path' makes a preset of another MetaSound, 'del Inputs.Name' there takes the value of the parent. "
-		"'del #id', 'del Inputs.Name', '# comment'."), true);
+		"'Comment' with 'Text = ...' and 'Nodes = #a, #b' is a box around the nodes. 'del #id', 'del Inputs.Name', '# not run'."), true);
 	S.AddBoolean(TEXT("save"), TEXT("Save, a read-only file is checked out first."));
 	S.AddBoolean(TEXT("dry_run"), TEXT("Only check it."));
 	return S.Build();

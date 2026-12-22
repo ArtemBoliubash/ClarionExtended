@@ -8,6 +8,7 @@
 #include "EdGraph/EdGraphPin.h"
 #include "EdGraphNode_Comment.h"
 #include "EdGraphSchema_K2.h"
+#include "K2Node_Knot.h"
 #include "K2Node.h"
 #include "K2Node_VariableGet.h"
 #include "Layout/SlateRect.h"
@@ -988,7 +989,7 @@ void FClaireonBlueprintLayout::ShiftUnit(FUnit& Unit, int32 X, int32 Y)
 	}
 }
 
-void FClaireonBlueprintLayout::MakeRoom(UEdGraph* Graph, const TArray<UEdGraphNode*>& Piece, const TSet<const UEdGraphNode*>& NewNodes, const TMap<const UEdGraphNode*, FIntPoint>& OldPlaces, const FClaireonLayoutMetrics& Metrics)
+void FClaireonBlueprintLayout::MakeRoom(UEdGraph* Graph, const TArray<UEdGraphNode*>& Piece, const TSet<const UEdGraphNode*>& NewNodes, const TSet<const UEdGraphNode*>& Waiting, const TMap<const UEdGraphNode*, FIntPoint>& OldPlaces, const FClaireonLayoutMetrics& Metrics)
 {
 	TMap<const UEdGraphNode*, FIntPoint> Sizes;
 	TMap<const UEdGraphNode*, int32> Rails;
@@ -1005,6 +1006,13 @@ void FClaireonBlueprintLayout::MakeRoom(UEdGraph* Graph, const TArray<UEdGraphNo
 	}
 	const auto RectAt = [&Sizes](const UEdGraphNode* Node, const FIntPoint& At) { return FIntRect(At, At + Sizes.FindChecked(Node)); };
 	const auto Rect = [&RectAt](const UEdGraphNode* Node) { return RectAt(Node, FIntPoint(Node->NodePosX, Node->NodePosY)); };
+
+	TMap<const UEdGraphNode*, FIntPoint> StartPlaces;
+	for (const TPair<const UEdGraphNode*, FIntPoint>& Entry : Sizes)
+	{
+		const FIntPoint* Old = OldPlaces.Find(Entry.Key);
+		StartPlaces.Add(Entry.Key, Old ? *Old : FIntPoint(Entry.Key->NodePosX, Entry.Key->NodePosY));
+	}
 
 	// Nodes of each comment box and the space the box leaves around them
 	struct FBoxed
@@ -1138,7 +1146,7 @@ void FClaireonBlueprintLayout::MakeRoom(UEdGraph* Graph, const TArray<UEdGraphNo
 		int32 Down = MAX_int32;
 		for (int32 Before = 0; Before < Units.Num(); ++Before)
 		{
-			if (NewNodes.Contains(Units[Before].Main) && Units[Before].Next.Contains(Index))
+			if (NewNodes.Contains(Units[Before].Main) && !Waiting.Contains(Units[Before].Main) && Units[Before].Next.Contains(Index))
 			{
 				Down = FMath::Min(Down, RowOf(Before) - RowOf(Index));
 			}
@@ -1156,6 +1164,28 @@ void FClaireonBlueprintLayout::MakeRoom(UEdGraph* Graph, const TArray<UEdGraphNo
 			}
 		}
 	}
+	// Old units that keep their places to each other stay as the user left them, even when they are too close
+	const auto IsKept = [&](int32 A, int32 B)
+	{
+		if (Waiting.Contains(Units[A].Main) || Waiting.Contains(Units[B].Main))
+		{
+			return true;
+		}
+		const auto Moved = [&StartPlaces](const UEdGraphNode* Node) { return FIntPoint(Node->NodePosX, Node->NodePosY) - StartPlaces.FindChecked(Node); };
+		const FIntPoint Way = Moved(Units[A].Main);
+		for (const int32 Index : { A, B })
+		{
+			for (const UEdGraphNode* Node : Units[Index].Nodes)
+			{
+				if (NewNodes.Contains(Node) || Moved(Node) != Way)
+				{
+					return false;
+				}
+			}
+		}
+		return true;
+	};
+	const auto IsBend = [&Units](int32 Index) { return Units[Index].Nodes.Num() == 1 && Units[Index].Main->IsA<UK2Node_Knot>(); };
 	// One move for each round, every move goes right or down
 	const auto MoveOne = [&](bool bInIsland)
 	{
@@ -1164,8 +1194,15 @@ void FClaireonBlueprintLayout::MakeRoom(UEdGraph* Graph, const TArray<UEdGraphNo
 			for (const int32 Next : Units[A].Next)
 			{
 				const int32 Missing = Rect(Units[A].Main).Max.X + 50 - Units[Next].Main->NodePosX;
-				if (Missing > 0 && (Units[A].bMoved || Units[Next].bMoved))
+				if (Missing > 0 && (Units[A].bMoved || Units[Next].bMoved) && !IsKept(A, Next))
 				{
+					if (IsBend(Next))
+					{
+						// What the wire leads to is moved only when it is reached
+						ShiftUnit(Units[Next], Missing + 10, 0);
+						Units[Next].bMoved = true;
+						return true;
+					}
 					ShiftAfter(Next, Missing + 10);
 					return true;
 				}
@@ -1175,9 +1212,32 @@ void FClaireonBlueprintLayout::MakeRoom(UEdGraph* Graph, const TArray<UEdGraphNo
 		{
 			for (int32 B = 0; Units[A].bMoved && B < Units.Num(); ++B)
 			{
-				if (A == B || (bInIsland && IslandOf[A] != IslandOf[B]) || Overlap(A, B) == FIntPoint::ZeroValue)
+				if (A == B || (bInIsland && IslandOf[A] != IslandOf[B]) || Overlap(A, B) == FIntPoint::ZeroValue || IsKept(A, B))
 				{
 					continue;
+				}
+				if (IsBend(A) != IsBend(B))
+				{
+					// The wire goes under the node, with all of its bends on that height
+					TArray<int32> Wire = { IsBend(A) ? A : B };
+					const int32 Height = Units[Wire[0]].Main->NodePosY;
+					const int32 Down = FMath::Max(Overlap(IsBend(A) ? B : A, Wire[0]).Y, 0) + 20;
+					for (int32 Bend = 0; Bend < Wire.Num(); ++Bend)
+					{
+						for (int32 Index = 0; Index < Units.Num(); ++Index)
+						{
+							if (IsBend(Index) && FMath::Abs(Units[Index].Main->NodePosY - Height) < 8 && (Units[Index].Next.Contains(Wire[Bend]) || Units[Wire[Bend]].Next.Contains(Index)))
+							{
+								Wire.AddUnique(Index);
+							}
+						}
+					}
+					for (const int32 Bend : Wire)
+					{
+						ShiftUnit(Units[Bend], 0, Down);
+						Units[Bend].bMoved = true;
+					}
+					return true;
 				}
 				if (UnitsAfter(Units, A).Contains(B))
 				{
@@ -1219,7 +1279,7 @@ void FClaireonBlueprintLayout::MakeRoom(UEdGraph* Graph, const TArray<UEdGraphNo
 	// An event that was under another one stays under all of it
 	for (const TPair<int32, FIntRect>& Lower : OldIslands)
 	{
-		const TMap<int32, FIntRect> Islands = IslandRects(Rect, {});
+		const TMap<int32, FIntRect> Islands = IslandRects(Rect, Waiting);
 		const FIntRect& Place = Islands.FindChecked(Lower.Key);
 		int32 Down = 0;
 		for (const TPair<int32, FIntRect>& Upper : OldIslands)

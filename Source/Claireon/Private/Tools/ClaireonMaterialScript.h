@@ -12,6 +12,8 @@ class UMaterialExpressionComment;
 class UMaterialExpressionNamedRerouteUsage;
 class UMaterialFunction;
 struct FExpressionInput;
+class UMaterialExpressionComposite;
+class UMaterialExpressionPinBase;
 struct FMaterialExpressionCollection;
 
 /** Graph of a material or a material function as text, read and edited in the same form */
@@ -48,6 +50,16 @@ private:
 	{
 		FExpressionInput* Input = nullptr;
 		FString Name;
+		/** Expression that holds the input, for a pin of a composite the reroute behind it */
+		UMaterialExpression* Node = nullptr;
+	};
+
+	/** A pin of a composite, 'Result' is seen outside of it and 'Inputs.Color' inside */
+	struct FCompositePin
+	{
+		UMaterialExpressionComposite* Composite = nullptr;
+		bool bOutput = false;
+		FString Name;
 	};
 
 	void WriteExpression(UMaterialExpression* Expression, FString& Out) const;
@@ -57,8 +69,29 @@ private:
 	bool RunLink(const FLink& Link, FString& OutError);
 	bool Remove(const FString& Id, FString& OutError);
 	/** 'Nodes = #Tint, #Color' of a comment box */
-	bool SetNodes(UMaterialExpressionComment* Comment, const FString& Names, FString& OutError);
+	bool SetNodes(UMaterialExpressionComment* Comment, const FLink& Line, FString& OutError);
 	TArray<UMaterialExpression*> NodesIn(const UMaterialExpressionComment* Comment) const;
+	/** Expressions named in a list, with the current ones for 'Nodes += #Tint' */
+	bool ParseNodes(const FLink& Line, TArray<UMaterialExpression*> Current, TArray<UMaterialExpression*>& OutNodes, FString& OutError) const;
+
+	/** The composite pin a reroute stands for, without a composite when it is a plain reroute */
+	FCompositePin PinOf(const UMaterialExpression* Expression) const;
+	static FString PinName(const UMaterialExpressionPinBase* Base, int32 Index);
+	/** Expressions without the parts of composites */
+	TArray<UMaterialExpression*> Shown() const;
+	/** The composite of a pin, any other expression itself */
+	UMaterialExpression* NodeOf(UMaterialExpression* Expression) const;
+	void MakePinBases(UMaterialExpressionComposite* Composite);
+	UMaterialExpression* AddPin(UMaterialExpressionComposite* Composite, bool bOutput, FName Name);
+	/** 'Inputs = Color, Amount', a pin that stays keeps its links */
+	void SetPins(UMaterialExpressionComposite* Composite, bool bOutput, const FString& Line);
+	/** 'Nodes = #Tint, #Color' of a composite */
+	bool SetMembers(UMaterialExpressionComposite* Composite, const FLink& Line, FString& OutError);
+	/** Takes the nodes of a composite out and joins their links */
+	void Expand(UMaterialExpressionComposite* Composite);
+	/** Links between a composite and the graph around it go through pins, missing ones are made */
+	void Route();
+	void Discard(UMaterialExpression* Expression);
 	/** 'Attributes = BaseColor, Normal' of the nodes that get or set material attributes */
 	bool SetAttributes(UMaterialExpression* Expression, const FString& Line, FString& OutError);
 	static TArray<FGuid>* AttributesOf(UMaterialExpression* Expression);
@@ -77,6 +110,9 @@ private:
 	UMaterial* Material = nullptr;
 	UMaterialFunction* Function = nullptr;
 	TArray<UMaterialExpression*> NewExpressions;
+	/** New expressions and those that came into another graph */
+	TArray<UMaterialExpression*> ToPlace;
+	TArray<FString> NewPins;
 	TArray<UMaterialExpressionComment*> NewComments;
 	/** Comment boxes that get a new size around these expressions */
 	TMap<UMaterialExpressionComment*, TArray<UMaterialExpression*>> Boxes;

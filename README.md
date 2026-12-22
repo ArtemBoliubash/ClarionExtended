@@ -93,6 +93,7 @@ Internal names are kept from Claireon: module `Claireon`, Python module `claireo
 - **Shared variable getters and pure nodes** are copied to each reader, so no long wires run across the whole graph.
 - **Event binding** (the red wire into `Bind Event`) goes through `Create Event` instead of a wire across half the graph.
 - **Only what the agent changed is laid out.** `bp_apply_delta` places new and rewired nodes and shifts their neighbours. What runs after an inserted piece moves right or down with its data nodes, an event stays under the event above it. Manual layout elsewhere in the graph is left alone.
+- **Edits in different places stay there.** Every place a script touches is laid out on its own, the nodes after it make room for what was added. A new event or a removed node moves nothing.
 - **Comment boxes** wrap their nodes after layout.
 - **Reroute nodes** made by the layout keep their ids when the graph is laid out again, the ones placed by hand stay after an edit.
 
@@ -438,6 +439,8 @@ Outputs.UE.OutputFormat.Stereo.Audio:0 <- #Volume.Out
 - `Inputs.Name:Type = value`, `Outputs.Name:Type <- #id.Pin` and `Variables.Name:Type = value` make members of the graph, `Inputs.Name:Type constructor = value` one that is read only at the start.
 - `Variables.Name <- #id.Pin` sets a variable, `<- Variables.Name.Delayed` reads its value from the block before.
 - `Preset = /Game/Audio/MS_Base` makes a preset, its text is the parent and the inputs it overrides. `del Inputs.Name` takes the value of the parent again.
+- `Comment #Note` with `Text = "..."`, `Color = (...)` and `Nodes = #Player, #Volume` makes a comment box around these nodes.
+- A preset has the output format of its parent, it takes no `OutputFormat`. `del Interfaces.Name` drops an interface a new source starts with.
 - 1,285 real MetaSounds, most of them presets, are read in 5 seconds.
 
 ### Anim Blueprints
@@ -475,6 +478,8 @@ machine Locomotion
 - `Pin <- bind(Path)` binds a property to a variable or function, `bind(None)` ends it. `access(Path)` reads a path in an expression.
 - `conduit C` has a `Rule`, `alias A` has `States = Idle, Run` or `all`. Between two states with several transitions `Idle -> Run #id` names one.
 - `state Idle as Rest` renames, `del Idle` removes a state with its transitions, `del Idle -> Run` one transition.
+- Transitions that share a rule name it, the rule is written under the first of them: `SharedRules = "Is Hit"`, `SharedCrossfade = Soft` does the same for the crossfade settings, `= None` ends the sharing.
+- `LogicType = TLT_Custom` gives a transition its own blend graph, its lines go under `blend`. The poses of both states are in it already.
 - An error anywhere takes the whole script back.
 - `bp_get_graph` and `bp_apply_delta` show and take the same settings and bindings for a single graph.
 
@@ -522,10 +527,15 @@ PlayerStats as Stats
   Text <- KismetTextLibrary.Conv_IntToText(Stats.Level, MinimumIntegralDigits=3)
 #Volume
   Value <- Stats.Volume, TwoWay
+#Close
+  OnClicked -> Stats.SetLevel(Level=1)
+#Stats
+  if Level LessThan 5 -> #Bar.SetPercent(InPercent=Stats.Health)
 ```
 
 - `<-` takes a function or a variable of the Blueprint, also a path into a struct or object. `<- None` ends the binding.
 - A path that starts with a view model makes a view binding, `#Widget.Property` reads another widget. After the source come the mode and `disabled`. `del #Stats` removes a view model with its bindings.
+- `OnClicked -> Function(Pin=value)` is a view event of a widget or view model, `if Field LessThan 5 -> Function(...)` a view condition (`BetweenInclusive 1 5` takes two values). A pin takes a value or a path, `disabled` turns the line off, `-> None` removes it.
 - An animation takes the lines of a Level Sequence. `Widget = Title.Slot` animates the slot, `Widget = self` the whole widget. `Animation #FadeIn as FadeOut` renames, `del Animation #FadeIn` removes.
 - `#Title` edits a widget that is there, under another panel it moves. `slot #Name` is a named slot of a user widget.
 - Changed text keeps its localization key.
@@ -552,6 +562,7 @@ VectorParameter as Color
 - Lines that are not indented belong to the material: its outputs and its properties.
 - New expressions get a free place left of what they feed, the rest of the graph stays where it is.
 - `Comment as Note` with `Text = "..."` and `Nodes = #Tint, #Color` makes a comment box around these expressions. It follows them when they make room.
+- `Composite as Glow` with `Nodes = #Tint, #Color` collapses these expressions, their links go through pins that are made and named on their own. `Inputs = Color, Amount` and `Outputs = Result` set the pins, `#Glow.Result` is an output seen from outside, `#Glow.Inputs.Color` an input seen from inside, `Outputs.Result <- #Tint` feeds an output. `Nodes += #New` adds one, `del #Glow` expands it again.
 - The material is compiled once at the end, `compile=True` waits for it and lists the errors.
 
 An instance is its parent, the overrides and the parameters it sets. Material layers are part of the text:

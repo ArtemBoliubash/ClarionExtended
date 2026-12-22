@@ -18,11 +18,11 @@ The MCP transport stays JSON-RPC. Everything an agent reads and writes moves to 
 | Issue | Workaround | Status |
 |---|---|---|
 | Choosers, proxy tables, blend spaces, curves, skeletons, camera assets and landscapes are edited step by step, their inspect tools print `name: value` lines | Use their own tools, `uobject_apply_script` sets plain values | Planned |
-| The Anim Blueprint script makes no shared transition rules, custom blend graphs, blend space sample graphs and anim layers | Make them in the editor, their graphs are read and edited as text | Planned |
-| The widget script has no events, conditions and custom resolvers of view models (MVVM) | Make them in the View Bindings window | Planned |
-| The material script makes no composite nodes | Make them in the editor | Planned |
+| The Anim Blueprint script makes no blend space sample graphs and anim layers | Make them in the editor, their graphs are read and edited as text | Planned |
+| The widget script has no custom resolvers of view models (MVVM) | Make them in the View Bindings window | Planned |
+| Text of a big material pasted into another one: comment boxes can catch neighbours that are not theirs | Lay the boxes out in the editor | Planned |
 | The Level Sequence script makes no new parameters of material layers | Make them in Sequencer | Planned |
-| The MetaSound script makes no comment boxes, does not change the description of an input and edits only the default page of a graph | Make them in the editor | Planned |
+| The MetaSound script does not change the description of an input and edits only the default page of a graph | Make them in the editor | Planned |
 | The Niagara script makes no scratch modules and custom default graphs, text with them cannot be pasted into another system | Copy the scratch modules in the editor first | Planned |
 
 ## Fab release

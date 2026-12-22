@@ -334,6 +334,12 @@ bool FClaireonWidgetScript::Run(const FString& Script, FString& OutError)
 		},
 		[this](const FPlace& Place, const FString& Line, FString& Error)
 		{
+			if (FClaireonTreeText::IsOutLink(Line) && Place.Slot.IsNone())
+			{
+				++ValuesSet;
+				bStructure = true;
+				return View.SetAction(Place.Model.IsEmpty() ? TEXT("#") + Place.Widget->GetName() : Place.Model, Line, [this](const FString& Each) { return Tree->FindWidget(FName(*Each)); }, Error);
+			}
 			if (!Place.Model.IsEmpty())
 			{
 				++ValuesSet;

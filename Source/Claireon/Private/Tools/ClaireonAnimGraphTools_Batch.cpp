@@ -24,7 +24,8 @@ TSharedPtr<FJsonObject> ClaireonAnimGraphTool_ApplyDelta::GetInputSchema() const
 		"'n.Alpha <- bind(Movement.Speed)' binds a property, '<- bind(None)' ends it, 'access(Movement.Speed)' reads a path in an expression. "
 		"'m = AnimGraphNode_StateMachine' with 'm.Name = Locomotion' makes a state machine. 'machine Locomotion' has under it 'Entry -> Idle', 'state Idle', 'conduit C' and "
 		"'alias A' (with 'States = Idle, Run' or 'all'), 'Idle -> Run' (a transition). Under a state 'Output <- p.Pose' and its nodes, under a transition "
-		"'Rule <- Speed > 10' or 'Rule = true' and settings like 'CrossfadeDuration = 0.2'. 'state Idle as Rest' renames, 'del Idle', 'del Idle -> Run'. "
+		"'Rule <- Speed > 10' or 'Rule = true' and settings like 'CrossfadeDuration = 0.2', 'SharedRules = Name' (transitions with this name have one rule) or 'SharedCrossfade = Name', "
+		"with 'LogicType = TLT_Custom' the lines of the blend graph under 'blend'. 'state Idle as Rest' renames, 'del Idle', 'del Idle -> Run'. "
 		"'var', 'delvar' and 'default' lines of bp_apply_delta are not indented."), true);
 	S.AddBoolean(TEXT("compile"), TEXT("Compile and list errors."));
 	S.AddBoolean(TEXT("save"), TEXT("Compile and save, a read-only file is checked out first. Not saved with compile errors."));

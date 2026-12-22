@@ -31,7 +31,7 @@ TSharedPtr<FJsonObject> FClaireonMaterialTool_ApplyDelta::GetInputSchema() const
 	S.AddString(TEXT("asset_path"), TEXT("Asset path"), true);
 	S.AddString(TEXT("script"), TEXT("Edits as text, the form material_get_text shows. 'Multiply as Tint' makes an expression, '#Tint' edits it, "
 		"indented under it 'ConstB = 2' sets a value and 'A <- #Tex.RGB' connects an input ('A <- None' cuts it). Not indented, "
-		"'BaseColor <- #Tint' connects a material output and 'BlendMode = BLEND_Masked' sets a material property. 'Comment as Note' with 'Text = Glow' and 'Nodes = #Tint, #Tex' is a box around these nodes. 'del #Tint', '# comment'. "
+		"'BaseColor <- #Tint' connects a material output and 'BlendMode = BLEND_Masked' sets a material property. 'Comment as Note' with 'Text = Glow' and 'Nodes = #Tint, #Tex' is a box around these nodes. 'Composite as Glow' with 'Nodes = #Tint, #Tex' collapses these nodes, its pins are made ('Inputs = Color', 'Outputs = Result' name them), '#Glow.Result' is an output outside and '#Glow.Inputs.Color' an input inside. 'del #Tint', '# comment'. "
 		"Instance: 'Roughness = 0.5' sets a parameter, 'del Roughness' takes the parent's value again, 'Parent = /Game/M_Base', 'BasePropertyOverrides.TwoSided = True'. "
 		"Material layers: 'Layer[1] = /Game/ML_Dirt, /Game/MLB_Mask, \"Dirt\", hidden', 'del Layer[1]', in an instance the parameters are indented under 'Layer[1]', those of the blend as 'Blend.Name = 1'."), true);
 	S.AddBoolean(TEXT("compile"), TEXT("Wait for the shaders of a material and list errors."));

@@ -13,6 +13,7 @@
 #include "AnimGraphNode_CustomTransitionResult.h"
 #include "AnimGraphNode_Root.h"
 #include "AnimGraphNode_StateResult.h"
+#include "AnimGraphNode_TransitionPoseEvaluator.h"
 #include "AnimGraphNode_TransitionResult.h"
 #include "AnimStateAliasNode.h"
 #include "AnimStateConduitNode.h"
@@ -144,7 +145,9 @@ UEdGraphNode* FClaireonAnimScript::ResultNode(const UEdGraph* Graph)
 bool FClaireonAnimScript::IsInMachine(const UEdGraph* Graph)
 {
 	const UAnimStateNodeBase* Owner = Cast<UAnimStateNodeBase>(Graph->GetOuter());
-	return Owner && Owner->GetBoundGraph() == Graph;
+	const UAnimStateTransitionNode* Link = Cast<UAnimStateTransitionNode>(Owner);
+	// The transition that made a shared rule can be gone or have another one now
+	return Owner && (Owner->GetBoundGraph() == Graph || Graph->GetSchema()->IsA<UAnimationTransitionSchema>() || (Link && Link->GetCustomTransitionGraph() == Graph));
 }
 
 FString FClaireonAnimScript::NameOf(const UEdGraph* Graph) const
@@ -257,6 +260,7 @@ FString FClaireonAnimScript::WriteMachine(const UAnimationStateMachineGraph* Mac
 	const FString Inner = Indent + Indent;
 	FString States;
 	FString Links;
+	TSet<const UEdGraph*> Rules;
 	TMap<TPair<const UEdGraphNode*, const UEdGraphNode*>, int32> Count;
 	for (const UEdGraphNode* Node : Machine->Nodes)
 	{
@@ -278,11 +282,13 @@ FString FClaireonAnimScript::WriteMachine(const UAnimationStateMachineGraph* Mac
 			// The id is needed only where two states have several transitions
 			const FString Id = Count[{ From, To }] > 1 ? TEXT(" #") + FClaireonGraphExpression::NodeId(Link) : FString();
 			Links += Indent + Quote(From->GetStateName()) + TEXT(" -> ") + Quote(To->GetStateName()) + Id + TEXT("\n") + WriteSettings(Link, Inner);
-			if (Link->bSharedRules)
-			{
-				Links += Inner + TEXT("# rule shared as '") + Link->SharedRulesName + TEXT("'\n");
-			}
-			Links += Link->BoundGraph ? WriteBody(Link->BoundGraph, Inner, TEXT("Rule")) : FString();
+			Links += Link->bSharedCrossfade ? Inner + TEXT("SharedCrossfade = ") + Quote(Link->SharedCrossfadeName) + TEXT("\n") : FString();
+			Links += Link->bSharedRules ? Inner + TEXT("SharedRules = ") + Quote(Link->SharedRulesName) + TEXT("\n") : FString();
+			// A shared rule stands under the first of its transitions
+			bool bSeen = false;
+			Rules.Add(Link->BoundGraph, &bSeen);
+			Links += Link->BoundGraph && !bSeen ? WriteBody(Link->BoundGraph, Inner, TEXT("Rule")) : FString();
+			Links += Link->GetCustomTransitionGraph() ? Inner + TEXT("blend\n") + WriteBody(Link->GetCustomTransitionGraph(), Inner + Indent, TEXT("Output")) : FString();
 		}
 		else if (const UAnimStateAliasNode* Alias = Cast<UAnimStateAliasNode>(Node))
 		{
@@ -605,7 +611,9 @@ bool FClaireonAnimScript::RunSetting(UEdGraphNode* Node, const FString& Text, bo
 bool FClaireonAnimScript::RunState(UAnimStateNodeBase* State, const FBlock& Block, FString& OutError)
 {
 	State->Modify();
+	UAnimStateTransitionNode* Link = Cast<UAnimStateTransitionNode>(State);
 	TArray<FLine> Body;
+	TArray<FLine> Blend;
 	for (const FBlock& Part : Split(Block.Body))
 	{
 		FString States = Part.Head.Text;
@@ -616,6 +624,25 @@ bool FClaireonAnimScript::RunState(UAnimStateNodeBase* State, const FBlock& Bloc
 				OutError = Quoted(Part.Head.Number, Part.Head.Text, OutError);
 				return false;
 			}
+			continue;
+		}
+		if (Link && Part.Head.Text == TEXT("blend"))
+		{
+			Blend = Part.Body;
+			continue;
+		}
+		if (Link && Part.Head.Text.StartsWith(TEXT("Shared")) && FClaireonPropertyText::IsAssignment(Part.Head.Text))
+		{
+			if (!RunShared(Link, Part.Head.Text, OutError))
+			{
+				OutError = Quoted(Part.Head.Number, Part.Head.Text, OutError);
+				return false;
+			}
+			continue;
+		}
+		// The engine drops the blend graph when this is set again
+		if (Link && Link->GetCustomTransitionGraph() && Part.Head.Text.Replace(TEXT(" "), TEXT("")) == TEXT("LogicType=TLT_Custom"))
+		{
 			continue;
 		}
 		bool bSetting = false;
@@ -635,7 +662,103 @@ bool FClaireonAnimScript::RunState(UAnimStateNodeBase* State, const FBlock& Bloc
 		OutError = Quoted(Body[0].Number, Body[0].Text, TEXT("an alias has no graph, only 'States = A, B' or 'States = all'"));
 		return false;
 	}
-	return Body.IsEmpty() || RunBody(State->GetBoundGraph(), Body, OutError);
+	if (!Body.IsEmpty() && !RunBody(State->GetBoundGraph(), Body, OutError))
+	{
+		return false;
+	}
+	if (!Blend.IsEmpty() && !Link->GetCustomTransitionGraph())
+	{
+		OutError = Quoted(Blend[0].Number, Blend[0].Text, TEXT("the transition has no blend graph, 'LogicType = TLT_Custom' makes it"));
+		return false;
+	}
+	// The blend graph has its two poses from the start and takes no others, so their lines mean those
+	const FString Evaluator = UAnimGraphNode_TransitionPoseEvaluator::StaticClass()->GetName();
+	for (const FBlock& Part : Split(Blend))
+	{
+		if (!Part.Head.Text.Contains(Evaluator))
+		{
+			continue;
+		}
+		const bool bTarget = Part.Body.ContainsByPredicate([](const FLine& Line) { return Line.Text.StartsWith(TEXT("DataSource")) && Line.Text.Contains(TEXT("Destination")); });
+		const TObjectPtr<UEdGraphNode>* Pose = Link->GetCustomTransitionGraph()->Nodes.FindByPredicate([bTarget](const UEdGraphNode* Node)
+		{
+			const UAnimGraphNode_TransitionPoseEvaluator* Each = Cast<UAnimGraphNode_TransitionPoseEvaluator>(Node);
+			return Each && (Each->Node.DataSource == EEvaluatorDataSource::EDS_DestinationPose) == bTarget;
+		});
+		FString Name;
+		if (!Pose || !Part.Head.Text.Split(TEXT(" "), &Name, nullptr))
+		{
+			continue;
+		}
+		const FString Id = FClaireonGraphExpression::NodeId(*Pose);
+		for (FLine& Line : Blend)
+		{
+			if (Line.Number == Part.Head.Number)
+			{
+				Line.Text = FString::Printf(TEXT("%s Pose {%s}"), *Id, *Evaluator);
+			}
+			for (int32 At = Line.Text.Find(Name + TEXT("."), ESearchCase::CaseSensitive); At != INDEX_NONE; At = Line.Text.Find(Name + TEXT("."), ESearchCase::CaseSensitive, ESearchDir::FromStart, At + 1))
+			{
+				if (At == 0 || !(FChar::IsAlnum(Line.Text[At - 1]) || Line.Text[At - 1] == TEXT('_')))
+				{
+					Line.Text = Line.Text.Left(At) + Id + Line.Text.Mid(At + Name.Len());
+				}
+			}
+		}
+	}
+	return Blend.IsEmpty() || RunBody(Link->GetCustomTransitionGraph(), Blend, OutError);
+}
+
+bool FClaireonAnimScript::RunShared(UAnimStateTransitionNode* Link, const FString& Text, FString& OutError)
+{
+	FString Kind;
+	FString Name;
+	Text.Split(TEXT("="), &Kind, &Name);
+	Kind.TrimEndInline();
+	Name = Unquote(Name);
+	const bool bRules = Kind == TEXT("SharedRules");
+	if (Name.IsEmpty() || (!bRules && Kind != TEXT("SharedCrossfade")))
+	{
+		OutError = TEXT("expected 'SharedRules = Name', 'SharedCrossfade = Name' or '= None'");
+		return false;
+	}
+	if (Name == TEXT("None"))
+	{
+		bRules ? Link->UnshareRules() : Link->UnshareCrossade();
+		return true;
+	}
+	if ((bRules ? Link->SharedRulesName : Link->SharedCrossfadeName) == Name)
+	{
+		return true;
+	}
+	const TObjectPtr<UEdGraphNode>* Found = Link->GetGraph()->Nodes.FindByPredicate([&](const UEdGraphNode* Node)
+	{
+		const UAnimStateTransitionNode* Other = Cast<UAnimStateTransitionNode>(Node);
+		return Other && Other != Link && (bRules ? Other->bSharedRules && Other->SharedRulesName == Name : Other->bSharedCrossfade && Other->SharedCrossfadeName == Name);
+	});
+	const UAnimStateTransitionNode* Other = Found ? CastChecked<UAnimStateTransitionNode>(Found->Get()) : nullptr;
+	if (!bRules)
+	{
+		Other ? Link->UseSharedCrossfade(Other) : Link->MakeCrossfadeShareable(Name);
+		return true;
+	}
+	if (!Other)
+	{
+		Link->MakeRulesShareable(Name);
+		return true;
+	}
+	// UseSharedRules of the engine compiles the Blueprint in the middle of the script
+	UEdGraph* Old = Link->IsBoundGraphShared() ? nullptr : Link->BoundGraph.Get();
+	Link->BoundGraph = Other->BoundGraph;
+	Link->bSharedRules = true;
+	Link->SharedRulesName = Other->SharedRulesName;
+	Link->SharedRulesGuid = Other->SharedRulesGuid;
+	Link->SharedColor = Other->SharedColor;
+	if (Old)
+	{
+		FBlueprintEditorUtils::RemoveGraph(Blueprint, Old, EGraphRemoveFlags::MarkTransient);
+	}
+	return true;
 }
 
 bool FClaireonAnimScript::RunAlias(UAnimationStateMachineGraph* Machine, UAnimStateNodeBase* State, const FString& Value, FString& OutError)

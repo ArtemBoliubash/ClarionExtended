@@ -62,6 +62,8 @@ private:
 	bool RunMachine(UAnimationStateMachineGraph* Machine, const TArray<FLine>& Body, FString& OutError);
 	bool MakeState(UAnimationStateMachineGraph* Machine, const FString& Kind, const FString& Rest, FString& OutError);
 	bool RunState(UAnimStateNodeBase* State, const FBlock& Block, FString& OutError);
+	/** 'SharedRules = Name' and 'SharedCrossfade = Name', transitions with the same name use one rule or blend */
+	bool RunShared(UAnimStateTransitionNode* Link, const FString& Text, FString& OutError);
 	bool RunAlias(UAnimationStateMachineGraph* Machine, UAnimStateNodeBase* State, const FString& Value, FString& OutError);
 	bool RunDelete(UAnimationStateMachineGraph* Machine, const FString& Text, FString& OutError);
 	/** 'A -> B' or 'A -> B #id', Out stays null when there is no such transition yet */

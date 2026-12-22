@@ -30,6 +30,7 @@ TSharedPtr<FJsonObject> FClaireonWidgetBPTool_ApplyDelta::GetInputSchema() const
 		"'TextBlock as Title' under '#Panel' makes a widget there ('at 0' gives its place), 'Text = \"Hi\"' sets a property, "
 		"'Slot.Padding = (Left=4)' the placement in the panel, '#Title' under another panel moves it there, 'slot #Name' is a named slot, "
 		"'del #Title' removes a widget with all in it, '# comment'. 'Text <- GetTitle' or 'Text <- Stats.Name' binds a property, '<- None' ends it. "
+		"With view models 'OnClicked -> Stats.Heal(Amount=5)' is an event and 'if Health LessThan 5 -> #Title.SetText(Stats.Hint)' under the view model a condition, '-> None' removes it. "
 		"'Animation as FadeIn' (not indented) takes the lines of level_sequence_apply_delta: 'Playback = 0..20', 'Possessable as Title', under it 'FloatTrack', "
 		"'Property = RenderOpacity', 'Section', 'Keys = 0: 0 | 10: 1'. 'Widget = Title.Slot' or 'self' binds to the slot or the whole widget. 'del Animation #FadeIn'."), true);
 	S.AddBoolean(TEXT("compile"), TEXT("Compile and list errors."));

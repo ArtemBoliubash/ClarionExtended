@@ -742,6 +742,68 @@ bool FClarionLayoutGraphTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_CUSTOM_SIMPLE_AUTOMATION_TEST(FClarionLayoutFarEditsTest, FClarionExtendedTestBase, "ClarionExtended.Layout.FarEdits",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FClarionLayoutFarEditsTest::RunTest(const FString& Parameters)
+{
+	ON_SCOPE_EXIT { Cleanup(); };
+	FString Chain = TEXT("event Go(bShort:bool):\n    if bShort:\n");
+	for (int32 Index = 0; Index < 14; ++Index)
+	{
+		Chain += FString::Printf(TEXT("        PrintString(\"p%d\")\n"), Index);
+	}
+	Chain += TEXT("event Other:\n    PrintString(\"other\")\n");
+	if (!MakeBlueprint() || !ApplyOk(*Chain))
+	{
+		return false;
+	}
+	const auto Print = [this](const FString& Text)
+	{
+		const TObjectPtr<UEdGraphNode>* Found = EventGraph()->Nodes.FindByPredicate([&Text](const UEdGraphNode* Node)
+		{
+			const UEdGraphPin* Pin = Node->FindPin(TEXT("InString"));
+			return Pin && Pin->DefaultValue == Text;
+		});
+		return Found ? Found->Get() : nullptr;
+	};
+	const auto Places = [this]
+	{
+		TMap<UEdGraphNode*, FIntPoint> Out;
+		for (UEdGraphNode* Node : EventGraph()->Nodes)
+		{
+			Out.Add(Node, FIntPoint(Node->NodePosX, Node->NodePosY));
+		}
+		return Out;
+	};
+	const auto IdOf = [&Print](const TCHAR* Text) { return Print(Text)->NodeGuid.ToString(EGuidFormats::Digits).Left(8); };
+
+	// Two edits far from each other in one script push what is after them by about their own width
+	const TMap<UEdGraphNode*, FIntPoint> Before = Places();
+	if (!ApplyOk(*FString::Printf(TEXT("after %s.then:\n    PrintString(\"late\")\nafter %s.then:\n    PrintString(\"early\")"), *IdOf(TEXT("p12")), *IdOf(TEXT("p1")))))
+	{
+		return false;
+	}
+	TestLayout();
+	for (const TPair<UEdGraphNode*, FIntPoint>& Entry : Before)
+	{
+		const FIntPoint Way = FIntPoint(Entry.Key->NodePosX, Entry.Key->NodePosY) - Entry.Value;
+		TestTrue(FString::Printf(TEXT("%s stays near its place, moved %d %d"), *Entry.Key->GetName(), Way.X, Way.Y), Way.X >= 0 && Way.X < 1000 && FMath::Abs(Way.Y) < 100);
+	}
+	TestTrue(TEXT("The late one is after the middle"), Print(TEXT("late"))->NodePosX > Print(TEXT("p12"))->NodePosX && Print(TEXT("early"))->NodePosX < Print(TEXT("p3"))->NodePosX);
+
+	// An event of its own moves nothing
+	const TMap<UEdGraphNode*, FIntPoint> Old = Places();
+	if (!ApplyOk(TEXT("event Third:\n    PrintString(\"third\")")))
+	{
+		return false;
+	}
+	for (const TPair<UEdGraphNode*, FIntPoint>& Entry : Old)
+	{
+		TestEqual(Entry.Key->GetName() + TEXT(" is where it was"), FIntPoint(Entry.Key->NodePosX, Entry.Key->NodePosY), Entry.Value);
+	}
+	return true;
+}
+
 IMPLEMENT_CUSTOM_SIMPLE_AUTOMATION_TEST(FClarionLayoutEditsTest, FClarionExtendedTestBase, "ClarionExtended.Layout.ManyEdits",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 bool FClarionLayoutEditsTest::RunTest(const FString& Parameters)
@@ -1872,6 +1934,33 @@ bool FClarionWidgetScriptTest::RunTest(const FString& Parameters)
 		TestTrue(FString::Printf(TEXT("Refused: %s"), Wrong), Run(FString(TEXT("#Title\n  Text <- None\n")) + Wrong).bIsError);
 	}
 	TestEqual(TEXT("View bindings after mistakes"), Read(), WithView);
+	const IClaireonTool::FToolResult Acted = Run(TEXT(
+		"#Stats\n"
+		"  if PropertyInt BetweenInclusive 1 5 -> #Bar.SetPercent(InPercent=Stats.PropertyFloat)\n"
+		"  if PropertyInt LessThan 0 -> #Bar.SetPercent(0.5), disabled\n"
+		"#Column\n"
+		"  Button as Click\n"
+		"    OnClicked -> Stats.PropertyInt(7)\n"
+		"    OnHovered -> #Title.SetRenderOpacity(InOpacity=0.25)\n"), /*bCompile=*/true);
+	TestTrue(TEXT("Events and conditions: ") + Acted.ErrorMessage + Acted.Summary, !Acted.bIsError && Acted.Summary.Contains(TEXT("compiled: 0 error(s)")));
+	const FString WithActions = Read();
+	for (const TCHAR* Part : { TEXT("  if PropertyInt BetweenInclusive 1 5 -> #Bar.SetPercent(InPercent=Stats.PropertyFloat)\n"), TEXT("  if PropertyInt LessThan 0 -> #Bar.SetPercent(InPercent=0.5), disabled\n"),
+		TEXT("    OnClicked -> Stats.PropertyInt(PropertyInt=7)\n"), TEXT("    OnHovered -> #Title.SetRenderOpacity(InOpacity=0.25)\n") })
+	{
+		TestTrue(FString::Printf(TEXT("Has '%s': "), Part) + WithActions, WithActions.Contains(Part));
+	}
+	TestFalse(TEXT("Events are a valid script"), Run(WithActions).bIsError);
+	TestEqual(TEXT("Events after their own script"), Read(), WithActions);
+	for (const TCHAR* Wrong : { TEXT("#Click\n  OnNope -> Stats.PropertyInt(1)"), TEXT("#Click\n  OnClicked -> Stats.Nope(1)"), TEXT("#Click\n  OnClicked -> Stats.PropertyInt(Nope=1)"), TEXT("#Click\n  OnClicked -> Stats.PropertyFloat(1)"),
+		TEXT("#Stats\n  if PropertyInt Nope 1 -> Stats.PropertyInt(1)"), TEXT("#Stats\n  if PropertyInt Equal -> Stats.PropertyInt(1)"), TEXT("#Click\n  OnPressed -> None") })
+	{
+		TestTrue(FString::Printf(TEXT("Refused: %s"), Wrong), Run(FString(TEXT("#Click\n  OnClicked -> None\n")) + Wrong).bIsError);
+	}
+	TestEqual(TEXT("Events after mistakes"), Read(), WithActions);
+	TestFalse(TEXT("Remove a condition"), Run(TEXT("#Stats\n  if PropertyInt -> None\n#Click\n  OnHovered -> None\n")).bIsError);
+	TestTrue(TEXT("Only the click is left: ") + Read(), !Read().Contains(TEXT("  if ")) && !Read().Contains(TEXT("OnHovered")) && Read().Contains(TEXT("OnClicked -> ")));
+	TestFalse(TEXT("Remove the button"), Run(TEXT("del #Click")).bIsError);
+	TestEqual(TEXT("Its events are gone too"), Read(), WithView);
 	TestFalse(TEXT("Remove a view model"), Run(TEXT("del #Stats")).bIsError);
 	TestEqual(TEXT("Its bindings are gone too"), Read(), After);
 
@@ -2149,6 +2238,56 @@ bool FClarionMaterialScriptTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Refused: unknown nodes"), Run(TEXT("#Note\n  Nodes = #Nope")).bIsError);
 	TestFalse(TEXT("Remove the box"), Run(TEXT("del #Note\ndel #Extra")).bIsError);
 	TestEqual(TEXT("Text without the box"), Read(), Text);
+
+	// Collapsed nodes keep their links, over pins that are made
+	const IClaireonTool::FToolResult Collapsed = Run(TEXT("Composite as Group\n  Nodes = #Tint"));
+	TestFalse(TEXT("Collapse: ") + Collapsed.ErrorMessage, Collapsed.bIsError);
+	const FString Grouped = Read();
+	for (const TCHAR* Part : { TEXT("BaseColor <- #Group.BaseColor\n"), TEXT("Composite #Group\n"), TEXT("  Inputs = Color\n"), TEXT("  Outputs = BaseColor\n"), TEXT("  Nodes = #Tint\n"), TEXT("  Color <- #Color\n"), TEXT("  Outputs.BaseColor <- #Tint\n"), TEXT("  A <- #Group.Inputs.Color\n") })
+	{
+		TestTrue(FString::Printf(TEXT("Has '%s': %s"), Part, *Grouped), Grouped.Contains(Part));
+	}
+	TestTrue(TEXT("Parts of a composite have no nodes of their own"), !Grouped.Contains(TEXT("PinBase")) && !Grouped.Contains(TEXT("Reroute")));
+	const IClaireonTool::FToolResult Again = Run(Grouped, /*bDryRun=*/false);
+	TestFalse(TEXT("Run its text: ") + Again.ErrorMessage, Again.bIsError);
+	TestEqual(TEXT("Text after its own script"), Read(), Grouped);
+	{
+		const TGuardValue<FString> Path(AssetPath, AssetPath + TEXT("_Paste"));
+		Cleanup();
+		FAssetToolsModule::GetModule().Get().CreateAsset(TEXT("M_Script_Paste"), TEXT("/Game/__MCPTests/Auto"), UMaterial::StaticClass(), NewObject<UMaterialFactoryNew>());
+		const IClaireonTool::FToolResult Copied = Run(Grouped);
+		TestFalse(TEXT("Paste a composite: ") + Copied.ErrorMessage, Copied.bIsError);
+		TestEqual(TEXT("Text of the other asset"), Read(), Grouped);
+		Cleanup();
+	}
+	{
+		FMaterialResource* Resource = Material->GetMaterialResource(GMaxRHIShaderPlatform);
+		Resource->FinishCompilation();
+		TestEqual(TEXT("Compiles: ") + FString::Join(Resource->GetCompileErrors(), TEXT(", ")), Resource->GetCompileErrors().Num(), 0);
+	}
+	// One in another, a link into it goes through both
+	const IClaireonTool::FToolResult Nested = Run(TEXT("Add as Deep\n  ConstB = 1\nComposite as Inner\n  Nodes = #Deep\n#Group\n  Nodes += #Inner\n#Deep\n  A <- #Color.A\nRoughness <- #Deep"));
+	TestFalse(TEXT("Nested: ") + Nested.ErrorMessage, Nested.bIsError);
+	const FString Deep = Read();
+	for (const TCHAR* Part : { TEXT("Roughness <- #Group.Roughness\n"), TEXT("  Outputs.Roughness <- #Inner.Roughness\n"), TEXT("  Color 2 <- #Color.A\n"), TEXT("  Color <- #Group.Inputs.Color 2\n"), TEXT("  A <- #Inner.Inputs.Color\n"), TEXT("  Nodes = #Tint, #Inner\n") })
+	{
+		TestTrue(FString::Printf(TEXT("Has '%s': %s"), Part, *Deep), Deep.Contains(Part));
+	}
+	TestFalse(TEXT("Run the nested text"), Run(Deep).bIsError);
+	TestEqual(TEXT("Nested text after its own script"), Read(), Deep);
+	for (const TCHAR* Wrong : { TEXT("#Inner\n  Nodes = #Group"), TEXT("#Group\n  Nodes = #Group"), TEXT("#Group\n  Nodes = #Nope"), TEXT("Metallic <- #Group.Nope"), TEXT("#Group\n  Nope <- #Color"), TEXT("#Group\n  Color <- #Group.BaseColor"), TEXT("Composite as Bare\nMetallic <- #Bare") })
+	{
+		TestTrue(FString::Printf(TEXT("Refused: %s"), Wrong), Run(Wrong).bIsError);
+	}
+	TestEqual(TEXT("Text after mistakes"), Read(), Deep);
+	TestFalse(TEXT("Pins by name"), Run(TEXT("#Group\n  Inputs = Extra, Color")).bIsError);
+	TestTrue(TEXT("A pin that stays keeps its links, one that goes has none: ") + Read(), Read().Contains(TEXT("  Inputs = Extra, Color\n")) && Read().Contains(TEXT("  A <- #Group.Inputs.Color\n")) && !Read().Contains(TEXT("Color 2")));
+	TestTrue(TEXT("Undo"), GEditor->UndoTransaction());
+	TestEqual(TEXT("Text after undo"), Read(), Deep);
+	const IClaireonTool::FToolResult Expanded = Run(TEXT("del #Group\ndel #Inner\ndel #Deep"));
+	TestFalse(TEXT("Expand: ") + Expanded.ErrorMessage, Expanded.bIsError);
+	TestEqual(TEXT("Text after the way back"), Read(), Text);
+	TestEqual(TEXT("No parts are left"), Material->GetExpressions().Num(), 2);
 	return true;
 }
 
@@ -2383,10 +2522,21 @@ bool FClarionMetaSoundScriptTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Edited: ") + After, !After.Contains(TEXT("Frequency")) && !After.Contains(TEXT("Loop Sound")) && !After.Contains(TEXT("Variables.Last <-"))
 		&& After.Contains(TEXT("Outputs.Level:Float <- Inputs.Gain\n")) && After.Contains(TEXT("OutputFormat = Stereo\n")));
 
+	const IClaireonTool::FToolResult Boxed = Run(FString::Printf(TEXT("Comment as Box\n  Text = \"Loud\\npart\"\n  Color = (R=1.000000,G=0.000000,B=0.000000,A=1.000000)\n  Nodes = #%s\n"), *Tone));
+	TestFalse(TEXT("Comment: ") + Boxed.ErrorMessage, Boxed.bIsError);
+	const FString WithBox = Read(Path);
+	TestTrue(TEXT("Comment text: ") + WithBox, WithBox.Contains(FString::Printf(TEXT("  Text = \"Loud\\npart\"\n  Color = (R=1.000000,G=0.000000,B=0.000000,A=1.000000)\n  Nodes = #%s\n"), *Tone)));
+	FString Box;
+	WithBox.Split(TEXT("Comment #"), nullptr, &Box);
+	TestTrue(TEXT("Link of a comment"), Run(FString::Printf(TEXT("#%s\n  In <- Inputs.Gain\n"), *Box.Left(8))).bIsError);
+	TestFalse(TEXT("Delete the comment"), Run(FString::Printf(TEXT("del #%s\n"), *Box.Left(8))).bIsError);
+	TestEqual(TEXT("Text without the comment"), Read(Path), After);
+
 	const auto RunPreset = [&](const FString& Lines) { return Tool(TEXT("metasound_apply_delta"), PresetPath, Lines); };
 	const IClaireonTool::FToolResult Preset = RunPreset(FString::Printf(TEXT("Preset = %s\nInputs.Gain = 0.25\n"), *Path));
 	TestFalse(TEXT("Preset: ") + Preset.ErrorMessage, Preset.bIsError);
 	TestTrue(TEXT("Preset text: ") + Read(PresetPath), Read(PresetPath).Contains(FString::Printf(TEXT("Preset = %s\n"), *Path)) && Read(PresetPath).Contains(TEXT("Inputs.Gain:Float = 0.25\n")));
+	TestTrue(TEXT("Output format of a preset"), RunPreset(TEXT("OutputFormat = Stereo\n")).ErrorMessage.Contains(TEXT("of its parent")));
 	TestTrue(TEXT("Node in a preset"), RunPreset(TEXT("Sine.Audio as A\n")).bIsError);
 	TestFalse(TEXT("Inherit"), RunPreset(TEXT("del Inputs.Gain\n")).bIsError);
 	TestTrue(TEXT("Inherited: ") + Read(PresetPath), Read(PresetPath).Contains(TEXT("# inherited: Gain:Float")));
@@ -2735,10 +2885,25 @@ bool FClarionAnimBlueprintScriptTest::RunTest(const FString& Parameters)
 		"    Entry -> Idle\n"
 		"    Idle -> \"Run Fast\"\n"
 		"        CrossfadeDuration = 0.4\n"
+		"        SharedCrossfade = Soft\n"
+		"        LogicType = TLT_Custom\n"
 		"        Rule <- Speed > 10 and not bHit\n"
+		"        blend\n"
+		"            s = AnimGraphNode_TransitionPoseEvaluator\n"
+		"            d = AnimGraphNode_TransitionPoseEvaluator\n"
+		"              DataSource = EDS_DestinationPose\n"
+		"            two = AnimGraphNode_TwoWayBlend\n"
+		"              A <- s.Pose\n"
+		"              B <- d.Pose\n"
+		"              Alpha = 0.25\n"
+		"            Output <- two.Pose\n"
+		"    C -> \"Run Fast\"\n"
+		"        SharedRules = \"Is Hit\"\n"
+		"        SharedCrossfade = Soft\n"
 		"    \"Run Fast\" -> Idle\n"
 		"        Rule = true\n"
 		"    Any -> C\n"
+		"        SharedRules = \"Is Hit\"\n"
 		"        Rule <- bHit\n"
 		"    C -> Idle\n"
 		"        Rule = true\n"
@@ -2764,11 +2929,16 @@ bool FClarionAnimBlueprintScriptTest::RunTest(const FString& Parameters)
 	}
 	TestTrue(TEXT("Compiles: ") + Made.Summary, Made.Summary.Contains(TEXT("compiled: 0 error(s)")));
 	const FString Text = Read();
-	for (const TCHAR* Part : { TEXT("BlendWeights_0 <- bind(Speed)\n"), TEXT("BlendWeights_1 <- access(Speed) * 0.5\n"), TEXT("      Cache = Base\n"), TEXT("    Entry -> Idle\n"), TEXT("        Rule <- Speed > 10 and not bHit\n"),
+	for (const TCHAR* Part : { TEXT("BlendWeights_0 <- bind(Speed)\n"), TEXT("BlendWeights_1 <- access(Speed) * 0.5\n"), TEXT("      Cache = Base\n"), TEXT("    Entry -> Idle\n"), TEXT("        Rule <- Speed > 10 and not bHit\n"), TEXT("        blend\n            Output <- "), TEXT("Alpha = 0.25"),
 		TEXT("        CrossfadeDuration = 0.4\n"), TEXT("    conduit C\n        Rule = true\n"), TEXT("    state \"Run Fast\"\n        bAlwaysResetOnEntry = True\n        Output <- ") })
 	{
 		TestTrue(FString::Printf(TEXT("Has '%s': "), Part) + Text, Text.Contains(Part));
 	}
+	TArray<FString> Parts;
+	TestEqual(TEXT("A shared rule stands once: ") + Text, Text.ParseIntoArray(Parts, TEXT("Rule <- bHit\n")), 2);
+	TestEqual(TEXT("Both have its name"), Text.ParseIntoArray(Parts, TEXT("SharedRules = \"Is Hit\"\n")), 3);
+	TestEqual(TEXT("The blend is shared"), Text.ParseIntoArray(Parts, TEXT("CrossfadeDuration = 0.4\n")), 3);
+	TestEqual(TEXT("The blend graph keeps its two poses"), Text.ParseIntoArray(Parts, TEXT("{AnimGraphNode_TransitionPoseEvaluator}")), 3);
 	const IClaireonTool::FToolResult Same = Run(Text);
 	TestFalse(TEXT("The text is a valid script: ") + Same.ErrorMessage, Same.bIsError);
 	TestEqual(TEXT("Text after its own script"), Read(), Text);
@@ -2787,6 +2957,7 @@ bool FClarionAnimBlueprintScriptTest::RunTest(const FString& Parameters)
 	for (const TCHAR* Wrong : { TEXT("nope"), TEXT("machine Nope\n    state A"), TEXT("graph Nope\n    a = AnimGraphNode_LocalRefPose"), TEXT("machine Locomotion\n    Idle -> Nope"), TEXT("machine Locomotion\n    state Idle as C"),
 		TEXT("machine Locomotion\n    del Nope"), TEXT("machine Locomotion\n    del Idle -> C"), TEXT("machine Locomotion\n    conduit Idle"), TEXT("machine Locomotion\n    alias Any\n        States = Nope"),
 		TEXT("machine Locomotion\n    Idle -> C\n        LogicType = Nope"), TEXT("machine Locomotion\n    Idle -> C\n        Rule <- Nope > 1"),
+		TEXT("machine Locomotion\n    Idle -> C\n        SharedNope = A"), TEXT("machine Locomotion\n    Idle -> C\n        blend\n            p = AnimGraphNode_LocalRefPose"),
 		TEXT("graph AnimGraph\n    a = AnimGraphNode_SequencePlayer\n      Nope = 1"), TEXT("graph AnimGraph\n    a = AnimGraphNode_SequencePlayer\n      PlayRate <- bind(Nope)"),
 		TEXT("graph AnimGraph\n    a = AnimGraphNode_SequencePlayer\n      Sequence <- bind(Speed)"), TEXT("graph AnimGraph\n    a = AnimGraphNode_UseCachedPose\n      Cache = Nope"), TEXT("graph AnimGraph\n    a = AnimGraphNode_StateMachine\n      Name = AnimGraph") })
 	{
@@ -2798,7 +2969,8 @@ bool FClarionAnimBlueprintScriptTest::RunTest(const FString& Parameters)
 	const IClaireonTool::FToolResult Edited = Run(TEXT("machine Locomotion\n    state \"Run Fast\" as Run\n    Run -> C\n        Rule = true\n    del Any\n    del C -> Idle\n"));
 	TestTrue(TEXT("Edit the states: ") + Edited.ErrorMessage + Edited.Summary, !Edited.bIsError && Edited.Summary.Contains(TEXT("compiled: 0 error(s)")));
 	const FString After = Read();
-	TestTrue(TEXT("Renamed with its transitions: ") + After, After.Contains(TEXT("    Idle -> Run\n")) && After.Contains(TEXT("    Run -> C\n        Rule = true\n")) && !After.Contains(TEXT("Run Fast")));
+	TestTrue(TEXT("The shared rule stays when one of its transitions goes: ") + After, After.Contains(TEXT("        SharedRules = \"Is Hit\"\n        Rule <- bHit\n")));
+	TestTrue(TEXT("Renamed with its transitions: ") + After, After.Contains(TEXT("    Idle -> Run\n")) && After.Contains(TEXT("    C -> Run\n")) && After.Contains(TEXT("    Run -> C\n        Rule = true\n")) && !After.Contains(TEXT("Run Fast")));
 	TestFalse(TEXT("Removed parts are gone: ") + After, After.Contains(TEXT("Any")) || After.Contains(TEXT("C -> Idle")));
 	TestFalse(TEXT("Undo"), !GEditor->UndoTransaction());
 	TestEqual(TEXT("Text after undo"), Read(), Text);

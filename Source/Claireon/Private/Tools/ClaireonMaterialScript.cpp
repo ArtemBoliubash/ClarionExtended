@@ -13,9 +13,12 @@
 #include "Materials/MaterialAttributeDefinitionMap.h"
 #include "Materials/MaterialExpressionComment.h"
 #include "Materials/MaterialExpressionComponentMask.h"
+#include "Materials/MaterialExpressionComposite.h"
 #include "Materials/MaterialExpressionGetMaterialAttributes.h"
 #include "Materials/MaterialExpressionMaterialFunctionCall.h"
 #include "Materials/MaterialExpressionNamedReroute.h"
+#include "Materials/MaterialExpressionPinBase.h"
+#include "Materials/MaterialExpressionReroute.h"
 #include "Materials/MaterialExpressionSetMaterialAttributes.h"
 #include "Materials/MaterialExpressionStaticComponentMaskParameter.h"
 #include "Materials/MaterialExpressionTextureBase.h"
@@ -65,9 +68,9 @@ FString FClaireonMaterialScript::Id(const UObject* Expression)
 
 UMaterialExpression* FClaireonMaterialScript::Find(const FString& Name) const
 {
-	for (UMaterialExpression* Expression : Collection().Expressions)
+	for (UMaterialExpression* Expression : Shown())
 	{
-		if (Expression && (Id(Expression) == Name || Expression->GetName() == Name))
+		if (Id(Expression) == Name || Expression->GetName() == Name)
 		{
 			return Expression;
 		}
@@ -87,9 +90,9 @@ TArray<UMaterialExpression*> FClaireonMaterialScript::NodesIn(const UMaterialExp
 	const FIntPoint At(Comment->MaterialExpressionEditorX, Comment->MaterialExpressionEditorY);
 	const FIntRect Box(At, At + FIntPoint(Comment->SizeX, Comment->SizeY));
 	TArray<UMaterialExpression*> Out;
-	for (UMaterialExpression* Expression : Collection().Expressions)
+	for (UMaterialExpression* Expression : Shown())
 	{
-		if (Expression && Box.Contains(FIntPoint(Expression->MaterialExpressionEditorX, Expression->MaterialExpressionEditorY)))
+		if (Expression->SubgraphExpression == Comment->SubgraphExpression && Box.Contains(FIntPoint(Expression->MaterialExpressionEditorX, Expression->MaterialExpressionEditorY)))
 		{
 			Out.Add(Expression);
 		}
@@ -97,22 +100,45 @@ TArray<UMaterialExpression*> FClaireonMaterialScript::NodesIn(const UMaterialExp
 	return Out;
 }
 
-bool FClaireonMaterialScript::SetNodes(UMaterialExpressionComment* Comment, const FString& Names, FString& OutError)
+bool FClaireonMaterialScript::ParseNodes(const FLink& Line, TArray<UMaterialExpression*> Current, TArray<UMaterialExpression*>& OutNodes, FString& OutError) const
 {
+	OutNodes = Line.Input.TrimStartAndEnd().EndsWith(TEXT("+")) ? MoveTemp(Current) : TArray<UMaterialExpression*>();
 	TArray<FString> Parts;
-	Names.ParseIntoArray(Parts, TEXT(","));
-	TArray<UMaterialExpression*> Nodes;
+	Line.Source.ParseIntoArray(Parts, TEXT(","));
 	for (FString Part : Parts)
 	{
 		Part.TrimStartAndEndInline();
 		Part.RemoveFromStart(TEXT("#"));
+		if (Part == TEXT("None"))
+		{
+			continue;
+		}
 		UMaterialExpression* Node = Find(Part);
-		if (!Node || Node->IsA<UMaterialExpressionComment>())
+		if (!Node || (Node->IsA<UMaterialExpressionComment>() && !Line.Target->IsA<UMaterialExpressionComposite>()))
 		{
 			OutError = FString::Printf(TEXT("node reference '#%s' not found, 'Nodes' takes expressions of the graph"), *Part);
 			return false;
 		}
-		Nodes.AddUnique(Node);
+		OutNodes.AddUnique(Node);
+	}
+	return true;
+}
+
+bool FClaireonMaterialScript::SetNodes(UMaterialExpressionComment* Comment, const FLink& Line, FString& OutError)
+{
+	TArray<UMaterialExpression*> Nodes;
+	if (!ParseNodes(Line, NodesIn(Comment), Nodes, OutError))
+	{
+		return false;
+	}
+	for (const UMaterialExpression* Node : Nodes)
+	{
+		if (Node->SubgraphExpression != Nodes[0]->SubgraphExpression)
+		{
+			OutError = FString::Printf(TEXT("'#%s' and '#%s' are not in the same composite"), *Id(Nodes[0]), *Id(Node));
+			return false;
+		}
+		Comment->SubgraphExpression = Node->SubgraphExpression;
 	}
 	TArray<UMaterialExpression*> Old = NodesIn(Comment);
 	const bool bSame = Old.Num() == Nodes.Num() && !Old.ContainsByPredicate([&Nodes](UMaterialExpression* Each) { return !Nodes.Contains(Each); });
@@ -134,17 +160,31 @@ TArray<FClaireonMaterialScript::FInputPin> FClaireonMaterialScript::Inputs(UMate
 			Out.Add({ Input, Properties->GetNameStringByValue(Index).Replace(TEXT("MP_"), TEXT("")) });
 		}
 	}
+	if (const UMaterialExpressionComposite* Composite = Cast<UMaterialExpressionComposite>(Expression))
+	{
+		for (const UMaterialExpressionPinBase* Base : { Composite->InputExpressions.Get(), Composite->OutputExpressions.Get() })
+		{
+			for (int32 Index = 0; Base && Index < Base->ReroutePins.Num(); ++Index)
+			{
+				if (UMaterialExpressionReroute* Reroute = Base->ReroutePins[Index].Expression)
+				{
+					Out.Add({ &Reroute->Input, (Base == Composite->OutputExpressions ? TEXT("Outputs.") : TEXT("")) + PinName(Base, Index), Reroute });
+				}
+			}
+		}
+		return Out;
+	}
 	const UMaterialExpressionMaterialFunctionCall* Call = Cast<UMaterialExpressionMaterialFunctionCall>(Expression);
 	const TArray<FGuid>* Attributes = Cast<UMaterialExpressionSetMaterialAttributes>(Expression) ? AttributesOf(Expression) : nullptr;
 	for (int32 Index = 0; Expression && Expression->GetInput(Index); ++Index)
 	{
 		if (Attributes && Attributes->IsValidIndex(Index - 1))
 		{
-			Out.Add({ Expression->GetInput(Index), FMaterialAttributeDefinitionMap::GetAttributeName((*Attributes)[Index - 1]) });
+			Out.Add({ Expression->GetInput(Index), FMaterialAttributeDefinitionMap::GetAttributeName((*Attributes)[Index - 1]), Expression });
 			continue;
 		}
 		const FName Name = Call ? Call->GetInputNameWithType(Index, false) : Expression->GetInputName(Index);
-		Out.Add({ Expression->GetInput(Index), Name.IsNone() ? FString(TEXT("Input")) : Name.ToString() });
+		Out.Add({ Expression->GetInput(Index), Name.IsNone() ? FString(TEXT("Input")) : Name.ToString(), Expression });
 	}
 	return Out;
 }
@@ -193,7 +233,7 @@ FString FClaireonMaterialScript::Write() const
 		Order.Add(Expression);
 		for (const FInputPin& Pin : Inputs(Expression))
 		{
-			Self(Self, Pin.Input->Expression);
+			Self(Self, NodeOf(Pin.Input->Expression));
 		}
 		if (const UMaterialExpressionNamedRerouteUsage* Usage = Cast<UMaterialExpressionNamedRerouteUsage>(Expression))
 		{
@@ -202,19 +242,20 @@ FString FClaireonMaterialScript::Write() const
 	};
 	for (const FInputPin& Pin : Inputs(nullptr))
 	{
-		Visit(Visit, Pin.Input->Expression);
+		Visit(Visit, NodeOf(Pin.Input->Expression));
 	}
+	const TArray<UMaterialExpression*> All = Shown();
 	TSet<UMaterialExpression*> Used;
-	for (UMaterialExpression* Expression : Collection().Expressions)
+	for (UMaterialExpression* Expression : All)
 	{
-		for (const FInputPin& Pin : Expression ? Inputs(Expression) : TArray<FInputPin>())
+		for (const FInputPin& Pin : Inputs(Expression))
 		{
-			Used.Add(Pin.Input->Expression);
+			Used.Add(NodeOf(Pin.Input->Expression));
 		}
 	}
 	for (const bool bEnds : { true, false })
 	{
-		for (UMaterialExpression* Expression : Collection().Expressions)
+		for (UMaterialExpression* Expression : All)
 		{
 			if (!bEnds || !Used.Contains(Expression))
 			{
@@ -261,6 +302,33 @@ void FClaireonMaterialScript::WriteExpression(UMaterialExpression* Expression, F
 		const FString Line = FClaireonMaterialInstanceScript::WriteLayer(Layers->DefaultLayers, Index);
 		// A new node has an empty layer
 		Out += Line == TEXT("Layer[0] = None") ? FString() : TEXT("  ") + Line + TEXT("\n");
+	}
+	if (const UMaterialExpressionComposite* Composite = Cast<UMaterialExpressionComposite>(Expression))
+	{
+		for (const UMaterialExpressionPinBase* Base : { Composite->InputExpressions.Get(), Composite->OutputExpressions.Get() })
+		{
+			if (Base && !Base->ReroutePins.IsEmpty())
+			{
+				Out += FString::Printf(TEXT("  %s = %s\n"), Base == Composite->InputExpressions ? TEXT("Inputs") : TEXT("Outputs"), *FString::JoinBy(Base->ReroutePins, TEXT(", "), [](const FCompositeReroute& Pin) { return Pin.Name.ToString(); }));
+			}
+		}
+		TArray<FString> Nodes;
+		for (const UMaterialExpression* Each : Shown())
+		{
+			if (Each->SubgraphExpression == Composite)
+			{
+				Nodes.Add(TEXT("#") + Id(Each));
+			}
+		}
+		for (const UMaterialExpressionComment* Comment : Collection().EditorComments)
+		{
+			// A box with nodes is where they are
+			if (Comment && Comment->SubgraphExpression == Composite && NodesIn(Comment).IsEmpty())
+			{
+				Nodes.Add(TEXT("#") + Id(Comment));
+			}
+		}
+		Out += Nodes.IsEmpty() ? FString() : FString::Printf(TEXT("  Nodes = %s\n"), *FString::Join(Nodes, TEXT(", ")));
 	}
 	WriteLinks(Expression, TEXT("  "), Out);
 }
@@ -325,8 +393,9 @@ void FClaireonMaterialScript::WriteLinks(UMaterialExpression* Expression, const 
 	{
 		if (UMaterialExpression* Source = Pin.Input->Expression)
 		{
-			const FString Output = Pin.Input->OutputIndex > 0 ? TEXT(".") + OutputName(Source, Pin.Input->OutputIndex) : FString();
-			Out += FString::Printf(TEXT("%s%s <- #%s%s\n"), *Indent, *Pin.Name, *Id(Source), *Output);
+			const FCompositePin From = PinOf(Source);
+			const FString Output = From.Composite ? TEXT(".") + From.Name : Pin.Input->OutputIndex > 0 ? TEXT(".") + OutputName(Source, Pin.Input->OutputIndex) : FString();
+			Out += FString::Printf(TEXT("%s%s <- #%s%s\n"), *Indent, *Pin.Name, *Id(NodeOf(Source)), *Output);
 		}
 	}
 	const UMaterialExpressionNamedRerouteUsage* Usage = Cast<UMaterialExpressionNamedRerouteUsage>(Expression);
@@ -367,17 +436,357 @@ bool FClaireonMaterialScript::Run(const FString& Script, FString& OutError)
 			return false;
 		}
 	}
-	for (int32 Index = 0; bOk && Index < NodeLines.Num(); ++Index)
+	// A comment box goes where its nodes are
+	for (const bool bComposites : { true, false })
 	{
-		UMaterialExpressionComment* Comment = CastChecked<UMaterialExpressionComment>(NodeLines[Index].Target);
-		FString Error;
-		if (Collection().EditorComments.Contains(Comment) && !SetNodes(Comment, NodeLines[Index].Source, Error))
+		for (int32 Index = 0; bOk && Index < NodeLines.Num(); ++Index)
 		{
-			OutError = FString::Printf(TEXT("script line 'Nodes = %s': %s"), *NodeLines[Index].Source, *Error);
+			UMaterialExpressionComposite* Composite = Cast<UMaterialExpressionComposite>(NodeLines[Index].Target);
+			UMaterialExpressionComment* Comment = Cast<UMaterialExpressionComment>(NodeLines[Index].Target);
+			FString Error;
+			if (bComposites ? Collection().Expressions.Contains(Composite) && !SetMembers(Composite, NodeLines[Index], Error) : Collection().EditorComments.Contains(Comment) && !SetNodes(Comment, NodeLines[Index], Error))
+			{
+				OutError = FString::Printf(TEXT("script line 'Nodes = %s': %s"), *NodeLines[Index].Source, *Error);
+				return false;
+			}
+		}
+	}
+	if (bOk)
+	{
+		Route();
+	}
+	return bOk;
+}
+
+UMaterialExpression* FClaireonMaterialScript::NodeOf(UMaterialExpression* Expression) const
+{
+	UMaterialExpressionComposite* Composite = PinOf(Expression).Composite;
+	return Composite ? Composite : Expression;
+}
+
+FString FClaireonMaterialScript::PinName(const UMaterialExpressionPinBase* Base, int32 Index)
+{
+	const FName Name = Base->ReroutePins[Index].Name;
+	const int32 First = Base->ReroutePins.IndexOfByPredicate([Name](const FCompositeReroute& Pin) { return Pin.Name == Name; });
+	return First == Index && !Name.IsNone() ? Name.ToString() : FString::FromInt(Index);
+}
+
+FClaireonMaterialScript::FCompositePin FClaireonMaterialScript::PinOf(const UMaterialExpression* Expression) const
+{
+	UMaterialExpressionComposite* Composite = Expression && Expression->IsA<UMaterialExpressionReroute>() ? Cast<UMaterialExpressionComposite>(Expression->SubgraphExpression) : nullptr;
+	for (const bool bOutput : { false, true })
+	{
+		const UMaterialExpressionPinBase* Base = !Composite ? nullptr : bOutput ? Composite->OutputExpressions.Get() : Composite->InputExpressions.Get();
+		for (int32 Index = 0; Base && Index < Base->ReroutePins.Num(); ++Index)
+		{
+			if (Base->ReroutePins[Index].Expression == Expression)
+			{
+				return { Composite, bOutput, (bOutput ? TEXT("") : TEXT("Inputs.")) + PinName(Base, Index) };
+			}
+		}
+	}
+	return FCompositePin();
+}
+
+TArray<UMaterialExpression*> FClaireonMaterialScript::Shown() const
+{
+	TArray<UMaterialExpression*> Out;
+	for (UMaterialExpression* Expression : Collection().Expressions)
+	{
+		if (Expression && !Expression->IsA<UMaterialExpressionPinBase>() && !PinOf(Expression).Composite)
+		{
+			Out.Add(Expression);
+		}
+	}
+	return Out;
+}
+
+void FClaireonMaterialScript::MakePinBases(UMaterialExpressionComposite* Composite)
+{
+	for (const bool bOutput : { false, true })
+	{
+		TObjectPtr<UMaterialExpressionPinBase>& Base = bOutput ? Composite->OutputExpressions : Composite->InputExpressions;
+		if (!Base)
+		{
+			Base = CastChecked<UMaterialExpressionPinBase>(UMaterialEditingLibrary::CreateMaterialExpressionEx(Material, Function, UMaterialExpressionPinBase::StaticClass()));
+			Base->Function = Function;
+			Base->PinDirection = bOutput ? EGPD_Input : EGPD_Output;
+			Base->SubgraphExpression = Composite;
+			ToPlace.Add(Base);
+		}
+	}
+}
+
+UMaterialExpression* FClaireonMaterialScript::AddPin(UMaterialExpressionComposite* Composite, bool bOutput, FName Name)
+{
+	MakePinBases(Composite);
+	UMaterialExpressionPinBase* Base = bOutput ? Composite->OutputExpressions : Composite->InputExpressions;
+	UMaterialExpressionReroute* Reroute = CastChecked<UMaterialExpressionReroute>(UMaterialEditingLibrary::CreateMaterialExpressionEx(Material, Function, UMaterialExpressionReroute::StaticClass()));
+	Reroute->Function = Function;
+	Reroute->SubgraphExpression = Composite;
+	Base->SetFlags(RF_Transactional);
+	Base->Modify();
+	Base->ReroutePins.Add(FCompositeReroute(Name, Reroute));
+	return Reroute;
+}
+
+void FClaireonMaterialScript::SetPins(UMaterialExpressionComposite* Composite, bool bOutput, const FString& Line)
+{
+	FString Left;
+	FString Right;
+	Line.Split(TEXT("="), &Left, &Right);
+	TArray<FString> Names;
+	Right.ParseIntoArray(Names, TEXT(","));
+	MakePinBases(Composite);
+	UMaterialExpressionPinBase* Base = bOutput ? Composite->OutputExpressions : Composite->InputExpressions;
+	Base->SetFlags(RF_Transactional);
+	Base->Modify();
+	TArray<FCompositeReroute> Old = Base->ReroutePins;
+	if (Left.TrimEnd().EndsWith(TEXT("+")))
+	{
+		Old.Reset();
+	}
+	else
+	{
+		Base->ReroutePins.Reset();
+	}
+	for (const FString& Name : Names)
+	{
+		const FName Wanted(*Name.TrimStartAndEnd());
+		const int32 Index = Old.IndexOfByPredicate([Wanted](const FCompositeReroute& Pin) { return Pin.Name == Wanted; });
+		if (Index != INDEX_NONE)
+		{
+			Base->ReroutePins.Add(Old[Index]);
+			Old.RemoveAt(Index);
+		}
+		else if (!Wanted.IsNone())
+		{
+			AddPin(Composite, bOutput, Wanted);
+		}
+	}
+	for (const FCompositeReroute& Pin : Old)
+	{
+		Discard(Pin.Expression);
+	}
+}
+
+bool FClaireonMaterialScript::SetMembers(UMaterialExpressionComposite* Composite, const FLink& Line, FString& OutError)
+{
+	TArray<UMaterialExpression*> Current;
+	for (UMaterialExpression* Expression : Shown())
+	{
+		if (Expression->SubgraphExpression == Composite)
+		{
+			Current.Add(Expression);
+		}
+	}
+	for (UMaterialExpressionComment* Comment : Collection().EditorComments)
+	{
+		if (Comment && Comment->SubgraphExpression == Composite && NodesIn(Comment).IsEmpty())
+		{
+			Current.Add(Comment);
+		}
+	}
+	TArray<UMaterialExpression*> Nodes;
+	if (!ParseNodes(Line, Current, Nodes, OutError))
+	{
+		return false;
+	}
+	for (const UMaterialExpression* Outer = Composite; Outer; Outer = Outer->SubgraphExpression)
+	{
+		if (Nodes.Contains(Outer))
+		{
+			OutError = FString::Printf(TEXT("the composite '#%s' cannot hold '#%s', it is inside of it"), *Id(Composite), *Id(Outer));
 			return false;
 		}
 	}
-	return bOk;
+	// A box goes with its nodes when all of them go
+	TMap<UMaterialExpressionComment*, UMaterialExpression*> Followers;
+	for (UMaterialExpressionComment* Comment : Collection().EditorComments)
+	{
+		const TArray<UMaterialExpression*> Inside = Comment ? NodesIn(Comment) : TArray<UMaterialExpression*>();
+		if (!Inside.IsEmpty() && !Inside.ContainsByPredicate([&Nodes](UMaterialExpression* Each) { return !Nodes.Contains(Each); }))
+		{
+			Followers.Add(Comment, Inside[0]);
+		}
+	}
+	const auto Move = [this](UMaterialExpression* Node, UMaterialExpression* To, bool bPlace)
+	{
+		Node->SetFlags(RF_Transactional);
+		Node->Modify();
+		Node->SubgraphExpression = To;
+		if (bPlace && !Node->IsA<UMaterialExpressionComment>())
+		{
+			ToPlace.AddUnique(Node);
+		}
+	};
+	for (UMaterialExpression* Node : Current)
+	{
+		if (!Nodes.Contains(Node))
+		{
+			Move(Node, Composite->SubgraphExpression, /*bPlace=*/true);
+		}
+	}
+	for (UMaterialExpression* Node : Nodes)
+	{
+		if (Node->SubgraphExpression != Composite)
+		{
+			// The first nodes of a composite keep their layout
+			Move(Node, Composite, !Current.IsEmpty());
+		}
+	}
+	for (const TPair<UMaterialExpressionComment*, UMaterialExpression*>& Follower : Followers)
+	{
+		if (Follower.Key->SubgraphExpression != Follower.Value->SubgraphExpression)
+		{
+			Move(Follower.Key, Follower.Value->SubgraphExpression, /*bPlace=*/false);
+		}
+	}
+	return true;
+}
+
+void FClaireonMaterialScript::Expand(UMaterialExpressionComposite* Composite)
+{
+	TArray<UMaterialExpression*> All = { nullptr };
+	All.Append(Shown());
+	for (UMaterialExpression* Expression : All)
+	{
+		for (const FInputPin& Pin : Inputs(Expression))
+		{
+			while (PinOf(Pin.Input->Expression).Composite == Composite && Expression != Composite)
+			{
+				if (Pin.Node)
+				{
+					Pin.Node->SetFlags(RF_Transactional);
+					Pin.Node->Modify();
+				}
+				const FExpressionInput Behind = CastChecked<UMaterialExpressionReroute>(Pin.Input->Expression)->Input;
+				Pin.Input->Expression = Behind.Expression;
+				if (Behind.Expression)
+				{
+					Pin.Input->Connect(Behind.OutputIndex, Behind.Expression);
+				}
+			}
+		}
+	}
+	All.Append(Collection().EditorComments);
+	for (UMaterialExpression* Expression : All)
+	{
+		if (Expression && Expression->SubgraphExpression == Composite)
+		{
+			Expression->SetFlags(RF_Transactional);
+			Expression->Modify();
+			Expression->SubgraphExpression = Composite->SubgraphExpression;
+			if (!Expression->IsA<UMaterialExpressionComment>())
+			{
+				ToPlace.AddUnique(Expression);
+			}
+		}
+	}
+	for (UMaterialExpressionPinBase* Base : { Composite->InputExpressions.Get(), Composite->OutputExpressions.Get() })
+	{
+		for (const FCompositeReroute& Pin : Base ? Base->ReroutePins : TArray<FCompositeReroute>())
+		{
+			Collection().RemoveExpression(Pin.Expression);
+		}
+		Collection().RemoveExpression(Base);
+		ToPlace.Remove(Base);
+	}
+}
+
+void FClaireonMaterialScript::Route()
+{
+	const auto From = [this](const UMaterialExpression* Source)
+	{
+		const FCompositePin Pin = PinOf(Source);
+		return Cast<UMaterialExpressionComposite>(Pin.Composite && Pin.bOutput ? Pin.Composite->SubgraphExpression : Source->SubgraphExpression);
+	};
+	const auto To = [this](const UMaterialExpression* Target)
+	{
+		const FCompositePin Pin = PinOf(Target);
+		return Target ? Cast<UMaterialExpressionComposite>(Pin.Composite && !Pin.bOutput ? Pin.Composite->SubgraphExpression : Target->SubgraphExpression) : nullptr;
+	};
+	const auto Holds = [](const UMaterialExpression* Outer, const UMaterialExpression* Inner)
+	{
+		while (Inner && Inner != Outer)
+		{
+			Inner = Inner->SubgraphExpression;
+		}
+		return Inner == Outer;
+	};
+	const auto Through = [this](UMaterialExpressionComposite* Composite, bool bOutput, FExpressionInput& Source, const FString& Name)
+	{
+		MakePinBases(Composite);
+		for (const FCompositeReroute& Pin : (bOutput ? Composite->OutputExpressions : Composite->InputExpressions)->ReroutePins)
+		{
+			if (Pin.Expression && Pin.Expression->Input.Expression == Source.Expression && Pin.Expression->Input.OutputIndex == Source.OutputIndex)
+			{
+				Source.Expression = Pin.Expression;
+				Source.OutputIndex = 0;
+				return;
+			}
+		}
+		FString Unique = Name;
+		const auto IsTaken = [Composite](const FString& Wanted)
+		{
+			const auto Same = [&Wanted](const FCompositeReroute& Pin) { return Pin.Name == FName(*Wanted); };
+			return Composite->InputExpressions->ReroutePins.ContainsByPredicate(Same) || Composite->OutputExpressions->ReroutePins.ContainsByPredicate(Same);
+		};
+		for (int32 Number = 2; IsTaken(Unique); ++Number)
+		{
+			Unique = FString::Printf(TEXT("%s %d"), *Name, Number);
+		}
+		UMaterialExpressionReroute* Reroute = CastChecked<UMaterialExpressionReroute>(AddPin(Composite, bOutput, *Unique));
+		Reroute->Input.Connect(Source.OutputIndex, Source.Expression);
+		Source.Expression = Reroute;
+		Source.OutputIndex = 0;
+		NewPins.Add(FString::Printf(TEXT("#%s.%s%s"), *Id(Composite), bOutput ? TEXT("") : TEXT("Inputs."), *Unique));
+	};
+
+	TArray<UMaterialExpression*> All = { nullptr };
+	All.Append(Shown());
+	for (UMaterialExpression* Expression : All)
+	{
+		for (const FInputPin& Pin : Inputs(Expression))
+		{
+			if (!Pin.Input->Expression || From(Pin.Input->Expression) == To(Pin.Node))
+			{
+				continue;
+			}
+			if (Pin.Node)
+			{
+				Pin.Node->SetFlags(RF_Transactional);
+				Pin.Node->Modify();
+			}
+			FExpressionInput Source = *Pin.Input;
+			while (PinOf(Source.Expression).Composite)
+			{
+				Source = FExpressionInput(CastChecked<UMaterialExpressionReroute>(Source.Expression)->Input);
+			}
+			Pin.Input->Expression = Source.Expression;
+			if (!Source.Expression)
+			{
+				continue;
+			}
+			FString Name = Pin.Name.Replace(TEXT("Outputs."), TEXT("")).Replace(TEXT(","), TEXT(""));
+			UMaterialExpressionComposite* const Target = To(Pin.Node);
+			while (!Holds(From(Source.Expression), Target))
+			{
+				Through(From(Source.Expression), /*bOutput=*/true, Source, Name);
+			}
+			Name = Source.Expression->HasAParameterName() ? Source.Expression->GetParameterName().ToString() : Name;
+			while (From(Source.Expression) != Target)
+			{
+				UMaterialExpressionComposite* Composite = Target;
+				while (Composite->SubgraphExpression != From(Source.Expression))
+				{
+					Composite = CastChecked<UMaterialExpressionComposite>(Composite->SubgraphExpression);
+				}
+				Through(Composite, /*bOutput=*/false, Source, Name);
+			}
+			Pin.Input->Connect(Source.OutputIndex, Source.Expression);
+		}
+	}
 }
 
 bool FClaireonMaterialScript::RunNode(const FClaireonTreeText::FNodeLine& Line, UMaterialExpression*& OutExpression, FString& OutError)
@@ -421,8 +830,15 @@ bool FClaireonMaterialScript::RunNode(const FClaireonTreeText::FNodeLine& Line, 
 	{
 		OutExpression = UMaterialEditingLibrary::CreateMaterialExpressionEx(Material, Function, Class);
 		NewExpressions.Add(OutExpression);
+		ToPlace.Add(OutExpression);
 	}
 	OutExpression->Function = Function;
+	if (UMaterialExpressionComposite* Composite = Cast<UMaterialExpressionComposite>(OutExpression))
+	{
+		// The title is the name from the script
+		Composite->SubgraphName = Line.Name.IsEmpty() ? Composite->SubgraphName : Line.Name;
+		MakePinBases(Composite);
+	}
 	// The text shows what differs from the class, so a new one starts from there
 	if (UMaterialExpressionComponentMask* Mask = Cast<UMaterialExpressionComponentMask>(OutExpression))
 	{
@@ -457,7 +873,8 @@ bool FClaireonMaterialScript::RunNode(const FClaireonTreeText::FNodeLine& Line, 
 				OutError = FString::Printf(TEXT("the name '%s' is taken"), *Name);
 				return false;
 			}
-			Old->Rename(nullptr, GetTransientPackage(), REN_DontCreateRedirectors | REN_NonTransactional);
+			// or a pin of a composite, the text does not show its name
+			Old->Rename(nullptr, Collection().Expressions.Contains(Old) ? Owner : GetTransientPackage(), REN_DontCreateRedirectors | REN_NonTransactional);
 		}
 		OutExpression->Rename(*Full, nullptr, REN_DontCreateRedirectors);
 	}
@@ -480,7 +897,8 @@ bool FClaireonMaterialScript::RunValue(UMaterialExpression* Expression, const FS
 	{
 		return SetAssetValue(Owner, Line, OutError);
 	}
-	if (Expression->IsA<UMaterialExpressionComment>() && Line.StartsWith(TEXT("Nodes")) && Line.Split(TEXT("="), &Link.Input, &Link.Source))
+	UMaterialExpressionComposite* Composite = Cast<UMaterialExpressionComposite>(Expression);
+	if ((Composite || Expression->IsA<UMaterialExpressionComment>()) && Line.StartsWith(TEXT("Nodes")) && Line.Split(TEXT("="), &Link.Input, &Link.Source))
 	{
 		Link.Target = Expression;
 		Link.Source.TrimStartAndEndInline();
@@ -489,6 +907,11 @@ bool FClaireonMaterialScript::RunValue(UMaterialExpression* Expression, const FS
 	}
 	Expression->SetFlags(RF_Transactional);
 	Expression->Modify();
+	if (Composite && Line.Contains(TEXT("=")) && (Line.StartsWith(TEXT("Inputs")) || Line.StartsWith(TEXT("Outputs"))))
+	{
+		SetPins(Composite, Line.StartsWith(TEXT("Outputs")), Line);
+		return true;
+	}
 	UMaterialExpressionMaterialAttributeLayers* Layers = Cast<UMaterialExpressionMaterialAttributeLayers>(Expression);
 	if (Layers && FClaireonMaterialInstanceScript::IsLayerLine(Line))
 	{
@@ -595,7 +1018,7 @@ bool FClaireonMaterialScript::SetAttributes(UMaterialExpression* Expression, con
 	}
 	// Links follow their attribute to its new place
 	TArray<UMaterialExpression*> All = { nullptr };
-	All.Append(Collection().Expressions);
+	All.Append(Shown());
 	for (UMaterialExpression* Other : All)
 	{
 		for (const FInputPin& Pin : Inputs(Other))
@@ -604,10 +1027,10 @@ bool FClaireonMaterialScript::SetAttributes(UMaterialExpression* Expression, con
 			{
 				continue;
 			}
-			if (Other)
+			if (Pin.Node)
 			{
-				Other->SetFlags(RF_Transactional);
-				Other->Modify();
+				Pin.Node->SetFlags(RF_Transactional);
+				Pin.Node->Modify();
 			}
 			const int32 Now = Old.IsValidIndex(Pin.Input->OutputIndex - 1) ? Attributes.Find(Old[Pin.Input->OutputIndex - 1]) : INDEX_NONE;
 			Pin.Input->OutputIndex = Now + 1;
@@ -677,7 +1100,17 @@ bool FClaireonMaterialScript::RunLink(const FLink& Link, FString& OutError)
 			return false;
 		}
 		TArray<FString> Names;
-		for (int32 Index = 0; Index < Source->GetOutputs().Num(); ++Index)
+		TArray<UMaterialExpression*> Reroutes;
+		const UMaterialExpressionComposite* Composite = Cast<UMaterialExpressionComposite>(Source);
+		for (const UMaterialExpressionPinBase* Base : { Composite ? Composite->OutputExpressions.Get() : nullptr, Composite ? Composite->InputExpressions.Get() : nullptr })
+		{
+			for (int32 Index = 0; Base && Index < Base->ReroutePins.Num(); ++Index)
+			{
+				Names.Add((Base == Composite->InputExpressions ? TEXT("Inputs.") : TEXT("")) + PinName(Base, Index));
+				Reroutes.Add(Base->ReroutePins[Index].Expression);
+			}
+		}
+		for (int32 Index = 0; !Composite && Index < Source->GetOutputs().Num(); ++Index)
 		{
 			Names.Add(OutputName(Source, Index));
 		}
@@ -688,6 +1121,16 @@ bool FClaireonMaterialScript::RunLink(const FLink& Link, FString& OutError)
 		{
 			OutError = FString::Printf(TEXT("pin '%s' not found on '#%s'. Outputs: %s"), *Pin, *Name, *FString::Join(Names, TEXT(", ")));
 			return false;
+		}
+		if (Composite)
+		{
+			Source = Reroutes.IsValidIndex(Output) ? Reroutes[Output] : nullptr;
+			Output = 0;
+			if (!Source)
+			{
+				OutError = FString::Printf(TEXT("the composite '#%s' has no output yet, 'Outputs = Result' makes one"), *Name);
+				return false;
+			}
 		}
 	}
 
@@ -727,15 +1170,15 @@ bool FClaireonMaterialScript::RunLink(const FLink& Link, FString& OutError)
 		return Expression->IsA<UMaterialExpressionMaterialFunctionCall>() && Expression->GetOutputs().Num() > 1;
 	};
 	TArray<UMaterialExpression*> Behind = { Source };
-	for (int32 Index = 0; Source && Link.Target && !IsWide(Link.Target) && Index < Behind.Num(); ++Index)
+	for (int32 Index = 0; Source && Link.Target && !IsWide(Pin->Node) && Index < Behind.Num(); ++Index)
 	{
 		if (IsWide(Behind[Index]))
 		{
 			continue;
 		}
-		if (Behind[Index] == Link.Target)
+		if (Behind[Index] == Pin->Node)
 		{
-			OutError = FString::Printf(TEXT("cannot connect: '#%s' already feeds '#%s', that makes a loop"), *Id(Link.Target), *Id(Source));
+			OutError = FString::Printf(TEXT("cannot connect: '#%s' already feeds '#%s', that makes a loop"), *Id(Link.Target), *Id(NodeOf(Source)));
 			return false;
 		}
 		for (const FInputPin& Other : Inputs(Behind[Index]))
@@ -745,6 +1188,11 @@ bool FClaireonMaterialScript::RunLink(const FLink& Link, FString& OutError)
 				Behind.AddUnique(Other.Input->Expression);
 			}
 		}
+	}
+	if (Pin->Node)
+	{
+		Pin->Node->SetFlags(RF_Transactional);
+		Pin->Node->Modify();
 	}
 	if (Source)
 	{
@@ -776,18 +1224,30 @@ bool FClaireonMaterialScript::Remove(const FString& Name, FString& OutError)
 		++Removed;
 		return true;
 	}
+	if (UMaterialExpressionComposite* Composite = Cast<UMaterialExpressionComposite>(Expression))
+	{
+		Expand(Composite);
+	}
+	Discard(Expression);
+	NewExpressions.Remove(Expression);
+	++Removed;
+	return true;
+}
+
+void FClaireonMaterialScript::Discard(UMaterialExpression* Expression)
+{
 	TArray<UMaterialExpression*> All = { nullptr };
-	All.Append(Collection().Expressions);
+	All.Append(Shown());
 	for (UMaterialExpression* Other : All)
 	{
 		for (const FInputPin& Pin : Inputs(Other))
 		{
 			if (Pin.Input->Expression == Expression)
 			{
-				if (Other)
+				if (Pin.Node)
 				{
-					Other->SetFlags(RF_Transactional);
-					Other->Modify();
+					Pin.Node->SetFlags(RF_Transactional);
+					Pin.Node->Modify();
 				}
 				Pin.Input->Expression = nullptr;
 			}
@@ -804,9 +1264,7 @@ bool FClaireonMaterialScript::Remove(const FString& Name, FString& OutError)
 		Material->RemoveExpressionParameter(Expression);
 	}
 	Collection().RemoveExpression(Expression);
-	NewExpressions.Remove(Expression);
-	++Removed;
-	return true;
+	ToPlace.Remove(Expression);
 }
 
 FIntPoint FClaireonMaterialScript::Size(UMaterialExpression* Expression)
@@ -818,7 +1276,8 @@ FIntPoint FClaireonMaterialScript::Size(UMaterialExpression* Expression)
 		++InputPins;
 	}
 	Pins = FMath::Max(Pins, InputPins);
-	return FIntPoint(Expression->IsA<UMaterialExpressionMaterialFunctionCall>() ? 320 : 240, 70 + Pins * 26 + (Expression->bHidePreviewWindow || Expression->bCollapsed ? 0 : 110));
+	const bool bNoPreview = Expression->bHidePreviewWindow || Expression->bCollapsed || Expression->IsA<UMaterialExpressionComposite>() || Expression->IsA<UMaterialExpressionPinBase>();
+	return FIntPoint(Expression->IsA<UMaterialExpressionMaterialFunctionCall>() ? 320 : 240, 70 + Pins * 26 + (bNoPreview ? 0 : 110));
 }
 
 void FClaireonMaterialScript::PlaceNew()
@@ -864,7 +1323,7 @@ void FClaireonMaterialScript::PlaceNew()
 			Group.Key->SizeY = Box.Height() + 60 + Group.Key->FontSize * 2;
 		}
 	};
-	if (NewExpressions.IsEmpty())
+	if (ToPlace.IsEmpty())
 	{
 		return;
 	}
@@ -874,8 +1333,9 @@ void FClaireonMaterialScript::PlaceNew()
 		int32 Pin = 0;
 	};
 	TArray<UMaterialExpression*> All = { nullptr };
-	All.Append(Collection().Expressions);
+	All.Append(Shown());
 	TMap<UMaterialExpression*, TArray<FUser>> Users;
+	TMap<UMaterialExpression*, TArray<UMaterialExpression*>> Sources;
 	for (UMaterialExpression* Expression : All)
 	{
 		const TArray<FInputPin> Pins = Inputs(Expression);
@@ -883,7 +1343,13 @@ void FClaireonMaterialScript::PlaceNew()
 		{
 			if (Pins[Index].Input->Expression)
 			{
-				Users.FindOrAdd(Pins[Index].Input->Expression).Add({ Expression, Index });
+				// Inside of a composite its pins are nodes of their own
+				const FCompositePin Fed = PinOf(Pins[Index].Node);
+				const FCompositePin Feeds = PinOf(Pins[Index].Input->Expression);
+				UMaterialExpression* User = Fed.Composite && Fed.bOutput ? Fed.Composite->OutputExpressions.Get() : Expression;
+				UMaterialExpression* Source = Feeds.Composite && !Feeds.bOutput ? Feeds.Composite->InputExpressions.Get() : NodeOf(Pins[Index].Input->Expression);
+				Users.FindOrAdd(Source).Add({ User, Fed.Composite && Fed.bOutput ? Index - Fed.Composite->InputExpressions->ReroutePins.Num() : Index });
+				Sources.FindOrAdd(User).AddUnique(Source);
 			}
 		}
 	}
@@ -906,12 +1372,12 @@ void FClaireonMaterialScript::PlaceNew()
 				Self(Self, User.Expression);
 			}
 		}
-		if (NewExpressions.Contains(Expression))
+		if (ToPlace.Contains(Expression))
 		{
 			Order.Add(Expression);
 		}
 	};
-	for (UMaterialExpression* Expression : NewExpressions)
+	for (UMaterialExpression* Expression : ToPlace)
 	{
 		Visit(Visit, Expression);
 	}
@@ -924,7 +1390,7 @@ void FClaireonMaterialScript::PlaceNew()
 	TArray<UMaterialExpression*> Placed;
 	for (UMaterialExpression* Expression : Collection().Expressions)
 	{
-		if (Expression && !NewExpressions.Contains(Expression))
+		if (Expression && !ToPlace.Contains(Expression) && !PinOf(Expression).Composite)
 		{
 			Placed.Add(Expression);
 		}
@@ -940,12 +1406,12 @@ void FClaireonMaterialScript::PlaceNew()
 			const FIntPoint Left(Right.X - Size(Expression).X - 80, Right.Y + Fed[Index].Pin * 26);
 			At = Index == 0 ? Left : FIntPoint(FMath::Min(At.X, Left.X), At.Y);
 		}
-		for (const FInputPin& Pin : Fed.IsEmpty() ? Inputs(Expression) : TArray<FInputPin>())
+		for (UMaterialExpression* Feeding : Fed.IsEmpty() ? Sources.FindRef(Expression) : TArray<UMaterialExpression*>())
 		{
 			// Feeds nothing, so it goes right of what feeds it
-			if (Pin.Input->Expression && Placed.Contains(Pin.Input->Expression))
+			if (Placed.Contains(Feeding))
 			{
-				const FIntRect Source = Rect(Pin.Input->Expression);
+				const FIntRect Source = Rect(Feeding);
 				At = FIntPoint(FMath::Max(At.X, Source.Max.X + 80), Source.Min.Y);
 			}
 		}
@@ -955,23 +1421,23 @@ void FClaireonMaterialScript::PlaceNew()
 		// Sources that are too far right make room to the left with all that feeds them
 		TArray<UMaterialExpression*> Behind;
 		int32 Shift = 0;
-		for (const FInputPin& Pin : Fed.IsEmpty() ? TArray<FInputPin>() : Inputs(Expression))
+		for (UMaterialExpression* Feeding : Fed.IsEmpty() ? TArray<UMaterialExpression*>() : Sources.FindRef(Expression))
 		{
-			if (Pin.Input->Expression && Placed.Contains(Pin.Input->Expression))
+			if (Placed.Contains(Feeding))
 			{
-				Behind.AddUnique(Pin.Input->Expression);
-				Shift = FMath::Max(Shift, Rect(Pin.Input->Expression).Max.X + 80 - At.X);
+				Behind.AddUnique(Feeding);
+				Shift = FMath::Max(Shift, Rect(Feeding).Max.X + 80 - At.X);
 			}
 		}
 		for (int32 Index = 0; Shift > 0 && Index < Behind.Num(); ++Index)
 		{
 			Behind[Index]->Modify();
 			Behind[Index]->MaterialExpressionEditorX -= Shift;
-			for (const FInputPin& Pin : Inputs(Behind[Index]))
+			for (UMaterialExpression* Feeding : Sources.FindRef(Behind[Index]))
 			{
-				if (Pin.Input->Expression && Placed.Contains(Pin.Input->Expression))
+				if (Placed.Contains(Feeding))
 				{
-					Behind.AddUnique(Pin.Input->Expression);
+					Behind.AddUnique(Feeding);
 				}
 			}
 		}
@@ -984,7 +1450,7 @@ void FClaireonMaterialScript::PlaceNew()
 			{
 				const FIntRect Taken = Rect(Other);
 				const FIntRect Mine = Rect(Expression);
-				if (Mine.Min.X < Taken.Max.X + 20 && Taken.Min.X < Mine.Max.X + 20 && Mine.Min.Y < Taken.Max.Y + 20 && Taken.Min.Y < Mine.Max.Y + 20)
+				if (Other->SubgraphExpression == Expression->SubgraphExpression && Mine.Min.X < Taken.Max.X + 20 && Taken.Min.X < Mine.Max.X + 20 && Mine.Min.Y < Taken.Max.Y + 20 && Taken.Min.Y < Mine.Max.Y + 20)
 				{
 					Expression->MaterialExpressionEditorY = Taken.Max.Y + 20;
 					bMoved = true;
@@ -1001,6 +1467,10 @@ FString FClaireonMaterialScript::Report() const
 	if (!NewExpressions.IsEmpty())
 	{
 		Out += TEXT("\nnew: ") + FString::JoinBy(NewExpressions, TEXT(", "), [](const UMaterialExpression* Expression) { return Id(Expression); });
+	}
+	if (!NewPins.IsEmpty())
+	{
+		Out += TEXT("\nnew pins: ") + FString::Join(NewPins, TEXT(", "));
 	}
 	if (!NewComments.IsEmpty())
 	{
