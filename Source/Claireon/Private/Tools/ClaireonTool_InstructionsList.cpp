@@ -71,7 +71,7 @@ FString ClaireonTool_InstructionsList::GetPatterns() const
 		"\n"
 		"**See also**\n"
 		"- `instructions_read` to read one topic's text.\n"
-		"- `mcp_reload_content` after editing a doc under Plugins/Claireon/Content/MCP.\n");
+		"- `mcp_reload_content` after editing a doc under Plugins/ClarionExtended/Content/MCP.\n");
 }
 
 TArray<FString> ClaireonTool_InstructionsList::GetSearchKeywords() const
@@ -148,7 +148,7 @@ FToolResult ClaireonTool_InstructionsList::Execute(const TSharedPtr<FJsonObject>
 	if (Topics.Num() == 0)
 	{
 		Result.Warnings.Add(TEXT(
-			"No instruction docs are registered. Check that Plugins/Claireon/Content/MCP/Instructions "
+			"No instruction docs are registered. Check that Plugins/ClarionExtended/Content/MCP/Instructions "
 			"is present and that each file's frontmatter parses, then run mcp_reload_content."));
 	}
 

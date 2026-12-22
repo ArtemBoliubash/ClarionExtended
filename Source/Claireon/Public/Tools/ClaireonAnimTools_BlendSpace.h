@@ -7,9 +7,6 @@
 
 // Asset Lifecycle
 DECLARE_BLENDSPACE_TOOL(ClaireonAnimTool_BlendSpaceCreate);
-DECLARE_BLENDSPACE_TOOL(ClaireonAnimTool_BlendSpaceDuplicate);
-DECLARE_BLENDSPACE_TOOL(ClaireonAnimTool_BlendSpaceDelete);
-
 // Inspection
 DECLARE_BLENDSPACE_TOOL(ClaireonAnimTool_BlendSpaceInspect);
 

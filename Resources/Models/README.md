@@ -4,7 +4,7 @@ ONNX sentence-embedding models and matching vocab files for the hybrid
 semantic tool_search (Phase 2).
 
 All binary files in this directory are tracked via Git LFS (see the
-`Plugins/Claireon/Resources/Models/** lfs` rule in repo-root .gitattributes).
+`Plugins/ClarionExtended/Resources/Models/** lfs` rule in repo-root .gitattributes).
 Add the LFS rule BEFORE committing any model binary.
 
 ## Models vendored in Stage 003

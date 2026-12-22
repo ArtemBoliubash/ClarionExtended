@@ -7,4 +7,3 @@
 
 DECLARE_ANIM_TOOL(ClaireonAnimTool_CreateMontage);
 DECLARE_ANIM_TOOL(ClaireonAnimTool_CreateComposite);
-DECLARE_ANIM_TOOL(ClaireonAnimTool_DuplicateAsset);

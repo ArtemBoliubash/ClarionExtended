@@ -25,7 +25,7 @@ class FClaireonWordPieceTokenizer;
 struct FClaireonEmbedderMeta
 {
 	/**
-	 * Folder under Plugins/Claireon/Resources/Models/ holding model.onnx +
+	 * Folder under Plugins/ClarionExtended/Resources/Models/ holding model.onnx +
 	 * vocab.txt + MODEL_INFO.json + LICENSE.txt (e.g. "bge-small-en-v1.5-int8").
 	 */
 	FString ModelDir;

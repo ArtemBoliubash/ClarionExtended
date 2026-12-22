@@ -166,17 +166,4 @@ namespace ClaireonAudioSchema
 		Properties->SetObjectField(Name, Prop);
 	}
 
-	void AddAnyType(const TSharedPtr<FJsonObject>& Properties, const TCHAR* Name, const TCHAR* Description)
-	{
-		TSharedPtr<FJsonObject> Prop = Cl612Audio_MakeProp(Description);
-		// JSON Schema type-array form. Stating the accepted set is honest;
-		// omitting "type" entirely is indistinguishable from forgetting it.
-		TArray<TSharedPtr<FJsonValue>> Types;
-		for (const TCHAR* T : { TEXT("string"), TEXT("number"), TEXT("boolean"), TEXT("object"), TEXT("array") })
-		{
-			Types.Add(MakeShared<FJsonValueString>(T));
-		}
-		Prop->SetArrayField(TEXT("type"), Types);
-		Properties->SetObjectField(Name, Prop);
-	}
 }

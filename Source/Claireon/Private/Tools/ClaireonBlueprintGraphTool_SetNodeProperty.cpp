@@ -148,9 +148,7 @@ FString ClaireonBlueprintGraphTool_SetNodeProperty::GetFullDescription() const
 	return TEXT(
 		"Sets a UPROPERTY on a K2 node in the current session's graph. Targets node "
 		"fields whose values drive pin layout -- protected fields the Python "
-		"set_editor_property surface refuses to touch and that "
-		"bp_set_property does not reach because that tool writes the "
-		"Blueprint CDO / component templates, not graph nodes. Typical callers: "
+		"set_editor_property surface refuses to touch and that no pin shows. Typical callers: "
 		"K2Node_DynamicCast.TargetType, K2Node_SwitchEnum.Enum, "
 		"K2Node_MakeStruct.StructType, K2Node_BaseAsyncTask.ProxyFactoryClass / "
 		"ProxyFactoryFunctionName. Values pass through "

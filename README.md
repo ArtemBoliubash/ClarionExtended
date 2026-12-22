@@ -138,15 +138,20 @@ Internal names are kept from Claireon: module `Claireon`, Python module `claireo
 
 ### Removed from Claireon
 
-The step by step tools that a text script replaces are gone, so an agent picks from about 425 tools and not from 766, and there is one way to do an edit.
+The step by step tools that a text script replaces are gone, so an agent picks from 404 tools and not from 766, and there is one way to do an edit.
 
 | Removed | Use instead |
 |---|---|
-| `bp_add_node`, `bp_connect_pins`, `bp_set_pin_value`, `bp_add_variable`, `bp_add_function`, `bp_set_cdo_property`, cursor tools, `bp_apply_spec` | `bp_apply_delta` |
+| `bp_add_node`, `bp_connect_pins`, `bp_set_pin_value`, `bp_add_variable`, `bp_add_function`, `bp_set_property`, `bp_set_cdo_property`, `bp_append_cdo_array_instanced`, `bp_set_gameplay_tags`, `bp_suggest_node`, cursor tools | `bp_apply_delta` |
 | Open / close / add / remove / set tools of Behavior Trees, State Trees, Level Sequences, Niagara, PCG, MetaSounds, EQS queries, Sound Cues, materials and material instances | `*_get_text` and `*_apply_delta` of the asset, `asset_create` for a new one |
 | Node, state, transition and variable tools of Anim Blueprints | `animbp_get_text`, `animbp_apply_delta` |
 | Widget, animation, binding and view model tools of Widget Blueprints | `widgetbp_get_text`, `widgetbp_apply_delta` |
 | Row tools of Data Tables, all tools of Blackboards, Input Actions, Input Mapping Contexts, Sound Classes, Sound Mixes, attenuation and concurrency, `audio_inspect` | `uobject_get_text`, `uobject_apply_script`, `asset_create` for a new one |
+| The create tools of Data Assets, curves, PCG, MetaSounds, Choosers, Proxy Tables and Camera Assets | `asset_create` |
+| The duplicate tools of all kinds but `bp_duplicate`, `blend_space_delete` | `unreal.EditorAssetLibrary` |
+| `audio_set_audio_property` | `level_set_actor_property` |
+| `widgetbp_export_widgets`, `widgetbp_import_widgets` | `widgetbp_get_text`, its text can be pasted |
+| Instructions about branches, pull requests and proposals | not about Unreal |
 | The chat window in the editor and the feedback tab of the panel | any MCP client; the activity log and the emergency stop (Ctrl+. in the panel) stay |
 | Every `*_apply_spec` tool and the `spec_json` mode of `bp_diff` | the text scripts |
 | `nodes` / `connections` / `disconnect` JSON arrays of the edit tools | their `script` |
@@ -239,7 +244,7 @@ del D16401A3
 - **Async nodes** (`AsyncLoadPrimaryAsset`, `ListenForGameplayMessages` and others) are created by name, with their dedicated node class where the engine has one.
 - Replacing an expression or cutting a link removes the pure nodes nothing reads any more.
 - An error has a stable code and names the script line: `[unknown-pin] script line 12: ...`. The valid pins are listed.
-- `default Health = 50` and `default Mesh.CastShadow = false` set values of the class and its components.
+- `default Health = 50` and `default Mesh.CastShadow = false` set values of the class and its components, `default Tags += Enemy` adds an array element. A component of the parent Blueprint gets the value in this Blueprint only.
 - `asset /Game/BP_A /Game/BP_B [graph=Name]` lines edit several Blueprints in one call. Every asset is checked first, so a mistake in one leaves all as they were.
 - `save=True` compiles and saves. A read-only file is checked out from source control first; if another user holds it, the reply says who.
 - `revision` (from `bp_get_graph` or the last edit) makes the edit fail with `[stale-graph]` if the graph changed in between.

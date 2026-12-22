@@ -2,13 +2,14 @@
 // SPDX-License-Identifier: MIT
 
 #include "Tools/ClaireonTool_ApplyBlueprintDelta.h"
+#include "Tools/ClaireonPropertyResolver.h"
+#include "Tools/ClaireonPropertyText.h"
 #include "Tools/ClaireonAnimNodeText.h"
 #include "AnimGraphNode_Base.h"
 #include "Tools/ClaireonBlueprintGraphEditToolBase.h"
 #include "Tools/ClaireonAnimEditToolBase.h" // FToolSchemaBuilder
 #include "ClaireonBlueprintNodeFactory.h"
 #include "Tools/ClaireonBlueprintGraphTool_AddFunction.h"
-#include "Tools/ClaireonTool_SetBlueprintCDOProperty.h"
 #include "Tools/ClaireonGraphExpression.h"
 #include "Tools/ClaireonScriptBlocks.h"
 #include "Tools/ClaireonTool_GetBlueprintGraph.h"
@@ -302,7 +303,7 @@ TSharedPtr<FJsonObject> ClaireonTool_ApplyBlueprintDelta::GetInputSchema() const
 		"        PrintString(\"dead\")\n"
 		"cut node.pin [other_node]   del node1 node2\n"
 		"var Health float default_value=100   delvar Old1 Old2   (before the nodes, removals last)\n"
-		"default Health = 50   default Mesh.CastShadow = false   (value of the class or one of its components)\n"
+		"default Health = 50   default Mesh.CastShadow = false   default Tags += Enemy   (value of the class or one of its components, inherited ones too)\n"
 		"asset /Game/A /Game/B [graph=Name]   (the lines below edit these Blueprints, up to the next asset line. All are checked before the first is changed)\n"
 		"func Heal in=Amount:float out=Ok:bool is_pure=true   (made first, graph_name may name it to fill it in the same call)\n"
 		"comment \"Text\" node1 node2   (box around the nodes after layout)\n"
@@ -1539,19 +1540,40 @@ FToolResult ClaireonTool_ApplyBlueprintDelta::ApplyOne(const TSharedPtr<FJsonObj
 	int32 DefaultsSet = 0;
 	if (Ops->TryGetArrayField(TEXT("class_defaults"), DefaultArray))
 	{
-		ClaireonTool_SetBlueprintCDOProperty Setter;
 		for (const TSharedPtr<FJsonValue>& Value : *DefaultArray)
 		{
 			const TSharedPtr<FJsonObject> Entry = Value->AsObject();
-			const TSharedRef<FJsonObject> SetArguments = MakeShared<FJsonObject>();
-			SetArguments->SetStringField(TEXT("asset_path"), Blueprint->GetPathName());
-			SetArguments->SetStringField(TEXT("property_name"), Entry->GetStringField(TEXT("property")));
-			SetArguments->SetStringField(TEXT("value"), Entry->GetStringField(TEXT("value")));
-			const FToolResult Set = Setter.Execute(SetArguments);
-			if (Set.bIsError)
+			const FString Line = Entry->GetStringField(TEXT("line"));
+			FString Component;
+			FString Rest;
+			ClaireonBlueprintHelpers::FResolvedComponentTemplate Template;
+			ClaireonPropertyResolver::FResolvedProperty Resolved;
+			FString Failure;
+			// A component of a parent Blueprint gets its values in this Blueprint, as in the details panel
+			if (Line.Split(TEXT("."), &Component, &Rest) && ClaireonBlueprintHelpers::ResolveComponentTemplate(Blueprint, FName(*Component), /*bForWrite=*/true, Template, Failure))
+			{
+				Resolved.TargetObject = Template.Template;
+			}
+			else
+			{
+				Failure.Reset();
+				const FString Path = Entry->GetStringField(TEXT("property"));
+				if (ClaireonPropertyResolver::ResolvePropertyOnBlueprintCDO(Blueprint, Path, Resolved, Failure))
+				{
+					Rest = Resolved.RemainingPath + Line.Mid(Path.Len());
+				}
+			}
+			if (Resolved.TargetObject)
+			{
+				// Without the flag Modify keeps nothing for the undo of a class default object
+				Resolved.TargetObject->SetFlags(RF_Transactional);
+				Resolved.TargetObject->Modify();
+				FClaireonPropertyText::Apply(Resolved.TargetObject, Rest, Failure);
+			}
+			if (!Failure.IsEmpty())
 			{
 				return CancelAndError(FString::Printf(TEXT("script line %d: property '%s': %s"), static_cast<int32>(Entry->GetNumberField(TEXT("script_line"))),
-					*Entry->GetStringField(TEXT("property")), *Set.ErrorMessage));
+					*Entry->GetStringField(TEXT("property")), *Failure));
 			}
 			++DefaultsSet;
 		}
@@ -2079,8 +2101,8 @@ bool ClaireonTool_ApplyBlueprintDelta::ParseScript(const FString& Script, const 
 				return false;
 			}
 			TSharedPtr<FJsonObject> Entry = MakeShared<FJsonObject>();
-			Entry->SetStringField(TEXT("property"), Line.Mid(8, Assign - 8).TrimStartAndEnd());
-			Entry->SetStringField(TEXT("value"), Unquote(Line.Mid(Assign + 1).TrimStartAndEnd()));
+			Entry->SetStringField(TEXT("property"), Line.Mid(8, Assign - (Line[Assign - 1] == TEXT('+') ? 9 : 8)).TrimStartAndEnd());
+			Entry->SetStringField(TEXT("line"), Line.Mid(8).TrimStart());
 			Entry->SetNumberField(TEXT("script_line"), LineIdx + 1);
 			ClassDefaults.Add(MakeShared<FJsonValueObject>(Entry));
 			continue;

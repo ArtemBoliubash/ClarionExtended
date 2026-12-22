@@ -9,7 +9,7 @@
  * Shared compile-time constants for the Claireon always-on proxy.
  *
  * SOURCE-OF-TRUTH for values duplicated into the Python proxy
- * (Plugins/Claireon/Content/Python/claireon_proxy.py). The Python side
+ * (Plugins/ClarionExtended/Content/Python/claireon_proxy.py). The Python side
  * carries a sentinel comment (PROXY_REG_PORT_SOURCE_OF_TRUTH) referencing
  * this header; a pre-commit/CI check parses both files and asserts equality.
  * Any change to a value here MUST be reflected in claireon_proxy.py, and the

@@ -87,7 +87,7 @@ struct FHeartbeatResult
  * Editor-side client for the always-on Claireon proxy.
  *
  * The proxy itself is a long-running Python process
- * (Plugins/Claireon/Content/Python/claireon_proxy.py) that outlives the
+ * (Plugins/ClarionExtended/Content/Python/claireon_proxy.py) that outlives the
  * editor. This class is responsible for:
  *   - Spawning the proxy if no live instance is registered for this worktree.
  *     Uses FPlatformProcess::CreateProc with bLaunchDetached=true so the
@@ -349,7 +349,7 @@ private:
 	 * `<ProjectSaved>/Claireon/runtime/`. Copies the source script there if
 	 * the runtime copy is missing or its bytes differ from the source.
 	 *
-	 * Spawning python.exe with the script in `Plugins/Claireon/Content/Python/`
+	 * Spawning python.exe with the script in `Plugins/ClarionExtended/Content/Python/`
 	 * lets antivirus hold a scan handle on a git-tracked file, which then
 	 * blocks `git pull` from updating it. The runtime copy lives under Saved/
 	 * (gitignored), so AV's handle never collides with git updates.

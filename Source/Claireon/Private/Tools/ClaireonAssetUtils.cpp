@@ -29,12 +29,9 @@
 namespace ClaireonAssetUtils
 {
 
-// Map of CDO -> Blueprint for save routing
-static TMap<TWeakObjectPtr<UObject>, TWeakObjectPtr<UBlueprint>> GCDOToBlueprintMap;
-
 // Resolve the on-disk filename a package should be saved to. For packages that already exist on
 // disk, DoesPackageExist returns their current filename. For freshly created in-memory packages
-// (e.g. data_asset_create, or a level authored in a demo) there is no disk file yet, so
+// (asset_create, a new level) there is no disk file yet, so
 // DoesPackageExist is false even though the package is perfectly saveable -- fall back to
 // synthesizing the target filename from the mounted long package name, at the extension the
 // package's own ContainsMap() calls for. Fails when the package name is under no mounted content
@@ -176,35 +173,6 @@ bool SaveAsset(UObject* Asset, FString& OutError)
 	{
 		OutError = TEXT("Save blocked: editor state may be corrupted after a previous crash. Restart the editor.");
 		return false;
-	}
-
-	// Check if this is a Blueprint CDO
-	TWeakObjectPtr<UBlueprint>* BlueprintPtr = GCDOToBlueprintMap.Find(Asset);
-	if (BlueprintPtr && BlueprintPtr->IsValid())
-	{
-		UBlueprint* Blueprint = BlueprintPtr->Get();
-		Blueprint->Modify();
-		Asset->Modify();
-		FBlueprintEditorUtils::MarkBlueprintAsModified(Blueprint);
-
-		UPackage* Package = Blueprint->GetOutermost();
-		FString PackageFileName;
-		if (!ResolvePackageSaveFilename(Package, PackageFileName, OutError) || !MakeWritable(PackageFileName, OutError))
-		{
-			return false;
-		}
-
-		FSavePackageArgs SaveArgs;
-		SaveArgs.TopLevelFlags = RF_Public | RF_Standalone;
-		// Return I/O failures to the caller so its mutation result survives save failure.
-		SaveArgs.SaveFlags |= SAVE_NoError;
-		FSavePackageResultStruct Result = UPackage::Save(Package, Blueprint, *PackageFileName, SaveArgs);
-		if (Result.Result != ESavePackageResult::Success)
-		{
-			OutError = FString::Printf(TEXT("Failed to save Blueprint package '%s'"), *Package->GetName());
-			return false;
-		}
-		return true;
 	}
 
 	// Native UObject save

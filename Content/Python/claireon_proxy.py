@@ -25,7 +25,7 @@ document supersedes the operational decisions above when implemented.
 
 PROXY_REG_PORT_SOURCE_OF_TRUTH: ClaireonProxyConstants.h
 The PROXY_REG_PORT constant below MUST match the C++ header
-Plugins/Claireon/Source/Claireon/Public/ClaireonProxyConstants.h.
+Plugins/ClarionExtended/Source/Claireon/Public/ClaireonProxyConstants.h.
 A CI test parses both files and asserts equality.
 """
 
@@ -2257,7 +2257,7 @@ def _plugin_mcp_content_dir(worktree_root: Optional[str]) -> Optional[str]:
     """Resolve the plugin's Content/MCP directory for a worktree.
 
     Candidates, most specific first:
-      1. <worktree>/Plugins/Claireon/Content/MCP  (consumer-project layout)
+      1. <worktree>/Plugins/ClarionExtended/Content/MCP  (consumer-project layout)
       2. <worktree>/Content/MCP                   (plugin-at-repo-root layout)
       3. <this file's own plugin copy>/Content/MCP (last resort, so the
          proxy can serve prompts even before any worktree is bound)
@@ -2265,7 +2265,7 @@ def _plugin_mcp_content_dir(worktree_root: Optional[str]) -> Optional[str]:
     candidates = []
     if worktree_root:
         candidates.append(os.path.join(
-            worktree_root, "Plugins", "Claireon", "Content", "MCP"))
+            worktree_root, "Plugins", "ClarionExtended", "Content", "MCP"))
         candidates.append(os.path.join(worktree_root, "Content", "MCP"))
     candidates.append(os.path.normpath(os.path.join(
         os.path.dirname(os.path.abspath(__file__)), os.pardir, "MCP")))

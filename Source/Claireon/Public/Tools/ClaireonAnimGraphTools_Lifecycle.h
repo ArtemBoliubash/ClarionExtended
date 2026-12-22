@@ -29,13 +29,3 @@ public:
 	FToolResult Execute(const TSharedPtr<FJsonObject>& Arguments) override;
 };
 
-class CLAIREON_API ClaireonAnimGraphTool_Duplicate : public IClaireonTool
-{
-public:
-	FString GetOperation() const override;
-	FString GetDescription() const override;
-	FString GetCategory() const override { return TEXT("animbp"); }
-	bool RequiresNoPIE() const override { return true; }
-	TSharedPtr<FJsonObject> GetInputSchema() const override;
-	FToolResult Execute(const TSharedPtr<FJsonObject>& Arguments) override;
-};

@@ -67,7 +67,11 @@
 #include "Channels/MovieSceneDoubleChannel.h"
 #include "Components/StateTreeComponentSchema.h"
 #include "Algo/Count.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/InheritableComponentHandler.h"
 #include "Engine/PointLight.h"
+#include "Engine/SCS_Node.h"
+#include "Engine/SimpleConstructionScript.h"
 #include "Engine/TimelineTemplate.h"
 #include "LevelSequence.h"
 #include "MetasoundDocumentInterface.h"
@@ -970,6 +974,54 @@ bool FClarionRevisionTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("An old revision is refused: ") + Stale.ErrorMessage, Stale.bIsError && Stale.ErrorMessage.StartsWith(TEXT("[stale-graph]")));
 	const IClaireonTool::FToolResult Fresh = Edit(TEXT("d = Delay"), ClaireonBlueprintHelpers::GraphRevision(EventGraph()));
 	TestFalse(TEXT("The current one is accepted: ") + Fresh.ErrorMessage, Fresh.bIsError);
+	return true;
+}
+
+IMPLEMENT_CUSTOM_SIMPLE_AUTOMATION_TEST(FClarionDefaultsTest, FClarionExtendedTestBase, "ClarionExtended.Script.Defaults",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FClarionDefaultsTest::RunTest(const FString& Parameters)
+{
+	const FString ChildPath = TEXT("/Game/__MCPTests/Auto/BP_DefaultsChild");
+	const auto CleanupChild = [&]
+	{
+		const TGuardValue<FString> Path(AssetPath, ChildPath);
+		Cleanup();
+	};
+	CleanupChild();
+	ON_SCOPE_EXIT { CleanupChild(); Cleanup(); };
+	if (!MakeBlueprint())
+	{
+		return false;
+	}
+	const TSharedRef<FJsonObject> ComponentArgs = MakeShared<FJsonObject>();
+	ComponentArgs->SetStringField(TEXT("asset_path"), AssetPath);
+	ComponentArgs->SetStringField(TEXT("component_class"), TEXT("StaticMeshComponent"));
+	ComponentArgs->SetStringField(TEXT("component_name"), TEXT("Mesh"));
+	const IClaireonTool::FToolResult Added = Call(TEXT("bp_add_component"), ComponentArgs);
+	TestFalse(TEXT("bp_add_component: ") + Added.ErrorMessage, Added.bIsError);
+	if (!ApplyOk(TEXT("default Tags += First\ndefault Tags[1] = Second\ndefault Tags += \"Third\"\ndefault Mesh.BodyInstance.MassScale = 2\ndefault Mesh.ComponentTags += Own")))
+	{
+		return false;
+	}
+	FKismetEditorUtilities::CompileBlueprint(Blueprint);
+	const TArray<FName> Tags = Blueprint->GeneratedClass->GetDefaultObject<AActor>()->Tags;
+	TestTrue(TEXT("Elements are added to an array"), Tags == TArray<FName>({ TEXT("First"), TEXT("Second"), TEXT("Third") }));
+	const UStaticMeshComponent* Template = Cast<UStaticMeshComponent>(Blueprint->SimpleConstructionScript->FindSCSNode(TEXT("Mesh"))->ComponentTemplate);
+	TestEqual(TEXT("Member of a struct of a component"), Template->BodyInstance.MassScale, 2.f);
+
+	UBlueprint* Child = FKismetEditorUtilities::CreateBlueprint(Blueprint->GeneratedClass, CreatePackage(*ChildPath), TEXT("BP_DefaultsChild"), BPTYPE_Normal, UBlueprint::StaticClass(), UBlueprintGeneratedClass::StaticClass());
+	bool bSet = false;
+	{
+		const TGuardValue<FString> Path(AssetPath, ChildPath);
+		bSet = ApplyOk(TEXT("default Mesh.CastShadow = false\ndefault Mesh.ComponentTags += Child"));
+	}
+	const UInheritableComponentHandler* Handler = Child->GetInheritableComponentHandler(/*bCreateIfNecessary=*/false);
+	const UStaticMeshComponent* Override = Handler ? Cast<UStaticMeshComponent>(Handler->GetOverridenComponentTemplate(FComponentKey(Blueprint->SimpleConstructionScript->FindSCSNode(TEXT("Mesh"))))) : nullptr;
+	if (bSet && TestNotNull(TEXT("The child has its own values of an inherited component"), Override))
+	{
+		TestTrue(TEXT("Values of the child"), !Override->CastShadow && Override->ComponentTags.Num() == 2);
+		TestTrue(TEXT("The parent keeps its values"), Template->CastShadow && Template->ComponentTags.Num() == 1);
+	}
 	return true;
 }
 
@@ -2252,11 +2304,15 @@ bool FClarionMetaSoundScriptTest::RunTest(const FString& Parameters)
 
 	for (const FString& Each : { Path, PresetPath })
 	{
-		const IClaireonTool::FToolResult Created = Tool(TEXT("metasound_create"), Each);
+		const TSharedRef<FJsonObject> Args = MakeShared<FJsonObject>();
+		Args->SetStringField(TEXT("asset_path"), Each);
+		Args->SetStringField(TEXT("asset_class"), TEXT("MetaSoundSource"));
+		const IClaireonTool::FToolResult Created = Call(TEXT("asset_create"), Args);
 		if (!TestFalse(TEXT("Create: ") + Created.ErrorMessage, Created.bIsError))
 		{
 			return false;
 		}
+
 	}
 	const FString Empty = Read(Path);
 	const FString Script = TEXT("Inputs.Gain:Float = 0.5\nInputs.Loop Sound:Bool constructor = true\nVariables.Last:Float = 2\n")

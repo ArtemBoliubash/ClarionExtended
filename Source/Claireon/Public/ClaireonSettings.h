@@ -142,7 +142,7 @@ public:
     UPROPERTY(Config, EditAnywhere, Category="Claude Code Launch",
         meta=(DisplayName="Initial Prompt"))
     FString LaunchInitialPrompt = TEXT(
-        "Read Plugins/Claireon/Content/Instructions/ConnectClaireon.md and follow its instructions.");
+        "Read Plugins/ClarionExtended/Content/Instructions/ConnectClaireon.md and follow its instructions.");
 
     /** When true, the launch button passes --dangerously-skip-permissions to Claude Code,
      *  auto-approving every tool call for the entire session. Convenient for engineer

@@ -18,7 +18,7 @@ class FJsonObject;
 
 /**
  * Shared helpers used by the decomposed Claireon audio tools
- * (place_ambient_sound / place_audio_volume / attach_audio_component / set_audio_property).
+ * (place_ambient_sound / place_audio_volume / attach_audio_component).
  *
  * The dispatcher in ClaireonTool_AudioApply has been split into per-op tools per the
  * "one Claireon tool does one verb" invariant; these helpers preserve the common
@@ -58,11 +58,4 @@ namespace ClaireonAudioSchema
 	void AddBoolean(const TSharedPtr<FJsonObject>& Properties, const TCHAR* Name, const TCHAR* Description);
 	void AddObject(const TSharedPtr<FJsonObject>& Properties, const TCHAR* Name, const TCHAR* Description);
 
-	/**
-	 * A parameter that genuinely accepts several JSON types (a property value
-	 * whose type follows the target property). Declares "type" as the JSON
-	 * Schema type-array form rather than omitting it -- an omitted type reads
-	 * as an authoring mistake and cannot be told apart from one.
-	 */
-	void AddAnyType(const TSharedPtr<FJsonObject>& Properties, const TCHAR* Name, const TCHAR* Description);
 }

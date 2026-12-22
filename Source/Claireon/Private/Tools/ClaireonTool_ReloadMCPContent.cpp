@@ -20,7 +20,7 @@ FString ClaireonTool_ReloadMCPContent::GetPatterns() const
 {
 	return TEXT(
 		"**Patterns**\n"
-		"- Call after editing any file under Plugins/Claireon/Content/MCP, then re-read the\n"
+		"- Call after editing any file under Plugins/ClarionExtended/Content/MCP, then re-read the\n"
 		"  resource to confirm the new text.\n"
 		"\n"
 		"**Common pitfalls**\n"

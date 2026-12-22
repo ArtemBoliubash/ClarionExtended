@@ -99,8 +99,6 @@
 #include "Tools/ClaireonBlueprintGraphTool_ListGraphs.h"
 #include "Tools/ClaireonBlueprintGraphTool_PruneReroutes.h"
 #include "Tools/ClaireonBlueprintGraphTool_ReconstructNode.h"
-#include "Tools/ClaireonBlueprintGraphTool_SetGameplayTags.h"
-#include "Tools/ClaireonBlueprintGraphTool_SuggestNode.h"
 #include "Tools/ClaireonBlueprintGraphTool_SetNodeProperty.h"
 #include "Tools/ClaireonBlueprintGraphTool_AddPin.h"
 #include "Tools/ClaireonBlueprintGraphTool_RemovePin.h"
@@ -111,7 +109,6 @@
 #include "Tools/ClaireonBlueprintGraphTool_SetFunctionProperties.h"
 #include "Tools/ClaireonBlueprintGraphTool_SetVariableProperties.h"
 #include "Tools/ClaireonBlueprintGraphTool_AddComponent.h"
-#include "Tools/ClaireonBlueprintGraphTool_SetProperty.h"
 #include "Tools/ClaireonBlueprintGraphTool_RemoveComponent.h"
 #include "Tools/ClaireonBlueprintGraphTool_ReparentComponent.h"
 #include "Tools/ClaireonBlueprintGraphTool_RenameComponent.h"
@@ -219,8 +216,6 @@
 #include "Tools/ClaireonTool_SetSplinePoints.h"
 
 // Blueprint CDO tools
-#include "Tools/ClaireonTool_SetBlueprintCDOProperty.h"
-#include "Tools/ClaireonTool_AppendBlueprintCDOArrayInstanced.h"
 #include "Tools/ClaireonTool_SetBlueprintMetadata.h"
 
 // Meta tools
@@ -234,8 +229,6 @@
 #include "Tools/ClaireonWidgetBPTool_Close.h"
 #include "Tools/ClaireonWidgetBPTool_ReplaceWidget.h"
 #include "Tools/ClaireonWidgetBPTool_RenameWidget.h"
-#include "Tools/ClaireonWidgetBPTool_ImportWidgets.h"
-#include "Tools/ClaireonWidgetBPTool_ExportWidgets.h"
 #include "Tools/ClaireonWidgetBPTool_ListWidgetClasses.h"
 // Widget Blueprint animation extras
 #include "Tools/ClaireonWidgetBPTool_DuplicateAnimation.h"
@@ -260,15 +253,11 @@
 #include "Tools/ClaireonAudioTool_PlaceAmbientSound.h"
 #include "Tools/ClaireonAudioTool_PlaceAudioVolume.h"
 #include "Tools/ClaireonAudioTool_AttachAudioComponent.h"
-#include "Tools/ClaireonAudioTool_SetAudioProperty.h"
 
 #include "Tools/ClaireonMetaSoundTool_ApplyDelta.h"
-#include "Tools/ClaireonMetaSoundTool_Create.h"
 #include "Tools/ClaireonMetaSoundTool_GetText.h"
 #include "Tools/ClaireonMetaSoundTool_ListAvailableInterfaces.h"
 #if WITH_GAMEPLAY_CAMERAS
-#include "Tools/ClaireonCameraAssetTool_Create.h"
-#include "Tools/ClaireonCameraAssetTool_Duplicate.h"
 #include "Tools/ClaireonCameraAssetTool_Save.h"
 #include "Tools/ClaireonCameraAssetTool_Compile.h"
 #include "Tools/ClaireonCameraAssetTool_ListRigs.h"
@@ -281,10 +270,8 @@
 #include "Tools/ClaireonCameraAssetTool_GetNodeProperty.h"
 #include "Tools/ClaireonCameraAssetTool_SetNodeProperty.h"
 #endif // WITH_GAMEPLAY_CAMERAS
-#include "Tools/ClaireonDataAssetTool_Create.h"
 #include "Tools/ClaireonTool_AssetExists.h"
 #include "Tools/ClaireonDeveloperSettingsTool_Get.h"
-#include "Tools/ClaireonCurveTool_Create.h"
 #include "Tools/ClaireonCurveTool_AddKey.h"
 #include "Tools/ClaireonCurveTool_SetKeys.h"
 #include "Tools/ClaireonCurveTool_ClearKeys.h"
@@ -345,7 +332,6 @@
 #include "Tools/ClaireonPCGGraphTool_Refresh.h"
 #include "Tools/ClaireonPCGGraphTool_Generate.h"
 #include "Tools/ClaireonPCGGraphTool_InspectData.h"
-#include "Tools/ClaireonPCGGraphTool_Create.h"
 
 // Landscape and foliage MCP tools
 #include "Tools/ClaireonTool_LandscapeInspect.h"
@@ -401,7 +387,6 @@
 
 // Chooser / Proxy Table MCP tools
 #include "Tools/ClaireonTool_ChooserInspect.h"
-#include "Tools/ClaireonChooserTools_Lifecycle.h"
 // Decomposed chooser edit tools
 #include "Tools/ClaireonChooserTool_SetResultType.h"
 #include "Tools/ClaireonChooserTool_SetOutputClass.h"
@@ -422,7 +407,6 @@
 #include "Tools/ClaireonTool_ChooserRowDescend.h"
 #include "Tools/ClaireonTool_ChooserFindRows.h"
 #include "Tools/ClaireonTool_ChooserTraverse.h"
-#include "Tools/ClaireonProxyTools_Lifecycle.h"
 // Decomposed proxyasset edit tools
 #include "Tools/ClaireonProxyAssetTool_SetType.h"
 #include "Tools/ClaireonProxyAssetTool_SetResultType.h"
@@ -1053,8 +1037,6 @@ TArray<TSharedPtr<IClaireonTool>> FClaireonBuiltinToolProvider::GetTools() const
 	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_ListGraphs>());
 	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_PruneReroutes>());
 	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_ReconstructNode>());
-	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_SetGameplayTags>());
-	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_SuggestNode>());
 	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_SetNodeProperty>());
 	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_AddPin>());
 	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_RemovePin>());
@@ -1065,7 +1047,6 @@ TArray<TSharedPtr<IClaireonTool>> FClaireonBuiltinToolProvider::GetTools() const
 	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_SetFunctionProperties>());
 	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_SetVariableProperties>());
 	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_AddComponent>());
-	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_SetProperty>());
 	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_RemoveComponent>());
 	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_ReparentComponent>());
 	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_RenameComponent>());
@@ -1154,7 +1135,6 @@ TArray<TSharedPtr<IClaireonTool>> FClaireonBuiltinToolProvider::GetTools() const
 	Tools.Add(MakeShared<ClaireonAnimTool_Save>());
 	Tools.Add(MakeShared<ClaireonAnimTool_CreateMontage>());
 	Tools.Add(MakeShared<ClaireonAnimTool_CreateComposite>());
-	Tools.Add(MakeShared<ClaireonAnimTool_DuplicateAsset>());
 	Tools.Add(MakeShared<ClaireonAnimTool_AddNotify>());
 	Tools.Add(MakeShared<ClaireonAnimTool_RemoveNotify>());
 	Tools.Add(MakeShared<ClaireonAnimTool_MoveNotify>());
@@ -1196,8 +1176,6 @@ TArray<TSharedPtr<IClaireonTool>> FClaireonBuiltinToolProvider::GetTools() const
 	Tools.Add(MakeShared<ClaireonAnimTool_SetProperty>());
 	// Blend Space / Aim Offset tools
 	Tools.Add(MakeShared<ClaireonAnimTool_BlendSpaceCreate>());
-	Tools.Add(MakeShared<ClaireonAnimTool_BlendSpaceDuplicate>());
-	Tools.Add(MakeShared<ClaireonAnimTool_BlendSpaceDelete>());
 	Tools.Add(MakeShared<ClaireonAnimTool_BlendSpaceInspect>());
 	Tools.Add(MakeShared<ClaireonAnimTool_BlendSpaceAddSample>());
 	Tools.Add(MakeShared<ClaireonAnimTool_BlendSpaceRemoveSample>());
@@ -1287,8 +1265,6 @@ TArray<TSharedPtr<IClaireonTool>> FClaireonBuiltinToolProvider::GetTools() const
 	Tools.Add(MakeShared<ClaireonWidgetBPTool_Close>());
 	Tools.Add(MakeShared<ClaireonWidgetBPTool_ReplaceWidget>());
 	Tools.Add(MakeShared<ClaireonWidgetBPTool_RenameWidget>());
-	Tools.Add(MakeShared<ClaireonWidgetBPTool_ImportWidgets>());
-	Tools.Add(MakeShared<ClaireonWidgetBPTool_ExportWidgets>());
 	Tools.Add(MakeShared<ClaireonWidgetBPTool_ListWidgetClasses>());
 
 	// Widget Blueprint animation extras (stubbed pending dispatch backlog)
@@ -1312,17 +1288,13 @@ TArray<TSharedPtr<IClaireonTool>> FClaireonBuiltinToolProvider::GetTools() const
 	Tools.Add(MakeShared<FClaireonAudioTool_PlaceAmbientSound>());
 	Tools.Add(MakeShared<FClaireonAudioTool_PlaceAudioVolume>());
 	Tools.Add(MakeShared<FClaireonAudioTool_AttachAudioComponent>());
-	Tools.Add(MakeShared<FClaireonAudioTool_SetAudioProperty>());
 
 	// Sound assets
-	Tools.Add(MakeShared<FClaireonMetaSoundTool_Create>());
 	Tools.Add(MakeShared<ClaireonMetaSoundTool_GetText>());
 	Tools.Add(MakeShared<ClaireonMetaSoundTool_ApplyDelta>());
 	// Stateless discoverability + session-recovery tools
 	Tools.Add(MakeShared<FClaireonMetaSoundTool_ListAvailableInterfaces>());
 #if WITH_GAMEPLAY_CAMERAS
-	Tools.Add(MakeShared<FClaireonCameraAssetTool_Create>());
-	Tools.Add(MakeShared<FClaireonCameraAssetTool_Duplicate>());
 	Tools.Add(MakeShared<FClaireonCameraAssetTool_Save>());
 	Tools.Add(MakeShared<FClaireonCameraAssetTool_Compile>());
 	Tools.Add(MakeShared<FClaireonCameraAssetTool_ListRigs>());
@@ -1335,11 +1307,9 @@ TArray<TSharedPtr<IClaireonTool>> FClaireonBuiltinToolProvider::GetTools() const
 	Tools.Add(MakeShared<FClaireonCameraAssetTool_GetNodeProperty>());
 	Tools.Add(MakeShared<FClaireonCameraAssetTool_SetNodeProperty>());
 #endif // WITH_GAMEPLAY_CAMERAS
-	Tools.Add(MakeShared<FClaireonDataAssetTool_Create>());
 	Tools.Add(MakeShared<ClaireonTool_AssetExists>());
 	Tools.Add(MakeShared<FClaireonDeveloperSettingsTool_Get>());
 
-	Tools.Add(MakeShared<FClaireonCurveTool_Create>());
 	Tools.Add(MakeShared<FClaireonCurveTool_AddKey>());
 	Tools.Add(MakeShared<FClaireonCurveTool_SetKeys>());
 	Tools.Add(MakeShared<FClaireonCurveTool_ClearKeys>());
@@ -1347,7 +1317,6 @@ TArray<TSharedPtr<IClaireonTool>> FClaireonBuiltinToolProvider::GetTools() const
 	// PCG Graph editing (decomposed -- one tool per operation)
 	Tools.Add(MakeShared<ClaireonPCGGraphTool_ListNodeTypes>());
 	Tools.Add(MakeShared<ClaireonPCGGraphTool_Refresh>());
-	Tools.Add(MakeShared<ClaireonPCGGraphTool_Create>());
 	Tools.Add(MakeShared<ClaireonPCGGraphTool_Generate>());
 	Tools.Add(MakeShared<ClaireonPCGGraphTool_InspectData>());
 
@@ -1407,7 +1376,6 @@ TArray<TSharedPtr<IClaireonTool>> FClaireonBuiltinToolProvider::GetTools() const
 	Tools.Add(MakeShared<ClaireonTool_SetSplinePoints>());
 
 	// Blueprint CDO tools
-	Tools.Add(MakeShared<ClaireonTool_AppendBlueprintCDOArrayInstanced>());
 	Tools.Add(MakeShared<ClaireonTool_SetBlueprintMetadata>());
 
 	// Meta tools
@@ -1433,8 +1401,6 @@ TArray<TSharedPtr<IClaireonTool>> FClaireonBuiltinToolProvider::GetTools() const
 
 	// Chooser Table MCP tools
 	Tools.Add(MakeShared<ClaireonTool_ChooserInspect>());
-	Tools.Add(MakeShared<ClaireonTool_ChooserCreate>());
-	Tools.Add(MakeShared<ClaireonTool_ChooserDuplicate>());
 	// Decomposed chooser edit tools
 	Tools.Add(MakeShared<ClaireonTool_ChooserSetResultType>());
 	Tools.Add(MakeShared<ClaireonTool_ChooserSetOutputClass>());
@@ -1461,10 +1427,6 @@ TArray<TSharedPtr<IClaireonTool>> FClaireonBuiltinToolProvider::GetTools() const
 	Tools.Add(MakeShared<ClaireonTool_ChooserRowDescend>());
 	Tools.Add(MakeShared<ClaireonTool_ChooserFindRows>());
 	Tools.Add(MakeShared<ClaireonTool_ChooserTraverse>());
-	Tools.Add(MakeShared<ClaireonTool_ProxyTableCreate>());
-	Tools.Add(MakeShared<ClaireonTool_ProxyTableDuplicate>());
-	Tools.Add(MakeShared<ClaireonTool_ProxyAssetCreate>());
-	Tools.Add(MakeShared<ClaireonTool_ProxyAssetDuplicate>());
 	// Decomposed proxyasset edit tools
 	Tools.Add(MakeShared<ClaireonTool_ProxyAssetSetType>());
 	Tools.Add(MakeShared<ClaireonTool_ProxyAssetSetResultType>());
@@ -1485,7 +1447,6 @@ TArray<TSharedPtr<IClaireonTool>> FClaireonBuiltinToolProvider::GetTools() const
 	// Animation Graph editing MCP tools — Lifecycle (stateless)
 	Tools.Add(MakeShared<ClaireonAnimGraphTool_Create>());
 	Tools.Add(MakeShared<ClaireonAnimGraphTool_CreateChild>());
-	Tools.Add(MakeShared<ClaireonAnimGraphTool_Duplicate>());
 
 	// Animation Graph editing MCP tools — Session
 	Tools.Add(MakeShared<ClaireonAnimGraphTool_Open>());
