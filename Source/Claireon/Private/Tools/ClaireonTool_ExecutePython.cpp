@@ -561,7 +561,7 @@ IClaireonTool::FToolResult ClaireonTool_ExecutePython::Execute(const TSharedPtr<
 		+ TEXT("        return False\n")
 		+ TEXT("    if type(v) in (list, tuple, set, frozenset):\n")
 		+ TEXT("        return all(_mcp_plain(i, depth + 1) for i in v)\n")
-		+ TEXT("    return type(v) is dict and all(_mcp_plain(k, depth + 1) and _mcp_plain(i, depth + 1) for k, i in v.items())\n")
+		+ TEXT("    return type(v) in (dict, getattr(claireon, 'Result', dict), getattr(claireon, 'Data', dict)) and all(_mcp_plain(k, depth + 1) and _mcp_plain(i, depth + 1) for k, i in v.items())\n")
 		+ FString::Printf(TEXT("_mcp_vars = _mcp_sys.modules.setdefault('_claireon_vars', _mcp_types.ModuleType('_claireon_vars')).__dict__.setdefault('%s', {'__name__': '__main__'})\n"),
 			*FClaireonBridge::GetCurrentConversationId().ReplaceCharWithEscapedChar().Replace(TEXT("'"), TEXT("")))
 		+ TEXT("_mcp_vars.update(unreal=unreal, claireon=claireon)\n")

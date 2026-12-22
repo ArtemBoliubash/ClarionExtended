@@ -112,7 +112,7 @@ FString ClaireonTool_SearchTools::GetDescription() const
 {
 	return TEXT("Search and inspect Claireon tools. Pass `tool_name=\"<name>\"` for that tool's parameters (detail=\"full\" adds the JSON schema), "
 		"parameter tooltips, and example usage -- always do this before invoking a non-trivial tool. "
-		"Otherwise `query` returns a rank-ordered tools[] list (bm25 + semantic, with abbreviation "
+		"Otherwise `query` returns a rank-ordered list, a signature and one sentence per tool (bm25 + semantic, with abbreviation "
 		"expansion: 'bp', 'dt'); narrow with `category`. Stateless and read-only. Tools listed here run "
 		"via python_execute.");
 }
@@ -190,11 +190,7 @@ TSharedPtr<FJsonObject> ClaireonTool_SearchTools::GetInputSchema() const
 	TSharedPtr<FJsonObject> NameProp = MakeShared<FJsonObject>();
 	NameProp->SetStringField(TEXT("type"), TEXT("string"));
 	NameProp->SetStringField(TEXT("description"),
-		TEXT("RECOMMENDED PRE-FLIGHT before any python_execute call. When provided, returns the exact input schema, "
-			"parameter tooltips, example usage, and full description for that tool name (bypasses search ranking). "
-			"Forces include_schema=true and include_examples=true for the matched tool. "
-			"Pass the bare tool name (e.g. 'blueprint_compile'); this is the same name used in `claireon.<name>(...)` "
-			"from inside python_execute."));
+		TEXT("Name of one tool: gives its signature, description, parameters and example."));
 	NameProp->SetStringField(TEXT("default"), TEXT(""));
 	Properties->SetObjectField(TEXT("name"), NameProp);
 
@@ -202,12 +198,7 @@ TSharedPtr<FJsonObject> ClaireonTool_SearchTools::GetInputSchema() const
 	TSharedPtr<FJsonObject> ToolNameProp = MakeShared<FJsonObject>();
 	ToolNameProp->SetStringField(TEXT("type"), TEXT("string"));
 	ToolNameProp->SetStringField(TEXT("description"),
-		TEXT("Deprecated alias for `name=`; will be removed in a follow-up. "
-			"RECOMMENDED PRE-FLIGHT before any python_execute call. When provided, returns the exact input schema, "
-			"parameter tooltips, example usage, and full description for that tool name (bypasses search ranking). "
-			"Forces include_schema=true and include_examples=true for the matched tool. "
-			"Pass the bare tool name (e.g. 'blueprint_compile'); this is the same name used in `claireon.<name>(...)` "
-			"from inside python_execute."));
+		TEXT("Same as `name`."));
 	ToolNameProp->SetStringField(TEXT("default"), TEXT(""));
 	Properties->SetObjectField(TEXT("tool_name"), ToolNameProp);
 
@@ -515,21 +506,17 @@ IClaireonTool::FToolResult ClaireonTool_SearchTools::Execute(const TSharedPtr<FJ
 			const TSharedPtr<FJsonObject>* Parameters = nullptr;
 			if (Schema.IsValid() && Schema->TryGetObjectField(TEXT("properties"), Parameters))
 			{
-				const bool bHasScript = (*Parameters)->HasField(TEXT("script"));
 				for (const auto& Pair : (*Parameters)->Values)
 				{
 					const TSharedPtr<FJsonObject>* Parameter = nullptr;
 					FString Description;
-					FString Type;
 					if (!Pair.Value->TryGetObject(Parameter))
 					{
 						continue;
 					}
 					(*Parameter)->TryGetStringField(TEXT("description"), Description);
-					(*Parameter)->TryGetStringField(TEXT("type"), Type);
 					const FString Name(*Pair.Key);
-					// The script does all the JSON arrays do
-					if (bHasScript && Type == TEXT("array"))
+					if (FClaireonXmlFormatter::IsReplacedByScript(*Parameters, *Parameter))
 					{
 						continue;
 					}
@@ -546,10 +533,7 @@ IClaireonTool::FToolResult ClaireonTool_SearchTools::Execute(const TSharedPtr<FJ
 				Text += TEXT("Example: ") + Example + TEXT("\n");
 			}
 			ToolObj->SetStringField(TEXT("text"), Text);
-			TSharedPtr<FJsonObject> ShortData = MakeShared<FJsonObject>();
-			ShortData->SetBoolField(TEXT("deep_inspect"), true);
-			ShortData->SetObjectField(TEXT("tool"), ToolObj);
-			return MakeSuccessResult(ShortData, Text);
+			return MakeSuccessResult(ToolObj, TEXT("Call as claireon.") + Tool->GetName() + TEXT("(...) in python_execute"));
 		}
 		ToolObj->SetStringField(TEXT("category"), Tool->GetCategory());
 		ToolObj->SetStringField(TEXT("description"), Tool->GetDescription());
@@ -739,6 +723,33 @@ IClaireonTool::FToolResult ClaireonTool_SearchTools::Execute(const TSharedPtr<FJ
 	}
 	DataObj->SetNumberField(TEXT("total_matching"), TotalMatching);
 	DataObj->SetNumberField(TEXT("returned"), RankedEntries.Num());
+
+	// A signature and one sentence are enough to pick a tool
+	if (Detail != TEXT("full") && !bIncludeSchema && !bIncludeExamples)
+	{
+		FString Text;
+		for (const FRankedEntry& Entry : RankedEntries)
+		{
+			const TSharedPtr<IClaireonTool> Tool = ToolsMap.FindRef(Entry.Name);
+			if (!Tool.IsValid())
+			{
+				continue;
+			}
+			FString Description = Tool->GetDescription();
+			for (int32 Stop = Description.Find(TEXT(". ")); Stop != INDEX_NONE; Stop = Description.Find(TEXT(". "), ESearchCase::CaseSensitive, ESearchDir::FromStart, Stop + 1))
+			{
+				if (Stop + 2 < Description.Len() && FChar::IsUpper(Description[Stop + 2]))
+				{
+					Description.LeftInline(Stop + 1);
+					break;
+				}
+			}
+			Text += FClaireonXmlFormatter::GenerateTypeSignature(Entry.Name, Tool->GetInputSchema()) + TEXT("\n    ") + Description + TEXT("\n");
+		}
+		const TSharedPtr<FJsonObject> ShortData = MakeShared<FJsonObject>();
+		ShortData->SetStringField(TEXT("text"), Text);
+		return MakeSuccessResult(ShortData, FString::Printf(TEXT("%d of %d tool(s), tool_search(name=X) explains the parameters of one"), RankedEntries.Num(), TotalMatching));
+	}
 
 	TArray<TSharedPtr<FJsonValue>> ToolsArr;
 	ToolsArr.Reserve(RankedEntries.Num());

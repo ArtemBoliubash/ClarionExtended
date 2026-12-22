@@ -17,12 +17,7 @@ FString FClaireonNiagaraTool_ApplyDelta::GetOperation() const { return TEXT("app
 
 FString FClaireonNiagaraTool_ApplyDelta::GetDescription() const
 {
-	return TEXT("Edit a Niagara System in one call. Best with 'script', short text that is checked on a copy first. "
-				"Without it: apply an atomic batch of Niagara User-parameter edits in one transactional call. Execution "
-				"order: remove -> create; any phase failure cancels the transaction so nothing lands. No "
-				"disconnect/connect phases, emitters, modules and renderers only with 'script'. Counterpart "
-				"to niagara_apply_spec. Pass session_id for an already open niagara session (niagara_open), "
-				"or asset_path for a temporary one.");
+	return TEXT("Edit a Niagara System with 'script', short indented text. It is the text niagara_get_text shows. The whole script is checked on a copy first, an error changes nothing.");
 }
 
 TSharedPtr<FJsonObject> FClaireonNiagaraTool_ApplyDelta::GetInputSchema() const
@@ -35,9 +30,9 @@ TSharedPtr<FJsonObject> FClaireonNiagaraTool_ApplyDelta::GetInputSchema() const
 		"Under a stack modules by script name ('SpawnRate', 'InitializeParticle at 0'), '#id' edits one or moves it there. Under a module 'Input = value', 'Input <- User.Tint' links a parameter, 'Input <- RandomRangeFloat' is a dynamic input with its inputs below, "
 		"'Input <- hlsl \"expression\"', 'Curve <- NiagaraDataInterfaceCurve' with 'Curve = 0: 1 | 1: 0 linear' below, 'del Input' brings the default back. 'SetParameters' takes 'Particles.Size:float = 1'. "
 		"'User.Scale:float = 1' not indented is a user parameter. 'Enabled = false', 'del #id', '# comment'. niagara_get_text with defaults=true shows every input of a module."));
-	S.AddBoolean(TEXT("compile"), TEXT("With script: wait for the compile and report its errors. Default: true"));
-	S.AddBoolean(TEXT("save"), TEXT("With script: save, a read-only file is checked out first. Not saved when it does not compile. Default: false"));
-	S.AddBoolean(TEXT("dry_run"), TEXT("With script: only check it. Default: false"));
+	S.AddBoolean(TEXT("compile"), TEXT("Wait for the compile and report its errors. Default: true"));
+	S.AddBoolean(TEXT("save"), TEXT("Save, a read-only file is checked out first. Not saved when it does not compile."));
+	S.AddBoolean(TEXT("dry_run"), TEXT("Only check it."));
 	S.AddObject(TEXT("remove_nodes"), TEXT("Phase 2 entries: strings or {name|id} objects. Per AR6, accepts both local-ids (resolved via id_map) and literal 'User.<Name>'."));
 	S.AddObject(TEXT("nodes"), TEXT("Phase 3 entries: {id, name, type, value?, kind?}. kind defaults to 'parameter'; anything else returns the L4 emitter-stub error (F1 backlog)."));
 	return S.Build();
@@ -54,6 +49,11 @@ IClaireonTool::FToolResult FClaireonNiagaraTool_ApplyDelta::Execute(const TShare
 			Result.ErrorMessage = ClaireonTool_ApplyBlueprintDelta::WithCode(Result.ErrorMessage);
 		}
 		return Result;
+	}
+	FString Error;
+	if (FClaireonTreeText::HasScriptOption(Arguments, Error))
+	{
+		return MakeErrorResult(Error);
 	}
 	FClaireonDeltaApplicator_Niagara Applicator;
 	return Applicator.ApplyDelta(Arguments, TEXT("[Claireon] Apply Niagara Delta (batch)"));

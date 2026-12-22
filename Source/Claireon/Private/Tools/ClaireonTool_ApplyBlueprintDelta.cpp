@@ -272,10 +272,8 @@ FString ClaireonTool_ApplyBlueprintDelta::GetOperation() const { return TEXT("ap
 
 FString ClaireonTool_ApplyBlueprintDelta::GetDescription() const
 {
-	return TEXT("Apply a batch of K2 graph edits in one transactional call: disconnects, node removals, node creations, "
-		"pin defaults, and connections, in that order. Write them as 'script' text (cheapest) or as the JSON arrays. "
-		"New nodes are referenced by local 'id', existing nodes by GUID, >=8-hex GUID prefix or title. Returns id_map "
-		"of local-id -> GUID. Pass session_id or asset_path.");
+	return TEXT("Edit Blueprint graphs, variables and functions with 'script', short text. An error takes everything back. "
+		"Returns id_map of local id -> GUID.");
 }
 
 TSharedPtr<FJsonObject> ClaireonTool_ApplyBlueprintDelta::GetInputSchema() const

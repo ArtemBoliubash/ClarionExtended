@@ -62,6 +62,7 @@ Measured in the same UE 5.7 project: 2249 Blueprints, the largest EventGraph has
 | `python_execute` with no tools | ~290 ms | 30-70 ms |
 | 10-node graph, reply size | 18,627 chars of JSON | 435 chars of text |
 | 40-node graph, reply size | 43,150 chars of JSON | 4,417 chars of text |
+| `tool_search`, 10 results | 5,034 chars of JSON | 1,837 chars of text |
 | 5 nodes + a variable + links | 5-10 calls, 2-3 s | 1 call, ~20 ms |
 | Same with compile | compile could hang | 140 ms |
 | `bp_search`, first search of a session | timed out after 30 s | 0.14-0.4 s |
@@ -105,7 +106,9 @@ Internal names are kept from Claireon: module `Claireon`, Python module `claireo
   - `changed_only=true` - only what changed since the last read.
 
 - **Reroute knots and unchanged call arguments** are left out of the text, `node_detail_level=full` shows them.
-- **`tool_search(tool_name=...)`** answers with one line per parameter instead of the JSON schema (`detail=full` still gives it), 2-3 times shorter.
+- **Every tool prints as short text.** `print(claireon.any_tool(...))` gives the summary, the text and the values as `name: value` lines, many equal rows become a table. The result stays a dict for scripts: `result["data"]["count"]`, `result.text`. `uobject_inspect` of an Actor Blueprint takes 8,220 characters, as a dict 17,485.
+- **An error is one readable message** with its details below, not an escaped dict.
+- **`tool_search`** gives a signature and one sentence per tool: 10 results take 1,837 characters, before 5,034. `tool_search(name=...)` explains one tool with a line per parameter, `detail=full` still gives the JSON schema. JSON parameters that a `script` replaces are not shown.
 
 ### Speed
 - **No ~280 ms wait** on every call. The editor throttled its frame rate in the background, and each request waited for the next tick.

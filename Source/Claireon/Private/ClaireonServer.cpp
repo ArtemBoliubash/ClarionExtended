@@ -661,7 +661,7 @@ TSharedPtr<FJsonObject> FClaireonServer::HandleInitialize(const FMCPRequestConte
 	Result->SetObjectField(TEXT("serverInfo"), ServerInfo);
 	Result->SetStringField(TEXT("instructions"),
 		TEXT("MCP server running inside the Unreal Editor. Call tools as claireon.<tool>(...) inside python_execute, "
-			"several per call; tool_search(tool_name=X) gives one tool's schema. Blueprint work: read with bp_get_graph "
+			"several per call; print(result) is short text, result['data'] has the values. tool_search(name=X) explains one tool. Blueprint work: read with bp_get_graph "
 			"(compact text by default, comment=X for one comment block, changed_only=true for what the user edited since), make all edits in ONE "
 			"bp_apply_delta call with a 'script', it lays out what it changed itself (bp_format only for other edits), "
 			"compile=true checks the result, save=true also checks the file out and saves it, dry_run=true only checks the script. graph_name picks the graph on every bp tool. "

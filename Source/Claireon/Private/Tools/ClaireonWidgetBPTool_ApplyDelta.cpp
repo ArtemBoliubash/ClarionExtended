@@ -21,12 +21,7 @@ FString FClaireonWidgetBPTool_ApplyDelta::GetOperation() const { return TEXT("ap
 
 FString FClaireonWidgetBPTool_ApplyDelta::GetDescription() const
 {
-	return TEXT("Edit the widget tree of a Widget Blueprint in one call. Best with 'script', short indented text that is checked on a copy first. "
-				"Without it: apply an atomic batch of Widget Blueprint edits in one transactional call. Execution order: "
-				"remove -> create -> reparent; any phase failure cancels the transaction so nothing lands. No "
-				"disconnect phase -- widgets always have exactly one parent. Counterpart to "
-				"widgetbp_apply_spec. Pass session_id for an already open widgetbp session (widgetbp_open), "
-				"or asset_path for a temporary one.");
+	return TEXT("Edit the widgets, bindings and animations of a Widget Blueprint with 'script', short indented text. It is the text widgetbp_get_text shows. The whole script is checked on a copy first, an error changes nothing.");
 }
 
 TSharedPtr<FJsonObject> FClaireonWidgetBPTool_ApplyDelta::GetInputSchema() const
@@ -40,9 +35,9 @@ TSharedPtr<FJsonObject> FClaireonWidgetBPTool_ApplyDelta::GetInputSchema() const
 		"'del #Title' removes a widget with all in it, '# comment'. 'Text <- GetTitle' or 'Text <- Stats.Name' binds a property, '<- None' ends it. "
 		"'Animation as FadeIn' (not indented) takes the lines of level_sequence_apply_delta: 'Playback = 0..20', 'Possessable as Title', under it 'FloatTrack', "
 		"'Property = RenderOpacity', 'Section', 'Keys = 0: 0 | 10: 1'. 'Widget = Title.Slot' or 'self' binds to the slot or the whole widget. 'del Animation #FadeIn'."));
-	S.AddBoolean(TEXT("compile"), TEXT("With script: compile and list errors. Default: false"));
-	S.AddBoolean(TEXT("save"), TEXT("With script: compile and save, a read-only file is checked out first. Not saved with compile errors. Default: false"));
-	S.AddBoolean(TEXT("dry_run"), TEXT("With script: only check it. Default: false"));
+	S.AddBoolean(TEXT("compile"), TEXT("Compile and list errors."));
+	S.AddBoolean(TEXT("save"), TEXT("Compile and save, a read-only file is checked out first. Not saved with compile errors."));
+	S.AddBoolean(TEXT("dry_run"), TEXT("Only check it."));
 	S.AddObject(TEXT("remove_nodes"), TEXT("Phase 2 entries: widget names (strings) or {name|id} objects."));
 	S.AddObject(TEXT("nodes"), TEXT("Phase 3 entries: {id, type, parent_id?, name?, slot_properties?{}}. type is widget class (short or path)."));
 	S.AddObject(TEXT("connections"), TEXT("Phase 4 entries (reparent, D5): {widget_id, new_parent_id, new_parent_slot_id?}. Delegates to ClaireonWidgetHelpers::MoveWidget."));
@@ -60,6 +55,11 @@ IClaireonTool::FToolResult FClaireonWidgetBPTool_ApplyDelta::Execute(const TShar
 			Result.ErrorMessage = ClaireonTool_ApplyBlueprintDelta::WithCode(Result.ErrorMessage);
 		}
 		return Result;
+	}
+	FString Error;
+	if (FClaireonTreeText::HasScriptOption(Arguments, Error))
+	{
+		return MakeErrorResult(Error);
 	}
 	FClaireonDeltaApplicator_WidgetBP Applicator;
 	return Applicator.ApplyDelta(Arguments, TEXT("[Claireon] Apply WidgetBP Delta (batch)"));

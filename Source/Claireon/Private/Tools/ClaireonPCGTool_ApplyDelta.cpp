@@ -18,12 +18,7 @@ FString FClaireonPCGTool_ApplyDelta::GetOperation() const { return TEXT("apply_d
 
 FString FClaireonPCGTool_ApplyDelta::GetDescription() const
 {
-	return TEXT("Edit a PCG graph in one call. Best with 'script', short text that is checked on a copy first. "
-				"Without it: apply an atomic batch of edits in one transactional call. Execution order: "
-				"disconnect -> remove -> create -> connect; any phase failure cancels the transaction so "
-				"nothing lands. Pin names are exact-match, with no fuzzy resolution. Counterpart to "
-				"pcg_apply_spec. Pass session_id for an already open pcg session (pcg_open), or asset_path "
-				"for a temporary one.");
+	return TEXT("Edit a PCG graph with 'script', short text. It is the text pcg_get_text shows. The whole script is checked on a copy first, an error changes nothing.");
 }
 
 TSharedPtr<FJsonObject> FClaireonPCGTool_ApplyDelta::GetInputSchema() const
@@ -35,8 +30,8 @@ TSharedPtr<FJsonObject> FClaireonPCGTool_ApplyDelta::GetInputSchema() const
 		"indented under it 'PointsPerSquaredMeter = 0.2' sets a value and 'In <- #A.Out, #B.Out' makes these the links of a pin ('In <- None' cuts them). "
 		"'Output' and 'Input' are the ends of the graph. Not indented, 'Parameters.Density:double = 0.5' adds or sets a graph parameter, "
 		"'UserParameterGet' with 'Parameter = Density' reads it. A subgraph node takes 'Subgraph = /Game/Path' and 'Parameters.Name = value'. 'del #Points', '# comment'."));
-	S.AddBoolean(TEXT("save"), TEXT("With script: save, a read-only file is checked out first. Default: false"));
-	S.AddBoolean(TEXT("dry_run"), TEXT("With script: only check it. Default: false"));
+	S.AddBoolean(TEXT("save"), TEXT("Save, a read-only file is checked out first."));
+	S.AddBoolean(TEXT("dry_run"), TEXT("Only check it."));
 	S.AddObject(TEXT("disconnect"), TEXT("Phase 1 entries: {source_node, source_pin, target_node, target_pin} (exact-match pin names)."));
 	S.AddObject(TEXT("remove_nodes"), TEXT("Phase 2 entries: node id strings or {id|name} objects."));
 	S.AddObject(TEXT("nodes"), TEXT("Phase 3 entries: {id, type, properties?}."));
@@ -55,6 +50,11 @@ IClaireonTool::FToolResult FClaireonPCGTool_ApplyDelta::Execute(const TSharedPtr
 			Result.ErrorMessage = ClaireonTool_ApplyBlueprintDelta::WithCode(Result.ErrorMessage);
 		}
 		return Result;
+	}
+	FString Error;
+	if (FClaireonTreeText::HasScriptOption(Arguments, Error))
+	{
+		return MakeErrorResult(Error);
 	}
 	FClaireonDeltaApplicator_PCGGraph Applicator;
 	return Applicator.ApplyDelta(Arguments, TEXT("[Claireon] Apply PCG Delta (batch)"));

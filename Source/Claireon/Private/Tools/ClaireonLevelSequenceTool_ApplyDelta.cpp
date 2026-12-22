@@ -17,12 +17,7 @@ FString FClaireonLevelSequenceTool_ApplyDelta::GetOperation() const { return TEX
 
 FString FClaireonLevelSequenceTool_ApplyDelta::GetDescription() const
 {
-	return TEXT("Edit a Level Sequence in one call. Best with 'script', short text that is checked on a copy first. "
-	            "Without it: apply a batch of level_sequence removals and creations in one atomic transactional call; "
-	            "counterpart to level_sequence_apply_spec. Order: remove -> create (no disconnect/connect "
-	            "phases). remove_nodes entries use composite identity binding_label+track_name+row_index+"
-	            "start_frame; omitted fields select the parent. Pass session_id, or asset_path to open a "
-	            "temporary session.");
+	return TEXT("Edit a Level Sequence with 'script', short indented text. It is the text level_sequence_get_text shows. The whole script is checked on a copy first, an error changes nothing.");
 }
 
 TSharedPtr<FJsonObject> FClaireonLevelSequenceTool_ApplyDelta::GetInputSchema() const
@@ -34,9 +29,9 @@ TSharedPtr<FJsonObject> FClaireonLevelSequenceTool_ApplyDelta::GetInputSchema() 
 		"'#Lamp' or '#id' edits one, under it tracks by class ('3DTransformTrack', 'FloatTrack' with 'Property = Intensity', 'EventTrack'), under a track 'Section', not indented a track of the whole sequence. "
 		"Under a section: 'Range = 0..150', 'Location.X = 5' for the value without keys, 'Keys.Location.X = 0: 100 | 30: 200 linear' sets all keys, '+=' adds or replaces some, 'del Keys.Location.X[30]'. "
 		"Interpolation: nothing is smooth, linear, constant, user <slope>. A channel without a name is 'Keys = 30: OpenDoor(Speed=3)', an event that does not exist is made in the director Blueprint. "
-		"'0..20: 5' is a key on every frame. 'Actor = Label' binds an actor of the open level, a component is 'Possessable as ComponentName' under its actor, 'Template.X = value' is for a spawnable. 'Playback = 0..150', 'del #id', '# comment'."));
-	S.AddBoolean(TEXT("save"), TEXT("With script: save, a read-only file is checked out first. Default: false"));
-	S.AddBoolean(TEXT("dry_run"), TEXT("With script: only check it. Default: false"));
+		"'0..20: 5' is a key on every frame. 'Actor = Label' binds an actor of the open level, a component is 'Possessable as ComponentName' under its actor, 'Template.X = value' is for a spawnable. 'Folder = Lights/Key' under a binding or a track puts it into a folder. 'Playback = 0..150', 'Marks = 30: \"Door\" | 60', 'del #id', '# comment'."));
+	S.AddBoolean(TEXT("save"), TEXT("Save, a read-only file is checked out first."));
+	S.AddBoolean(TEXT("dry_run"), TEXT("Only check it."));
 	S.AddObject(TEXT("remove_nodes"), TEXT("Phase 2 entries: composite-id refs {binding_label, track_name?, row_index?, start_frame?}. Sorted DEEPEST-FIRST before applying (M4)."));
 	S.AddObject(TEXT("nodes"), TEXT("Phase 3 entries: {kind: \"binding\", id, label, object_class}."));
 	return S.Build();
@@ -53,6 +48,11 @@ IClaireonTool::FToolResult FClaireonLevelSequenceTool_ApplyDelta::Execute(const 
 			Result.ErrorMessage = ClaireonTool_ApplyBlueprintDelta::WithCode(Result.ErrorMessage);
 		}
 		return Result;
+	}
+	FString Error;
+	if (FClaireonTreeText::HasScriptOption(Arguments, Error))
+	{
+		return MakeErrorResult(Error);
 	}
 	FClaireonDeltaApplicator_LevelSequence Applicator;
 	return Applicator.ApplyDelta(Arguments, TEXT("[Claireon] Apply LevelSequence Delta (batch)"));

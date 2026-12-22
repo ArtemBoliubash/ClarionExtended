@@ -21,12 +21,7 @@ FString FClaireonStateTreeTool_ApplyDelta::GetOperation() const { return TEXT("a
 
 FString FClaireonStateTreeTool_ApplyDelta::GetDescription() const
 {
-	return TEXT("Edit a State Tree in one call. Best with 'script', short text that is checked on a copy first. "
-				"Without it: apply an atomic batch of StateTree edits in one transactional call. Execution order: "
-				"disconnect -> remove -> create -> connect; any phase failure cancels the transaction so "
-				"nothing lands. Accepts top-level transitions[] OR phase-4 connections[]; both are unioned "
-				"and deduped. Pass session_id for an already open statetree session (statetree_open), or "
-				"asset_path for a temporary one.");
+	return TEXT("Edit a State Tree with 'script', short indented text. It is the text statetree_get_text shows. The whole script is checked on a copy first, an error changes nothing.");
 }
 
 TSharedPtr<FJsonObject> FClaireonStateTreeTool_ApplyDelta::GetInputSchema() const
@@ -36,11 +31,11 @@ TSharedPtr<FJsonObject> FClaireonStateTreeTool_ApplyDelta::GetInputSchema() cons
 	S.AddString(TEXT("asset_path"), TEXT("StateTree asset path; opens a temporary session if no session_id is provided. Fail-on-missing."));
 	S.AddString(TEXT("script"), TEXT("Edits as text, the form statetree_get_text shows, indentation is the tree. 'State as Idle' makes a state, '#Idle' edits it, "
 		"under it nodes by class ('StateTreeDelayTask as Wait'), 'Transition' and more states. 'Name = value' sets a value, a transition goes to 'State = #Idle' or 'State = Succeeded', "
-		"'Duration <- #Wait.Duration' binds a property ('Duration <- None' cuts it), 'Parameters.Speed:float = 3' makes a parameter. Not indented: global tasks, evaluators, "
+		"'Duration <- #Wait.Duration' binds a property ('Duration <- None' cuts it), 'Duration <- AddFloat(Left=#Wait.Duration, Right=2)' through a property function, 'Speed -> Parameters.Speed' sends an output, 'Parameters.Speed:float = 3' makes a parameter. Not indented: global tasks, evaluators, "
 		"parameters and 'Schema.X = value'. '#id at 0' moves, 'del #id' removes, '# comment'."));
-	S.AddBoolean(TEXT("compile"), TEXT("With script: compile and list messages. Default: false"));
-	S.AddBoolean(TEXT("save"), TEXT("With script: save, a read-only file is checked out first. Default: false"));
-	S.AddBoolean(TEXT("dry_run"), TEXT("With script: only check it. Default: false"));
+	S.AddBoolean(TEXT("compile"), TEXT("Compile and list messages."));
+	S.AddBoolean(TEXT("save"), TEXT("Save, a read-only file is checked out first."));
+	S.AddBoolean(TEXT("dry_run"), TEXT("Only check it."));
 	S.AddObject(TEXT("disconnect"), TEXT("Phase 1 entries: transition id strings (removes named transitions)."));
 	S.AddObject(TEXT("remove_nodes"), TEXT("Phase 2 entries: {kind: state|evaluator|global_task, id}. 'transition' is rejected here -- use disconnect[]."));
 	S.AddObject(TEXT("nodes"), TEXT("Phase 3 entries: kind-tagged union {kind, id, ...kind-specific fields}."));
@@ -60,6 +55,11 @@ IClaireonTool::FToolResult FClaireonStateTreeTool_ApplyDelta::Execute(const TSha
 			Result.ErrorMessage = ClaireonTool_ApplyBlueprintDelta::WithCode(Result.ErrorMessage);
 		}
 		return Result;
+	}
+	FString Error;
+	if (FClaireonTreeText::HasScriptOption(Arguments, Error))
+	{
+		return MakeErrorResult(Error);
 	}
 	FClaireonDeltaApplicator_StateTree Applicator;
 	return Applicator.ApplyDelta(Arguments, TEXT("[Claireon] Apply StateTree Delta (batch)"));

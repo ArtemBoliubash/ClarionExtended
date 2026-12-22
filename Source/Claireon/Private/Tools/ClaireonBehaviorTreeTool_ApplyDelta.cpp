@@ -17,12 +17,7 @@ FString FClaireonBehaviorTreeTool_ApplyDelta::GetOperation() const { return TEXT
 
 FString FClaireonBehaviorTreeTool_ApplyDelta::GetDescription() const
 {
-	return TEXT("Edit a Behavior Tree in one call. Best with 'script', short indented text that is checked on a copy first. "
-				"Without it: apply an atomic batch of BehaviorTree edits in one transactional call. Execution order: "
-				"disconnect -> remove -> create -> connect; any phase failure cancels the transaction so "
-				"nothing lands. Counterpart to behaviortree_apply_spec. Pass session_id to edit an already "
-				"open behaviortree session (behaviortree_open), or asset_path to open and close a temporary "
-				"session for this call.");
+	return TEXT("Edit a Behavior Tree with 'script', short indented text. It is the text behaviortree_get_text shows. The whole script is checked on a copy first, an error changes nothing.");
 }
 
 TSharedPtr<FJsonObject> FClaireonBehaviorTreeTool_ApplyDelta::GetInputSchema() const
@@ -35,8 +30,8 @@ TSharedPtr<FJsonObject> FClaireonBehaviorTreeTool_ApplyDelta::GetInputSchema() c
 		"'BTTask_Wait' makes a node ('BTTask_Wait as name at 0' names it and gives its place), "
 		"'#id' under another node moves it there, 'Name = value' sets a property (blackboard keys by name), "
 		"'del #id' removes a node with all under it, '# comment'."));
-	S.AddBoolean(TEXT("save"), TEXT("With script: save the asset, a read-only file is checked out first. Default: false"));
-	S.AddBoolean(TEXT("dry_run"), TEXT("With script: only check it. Default: false"));
+	S.AddBoolean(TEXT("save"), TEXT("Save the asset, a read-only file is checked out first."));
+	S.AddBoolean(TEXT("dry_run"), TEXT("Only check it."));
 	S.AddObject(TEXT("disconnect"), TEXT("Phase 1 entries: {parent_id, child_id} detaching child from parent."));
 	S.AddObject(TEXT("remove_nodes"), TEXT("Phase 2 entries: node id strings or {id|name} objects."));
 	S.AddObject(TEXT("nodes"), TEXT("Phase 3 entries: {id, class, parent_id?|parent_local_id?, properties?}."));
@@ -55,6 +50,11 @@ IClaireonTool::FToolResult FClaireonBehaviorTreeTool_ApplyDelta::Execute(const T
 			Result.ErrorMessage = ClaireonTool_ApplyBlueprintDelta::WithCode(Result.ErrorMessage);
 		}
 		return Result;
+	}
+	FString Error;
+	if (FClaireonTreeText::HasScriptOption(Arguments, Error))
+	{
+		return MakeErrorResult(Error);
 	}
 	FClaireonDeltaApplicator_BehaviorTree Applicator;
 	return Applicator.ApplyDelta(Arguments, TEXT("[Claireon] Apply BehaviorTree Delta (batch)"));

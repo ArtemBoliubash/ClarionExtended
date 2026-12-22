@@ -951,7 +951,101 @@ void FClaireonBridge::BuildAndRunBootstrap()
 	// Build the full bootstrap string: sleep patch + catalog injection + per-namespace module construction.
 	// Index helpers (`index_search`, etc.) are scoped to `claireon` only -- non-default namespaces
 	// hold only their own tools, no index helpers, no cross-namespace dispatch.
+	// What a tool returns stays a dict for scripts and prints as short text
+	const FString ResultCode = TEXT(R"PY(
+import json as _json
+def _claireon_word(v, spaced=True):
+    if isinstance(v, bool) or v is None:
+        return str(v).lower()
+    if isinstance(v, float):
+        return f'{v:.7g}'
+    v = str(v)
+    return v if spaced or (v and not any(c in v for c in ' =,')) else _json.dumps(v, ensure_ascii=False)
+def _claireon_plain(v):
+    return not isinstance(v, (dict, list)) and '\n' not in str(v)
+def _claireon_row(v):
+    if isinstance(v, list):
+        return '[' + ', '.join(_claireon_row(i) for i in v) + ']'
+    if isinstance(v, dict):
+        return ' '.join(f'{k}={_claireon_row(x)}' for k, x in v.items() if x not in (None, '', [], {}))
+    return _claireon_word(v, False)
+def _claireon_flat(v):
+    items = v.values() if isinstance(v, dict) else v
+    return all(i in ([], {}) or _claireon_plain(i) or isinstance(i, list) and all(_claireon_plain(x) for x in i) for i in items)
+def _claireon_table(v, pad):
+    columns = list(dict.fromkeys(k for i in v for k, x in i.items() if x not in (None, '', [], {})))
+    cells = [[_claireon_row(i[k]) if isinstance(i.get(k), list) else _claireon_word(i[k]) if i.get(k) not in (None, {}) else '' for k in columns] for i in v]
+    # Rows that have little in common are clearer with the names in each
+    if sum(bool(c) for row in cells for c in row) * 3 < len(v) * len(columns) * 2:
+        return None
+    return [pad + ' | '.join(row) for row in [columns] + cells]
+def _claireon_lines(v, pad=''):
+    if _claireon_plain(v):
+        return [pad + _claireon_word(v)]
+    if isinstance(v, str):
+        return [pad + line for line in v.rstrip().splitlines()]
+    if isinstance(v, list):
+        if all(_claireon_plain(i) for i in v):
+            return [pad + ', '.join(_claireon_word(i, False) for i in v)]
+        if len(v) > 2 and all(isinstance(i, dict) and _claireon_flat(i) for i in v):
+            table = _claireon_table(v, pad)
+            if table:
+                return table
+        out = []
+        for i in v:
+            if isinstance(i, dict) and _claireon_flat(i):
+                out.append(pad + '- ' + _claireon_row(i))
+            else:
+                sub = _claireon_lines(i, pad + '  ') or [pad + '  ']
+                out += [pad + '- ' + sub[0][len(pad) + 2:]] + sub[1:]
+        return out
+    out = []
+    for k, x in v.items():
+        if x in (None, '', [], {}):
+            continue
+        sub = _claireon_lines(x, pad + '  ')
+        if _claireon_plain(x) or isinstance(x, list) and all(_claireon_plain(i) for i in x):
+            out.append(f'{pad}{k}: {sub[0].strip()}')
+        else:
+            out += [f'{pad}{k}:'] + sub
+    return out
+class Data(dict):
+    """The data of a tool result, prints as short text"""
+    def __str__(self):
+        rest = {k: v for k, v in self.items() if k != 'text'}
+        return '\n'.join(([str(self['text']).rstrip()] if self.get('text') else []) + _claireon_lines(rest))
+class Result(dict):
+    """What a tool returned: a dict with data, summary and warnings, prints as short text"""
+    def __init__(self, *args):
+        super().__init__(*args)
+        if type(self.get('data')) is dict:
+            self['data'] = Data(self['data'])
+    @property
+    def text(self):
+        data = self.get('data') or {}
+        return data['text'] if data.get('text') else str(data)
+    def __str__(self):
+        text = str(self.get('data') or '')
+        summary = self.get('summary') or ''
+        parts = [] if text.startswith(summary) else [summary]
+        return '\n'.join(parts + ['warning: ' + w for w in self.get('warnings') or []] + ([text] if text else []))
+class ToolError(RuntimeError):
+    """A tool failed: args are the message and the result dict"""
+    def __str__(self):
+        result = self.args[1] if len(self.args) > 1 and isinstance(self.args[1], dict) else {}
+        text = str(Data(result.get('data') or {}))
+        return '\n'.join([str(self.args[0])] + ['warning: ' + w for w in result.get('warnings') or []] + ([text] if text else []))
+def _claireon_call(key, payload):
+    import _claireon_bridge
+    try:
+        return Result(_json.loads(_claireon_bridge._mcp_call_tool(key, _json.dumps(payload))))
+    except RuntimeError as e:
+        error = ToolError(*e.args)
+    raise error
+)PY");
+
 	const FString BootstrapCode = FString::Printf(TEXT(
+		"%s\n"
 		// --- Sleep monkey-patch (runs once, idempotent via hasattr guard) ---
 		"import time as _time\n"
 		"if not hasattr(_time, '_original_sleep'):\n"
@@ -998,6 +1092,7 @@ void FClaireonBridge::BuildAndRunBootstrap()
 		"            _mod.__doc__ = f\"Claireon tool bridge ('{_ns_name}' namespace)\"\n"
 		"        _mod.__all__ = []\n"
 		"        _mod.__tools__ = []\n"
+		"        _mod.Result, _mod.Data, _mod.ToolError = Result, Data, ToolError\n"
 		"        sys.modules[_ns_name] = _mod\n"
 		"        _modules_built[_ns_name] = _mod\n"
 		"\n"
@@ -1028,8 +1123,8 @@ void FClaireonBridge::BuildAndRunBootstrap()
 		// with an actionable error by ClaireonSafeExec::ValidateArgumentsAgainstSchema,
 		// so this line stays as-is and the enforcement lives at the funnel.
 		"        func_code += '    payload.update(kwargs)\\n'\n"
-		"        func_code += f'    return json.loads(_u._mcp_call_tool({dispatch_key!r}, json.dumps(payload)))\\n'\n"
-		"        namespace = {'_UNSET': _UNSET, '_u': _u, 'json': json}\n"
+		"        func_code += f'    return _call({dispatch_key!r}, payload)\\n'\n"
+		"        namespace = {'_UNSET': _UNSET, '_call': _claireon_call}\n"
 		"        exec(func_code, namespace)\n"
 		"        fn = namespace[short_name]\n"
 		"        fn.__module__ = ns_name\n"
@@ -1074,7 +1169,7 @@ void FClaireonBridge::BuildAndRunBootstrap()
 		"        _claireon = types.ModuleType('claireon')\n"
 		"        _claireon.__bootstrap_error__ = str(_bootstrap_err)\n"
 		"        sys.modules['claireon'] = _claireon\n"
-	), *EscapedCatalog, *EscapedNamespaces);
+	), *ResultCode, *EscapedCatalog, *EscapedNamespaces);
 
 	PyRun_SimpleString(TCHAR_TO_UTF8(*BootstrapCode));
 	UE_LOG(LogClaireon, Display, TEXT("[MCP Bootstrap] Claireon Python module bootstrap executed (%d namespaces)"), NamespaceEntries.Num());

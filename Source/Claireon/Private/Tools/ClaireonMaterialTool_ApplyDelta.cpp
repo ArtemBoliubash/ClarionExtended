@@ -22,12 +22,7 @@ FString FClaireonMaterialTool_ApplyDelta::GetOperation() const { return TEXT("ap
 
 FString FClaireonMaterialTool_ApplyDelta::GetDescription() const
 {
-	return TEXT("Edit the graph of a material or a material function in one call. Best with 'script', short text that is checked on a copy first. "
-				"Without it: apply an atomic batch of UMaterial edits in one transactional call. Execution order: "
-				"disconnect -> remove -> create -> connect; any phase failure cancels the transaction so "
-				"nothing lands. Counterpart to material_apply_spec. Pass session_id for an open material "
-				"session (material_open) or asset_path for a temporary one. UMaterial only; "
-				"UMaterialInstanceConstant uses the material_instance_* tools.");
+	return TEXT("Edit the graph of a material or a material function with 'script', short text. Material instances have the material_instance_* tools. It is the text material_get_text shows. The whole script is checked on a copy first, an error changes nothing.");
 }
 
 TSharedPtr<FJsonObject> FClaireonMaterialTool_ApplyDelta::GetInputSchema() const
@@ -37,10 +32,10 @@ TSharedPtr<FJsonObject> FClaireonMaterialTool_ApplyDelta::GetInputSchema() const
 	S.AddString(TEXT("asset_path"), TEXT("UMaterial asset path; opens a temporary session if no session_id is provided. Fail-on-missing."));
 	S.AddString(TEXT("script"), TEXT("Edits as text, the form material_get_text shows. 'Multiply as Tint' makes an expression, '#Tint' edits it, "
 		"indented under it 'ConstB = 2' sets a value and 'A <- #Tex.RGB' connects an input ('A <- None' cuts it). Not indented, "
-		"'BaseColor <- #Tint' connects a material output and 'BlendMode = BLEND_Masked' sets a material property. 'del #Tint', '# comment'."));
-	S.AddBoolean(TEXT("compile"), TEXT("With script: wait for the shaders of a material and list errors. Default: false"));
-	S.AddBoolean(TEXT("save"), TEXT("With script: save, a read-only file is checked out first. Default: false"));
-	S.AddBoolean(TEXT("dry_run"), TEXT("With script: only check it. Default: false"));
+		"'BaseColor <- #Tint' connects a material output and 'BlendMode = BLEND_Masked' sets a material property. 'Comment as Note' with 'Text = Glow' and 'Nodes = #Tint, #Tex' is a box around these nodes. 'del #Tint', '# comment'."));
+	S.AddBoolean(TEXT("compile"), TEXT("Wait for the shaders of a material and list errors."));
+	S.AddBoolean(TEXT("save"), TEXT("Save, a read-only file is checked out first."));
+	S.AddBoolean(TEXT("dry_run"), TEXT("Only check it."));
 	S.AddObject(TEXT("disconnect"), TEXT("Phase 1 entries: {from_expr_id?, from_output?, to_expr_id, to_input}. Disconnect ToInput on ToExpr."));
 	S.AddObject(TEXT("remove_nodes"), TEXT("Phase 2 entries: expression ids (strings) or {id|name} objects."));
 	S.AddObject(TEXT("nodes"), TEXT("Phase 3 entries: {id, type, x?, y?, properties?{}}. type is expression class (short or full path)."));
@@ -59,6 +54,11 @@ IClaireonTool::FToolResult FClaireonMaterialTool_ApplyDelta::Execute(const TShar
 			Result.ErrorMessage = ClaireonTool_ApplyBlueprintDelta::WithCode(Result.ErrorMessage);
 		}
 		return Result;
+	}
+	FString Error;
+	if (FClaireonTreeText::HasScriptOption(Arguments, Error))
+	{
+		return MakeErrorResult(Error);
 	}
 	FClaireonDeltaApplicator_Material Applicator;
 	return Applicator.ApplyDelta(Arguments, TEXT("[Claireon] Apply Material Delta (batch)"));

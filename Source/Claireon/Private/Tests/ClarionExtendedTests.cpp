@@ -1061,6 +1061,13 @@ bool FClarionPythonStateTest::RunTest(const FString& Parameters)
 	const IClaireonTool::FToolResult Next = Run(TEXT("print('sum', sum(clarion_values['a']) + clarion_twice(4.5), 'clarion_actor_class' in globals())"));
 	TestTrue(TEXT("Plain values, imports and functions stay, Unreal ones do not: ") + Next.Logs, Next.Logs.Contains(TEXT("sum 11 False")));
 	Run(TEXT("del clarion_values, clarion_twice"));
+
+	const FString Printed = Run(TEXT("r = claireon.Result({'summary': 'Two rows', 'warnings': ['Old'], 'data': {'text': 'A = 1\\n', 'empty': [], 'names': ['x', 'y z'], 'rows': [{'id': 1, 'on': True}, {'id': 2, 'size': 0.5}]}})\nprint(r)\nprint(r['data']['rows'][1]['size'], r.text)")).Logs.Replace(TEXT("\r\n"), TEXT("\n"));
+	TestTrue(TEXT("A result prints as text and stays a dict: ") + Printed, Printed.Contains(TEXT("Two rows\nwarning: Old\nA = 1\nnames: x, \"y z\"\nrows:\n  - id=1 on=true\n  - id=2 size=0.5\n0.5 A = 1")));
+	const FString Table = Run(TEXT("print(claireon.Data({'rows': [{'id': i, 'name': 'n %d' % i, 'none': ''} for i in range(3)]}))")).Logs.Replace(TEXT("\r\n"), TEXT("\n"));
+	TestTrue(TEXT("Many rows are a table: ") + Table, Table.Contains(TEXT("rows:\n  id | name\n  0 | n 0\n  1 | n 1\n  2 | n 2")));
+	const FString Failed = Run(TEXT("try:\n    claireon.bp_get_graph(asset_path='/Game/NoSuchAsset')\nexcept RuntimeError as e:\n    print('[' + str(e).splitlines()[0] + ']', type(e.args[1]).__name__)")).Logs;
+	TestTrue(TEXT("An error is one plain line first: ") + Failed, Failed.Contains(TEXT("[Tool 'bp_get_graph' failed: ")) && Failed.Contains(TEXT("] dict")));
 	return true;
 }
 
@@ -1072,12 +1079,22 @@ bool FClarionToolHelpTest::RunTest(const FString& Parameters)
 	{
 		const TSharedRef<FJsonObject> Args = MakeShared<FJsonObject>();
 		Args->SetStringField(TEXT("tool_name"), Tool);
-		return Call(TEXT("tool_search"), Args).Data->GetObjectField(TEXT("tool"))->GetStringField(TEXT("text"));
+		return Call(TEXT("tool_search"), Args).Data->GetStringField(TEXT("text"));
 	};
 	const FString Read = Help(TEXT("bp_get_graph"));
 	TestTrue(FString::Printf(TEXT("bp_get_graph help is short: %d"), Read.Len()), Read.Len() < 6000 && Read.Contains(TEXT("- event:")));
 	const FString Edit = Help(TEXT("bp_apply_delta"));
-	TestTrue(TEXT("The script syntax is there in full, the arrays are not"), Edit.Contains(TEXT("asset /Game/A")) && !Edit.Contains(TEXT("- pin_defaults:")));
+	TestTrue(TEXT("The script syntax is there in full, the arrays are not"), Edit.Contains(TEXT("asset /Game/A")) && !Edit.Contains(TEXT("pin_defaults")));
+	const FString Material = Help(TEXT("material_apply_delta"));
+	TestTrue(TEXT("The short signature: ") + Material, Material.StartsWith(TEXT("material_apply_delta(session_id=None, asset_path=None, script=None, compile: bool=None, save: bool=None, dry_run: bool=None)\n")));
+	const TSharedRef<FJsonObject> Search = MakeShared<FJsonObject>();
+	Search->SetStringField(TEXT("query"), TEXT("material"));
+	const FString List = Call(TEXT("tool_search"), Search).Data->GetStringField(TEXT("text"));
+	TestTrue(FString::Printf(TEXT("A search is a short list: %d"), List.Len()), List.Len() < 3500 && List.Contains(TEXT("material_get_text(asset_path)\n    Read the graph")));
+	const TSharedRef<FJsonObject> NoScript = MakeShared<FJsonObject>();
+	NoScript->SetStringField(TEXT("asset_path"), TEXT("/Game/NoSuchAsset"));
+	NoScript->SetBoolField(TEXT("dry_run"), true);
+	TestTrue(TEXT("Refused: dry_run without a script"), Call(TEXT("material_apply_delta"), NoScript).ErrorMessage.Contains(TEXT("works only with 'script'")));
 	return true;
 }
 

@@ -44,10 +44,13 @@ public:
 		const TArray<FString>& Warnings = TArray<FString>());
 
 	/**
-	 * Generate a Python-style type signature from a tool's input schema.
-	 * e.g. "asset_search(search_dir: str, class_filter: str = \"\", ...) -> dict"
+	 * Generate a short Python-style signature from a tool's input schema, a parameter without a type is text.
+	 * e.g. "asset_search(search_dir, class_filter=\"\", limit: int=50)"
 	 */
 	static FString GenerateTypeSignature(const FString& ToolName, const TSharedPtr<FJsonObject>& InputSchema);
+
+	/** Whether a JSON parameter is left out of the help because the script of the tool does the same */
+	static bool IsReplacedByScript(const TSharedPtr<FJsonObject>& Parameters, const TSharedPtr<FJsonObject>& Parameter);
 
 	/**
 	 * Format a disk-spilled result envelope (produced by FClaireonOutputGate::RouteResult

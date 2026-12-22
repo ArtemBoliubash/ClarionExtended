@@ -243,12 +243,27 @@ FString FClaireonXmlFormatter::FormatExecuteResult(const IClaireonTool::FToolRes
 			// which returns a categories/tools catalog) appear empty on the wire.
 			if (Result.Data.IsValid())
 			{
-				FString DataJson;
-				TSharedRef<TJsonWriter<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>> DataWriter =
-					TJsonWriterFactory<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>::Create(&DataJson);
-				FJsonSerializer::Serialize(Result.Data.ToSharedRef(), DataWriter);
-				DataWriter->Close();
-				Xml += TEXT("<data>\n") + DataJson + TEXT("\n</data>\n");
+				// Text goes as it is, in JSON every line break and quote would be escaped
+				FString Text;
+				Result.Data->TryGetStringField(TEXT("text"), Text);
+				if (!Text.IsEmpty())
+				{
+					Xml += TEXT("<text>\n") + Text.TrimEnd() + TEXT("\n</text>\n");
+				}
+				const TSharedRef<FJsonObject> Rest = MakeShared<FJsonObject>(*Result.Data);
+				if (!Text.IsEmpty())
+				{
+					Rest->RemoveField(TEXT("text"));
+				}
+				if (Text.IsEmpty() || Rest->Values.Num() > 0)
+				{
+					FString DataJson;
+					TSharedRef<TJsonWriter<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>> DataWriter =
+						TJsonWriterFactory<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>::Create(&DataJson);
+					FJsonSerializer::Serialize(Rest, DataWriter);
+					DataWriter->Close();
+					Xml += TEXT("<data>\n") + DataJson + TEXT("\n</data>\n");
+				}
 			}
 
 			for (const FString& Warning : Result.Warnings)
@@ -432,128 +447,58 @@ FString FClaireonXmlFormatter::FormatSpilledResult(
 
 FString FClaireonXmlFormatter::GenerateTypeSignature(const FString& ToolName, const TSharedPtr<FJsonObject>& InputSchema)
 {
-	FString Sig = FString::Printf(TEXT("%s("), *ToolName);
-
-	if (!InputSchema.IsValid())
+	TArray<FString> Required;
+	TArray<FString> Optional;
+	const TSharedPtr<FJsonObject>* Parameters = nullptr;
+	if (InputSchema.IsValid() && InputSchema->TryGetObjectField(TEXT("properties"), Parameters))
 	{
-		Sig += TEXT(") -> dict");
-		return Sig;
-	}
-
-	const TSharedPtr<FJsonObject>* PropertiesPtr = nullptr;
-	if (!InputSchema->TryGetObjectField(TEXT("properties"), PropertiesPtr) || !PropertiesPtr || !(*PropertiesPtr).IsValid())
-	{
-		Sig += TEXT(") -> dict");
-		return Sig;
-	}
-
-	// Get required params list
-	TSet<FString> RequiredParams;
-	const TArray<TSharedPtr<FJsonValue>>* RequiredArray = nullptr;
-	if (InputSchema->TryGetArrayField(TEXT("required"), RequiredArray))
-	{
-		for (const TSharedPtr<FJsonValue>& Val : *RequiredArray)
+		TArray<FString> RequiredNames;
+		InputSchema->TryGetStringArrayField(TEXT("required"), RequiredNames);
+		for (const auto& Pair : (*Parameters)->Values)
 		{
-			FString ParamName;
-			if (Val->TryGetString(ParamName))
+			const FString Name(*Pair.Key);
+			const TSharedPtr<FJsonObject>* Parameter = nullptr;
+			if (!Pair.Value->TryGetObject(Parameter) || IsReplacedByScript(*Parameters, *Parameter))
 			{
-				RequiredParams.Add(ParamName);
+				continue;
 			}
+			// A parameter without a type is text
+			FString Type;
+			(*Parameter)->TryGetStringField(TEXT("type"), Type);
+			FString Text = Name;
+			Text += Type == TEXT("integer") ? TEXT(": int") : Type == TEXT("number") ? TEXT(": float") : Type == TEXT("boolean") ? TEXT(": bool")
+				: Type == TEXT("array") ? TEXT(": list") : Type == TEXT("object") ? TEXT(": dict") : TEXT("");
+			if (RequiredNames.Contains(Name))
+			{
+				Required.Add(Text);
+				continue;
+			}
+			FString Default = TEXT("None");
+			const TSharedPtr<FJsonValue> Value = (*Parameter)->TryGetField(TEXT("default"));
+			if (Value.IsValid() && Value->Type == EJson::Boolean)
+			{
+				Default = Value->AsBool() ? TEXT("True") : TEXT("False");
+			}
+			else if (Value.IsValid() && Value->Type == EJson::Number)
+			{
+				Default = FString::SanitizeFloat(Value->AsNumber(), 0);
+			}
+			else if (Value.IsValid() && Value->Type == EJson::String)
+			{
+				Default = TEXT("\"") + Value->AsString() + TEXT("\"");
+			}
+			Optional.Add(Text + TEXT("=") + Default);
 		}
 	}
+	Required.Append(Optional);
+	return ToolName + TEXT("(") + FString::Join(Required, TEXT(", ")) + TEXT(")");
+}
 
-	// Build parameter list
-	TArray<FString> ParamStrings;
-	for (const auto& Pair : (*PropertiesPtr)->Values)
-	{
-		const FString ParamName(*Pair.Key);
-		const TSharedPtr<FJsonObject>* PropObj = nullptr;
-
-		FString TypeStr = TEXT("any");
-		FString DefaultStr;
-
-		if (Pair.Value->TryGetObject(PropObj) && PropObj && (*PropObj).IsValid())
-		{
-			FString JsonType;
-			if ((*PropObj)->TryGetStringField(TEXT("type"), JsonType))
-			{
-				// Map JSON Schema types to Python types
-				if (JsonType == TEXT("string"))
-					TypeStr = TEXT("str");
-				else if (JsonType == TEXT("integer"))
-					TypeStr = TEXT("int");
-				else if (JsonType == TEXT("number"))
-					TypeStr = TEXT("float");
-				else if (JsonType == TEXT("boolean"))
-					TypeStr = TEXT("bool");
-				else if (JsonType == TEXT("array"))
-					TypeStr = TEXT("list");
-				else if (JsonType == TEXT("object"))
-					TypeStr = TEXT("dict");
-				else
-					TypeStr = JsonType;
-			}
-
-			// Check for default value
-			if ((*PropObj)->HasField(TEXT("default")))
-			{
-				const TSharedPtr<FJsonValue>& DefaultVal = (*PropObj)->Values[TEXT("default")];
-				if (DefaultVal->Type == EJson::String)
-				{
-					FString DefStr;
-					DefaultVal->TryGetString(DefStr);
-					DefaultStr = FString::Printf(TEXT(" = \"%s\""), *DefStr);
-				}
-				else if (DefaultVal->Type == EJson::Number)
-				{
-					double DefNum = 0;
-					DefaultVal->TryGetNumber(DefNum);
-					if (JsonType == TEXT("integer"))
-					{
-						DefaultStr = FString::Printf(TEXT(" = %d"), static_cast<int32>(DefNum));
-					}
-					else
-					{
-						DefaultStr = FString::Printf(TEXT(" = %g"), DefNum);
-					}
-				}
-				else if (DefaultVal->Type == EJson::Boolean)
-				{
-					bool DefBool = false;
-					DefaultVal->TryGetBool(DefBool);
-					DefaultStr = DefBool ? TEXT(" = True") : TEXT(" = False");
-				}
-			}
-		}
-
-		bool bIsRequired = RequiredParams.Contains(ParamName);
-
-		FString ParamStr = ParamName + TEXT(": ") + TypeStr;
-		if (!bIsRequired && DefaultStr.IsEmpty())
-		{
-			// Optional param with no explicit default
-			ParamStr += TEXT(" = None");
-		}
-		else
-		{
-			ParamStr += DefaultStr;
-		}
-
-		// Required params go first
-		if (bIsRequired)
-		{
-			ParamStrings.Insert(ParamStr, 0);
-		}
-		else
-		{
-			ParamStrings.Add(ParamStr);
-		}
-	}
-
-	Sig += FString::Join(ParamStrings, TEXT(", "));
-	Sig += TEXT(") -> dict");
-
-	return Sig;
+bool FClaireonXmlFormatter::IsReplacedByScript(const TSharedPtr<FJsonObject>& Parameters, const TSharedPtr<FJsonObject>& Parameter)
+{
+	FString Type;
+	Parameter->TryGetStringField(TEXT("type"), Type);
+	return Parameters->HasField(TEXT("script")) && (Type == TEXT("array") || Type == TEXT("object"));
 }
 
 FString FClaireonXmlFormatter::GenerateCategorySummary(const TMap<FString, TSharedPtr<IClaireonTool>>& Tools)
