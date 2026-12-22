@@ -92,7 +92,7 @@ Internal names are kept from Claireon: module `Claireon`, Python module `claireo
 - **No crossings:** pins and wires do not overlap, nodes do not cover other wires.
 - **Shared variable getters and pure nodes** are copied to each reader, so no long wires run across the whole graph.
 - **Event binding** (the red wire into `Bind Event`) goes through `Create Event` instead of a wire across half the graph.
-- **Only what the agent changed is laid out.** `bp_apply_delta` places new and rewired nodes and shifts their neighbours. What runs after an inserted piece moves right or down with its data nodes, an event stays under the event above it. Manual layout elsewhere in the graph is left alone.
+- **Only what the agent changed is laid out.** `bp_apply_delta` places new and rewired nodes and shifts their neighbours. What runs after an inserted piece moves right or down with its data nodes, an event stays under the event above it. The nodes around an inserted piece keep their place and their inputs as they lie. Manual layout elsewhere in the graph is left alone.
 - **Edits in different places stay there.** Every place a script touches is laid out on its own, the nodes after it make room for what was added. A new event or a removed node moves nothing.
 - **Comment boxes** wrap their nodes after layout.
 - **Reroute nodes** made by the layout keep their ids when the graph is laid out again, the ones placed by hand stay after an edit.

@@ -3111,6 +3111,8 @@ namespace ClaireonBlueprintHelpers
 	struct FAutoLayout_NodeState
 	{
 		uint32 Links = 0;
+		/** Only those of the data inputs */
+		uint32 DataLinks = 0;
 		uint32 Defaults = 0;
 	};
 
@@ -3131,7 +3133,9 @@ namespace ClaireonBlueprintHelpers
 			{
 				if (Linked && Linked->GetOwningNodeUnchecked())
 				{
-					NodeState.Links ^= HashCombine(GetTypeHash(Pin->PinId), GetTypeHash(Linked->PinId));
+					const uint32 Link = HashCombine(GetTypeHash(Pin->PinId), GetTypeHash(Linked->PinId));
+					NodeState.Links ^= Link;
+					NodeState.DataLinks ^= Pin->Direction == EGPD_Input && Pin->PinType.PinCategory != UEdGraphSchema_K2::PC_Exec ? Link : 0;
 				}
 			}
 			if (Pin->Direction == EGPD_Input)
@@ -3389,8 +3393,38 @@ namespace ClaireonBlueprintHelpers
 				}
 			}
 		}
+		// An old node that got only another exec wire keeps its inputs as they lie
+		const TMap<FGuid, FAutoLayout_NodeState>* State = AutoLayout_GraphStates.Find(Graph);
+		const TSet<const UEdGraphNode*> Given(Region);
+		const auto KeepsInputs = [&](const UEdGraphNode* Start)
+		{
+			TArray<const UEdGraphNode*> Feeders = { Start };
+			for (int32 Index = 0; Index < Feeders.Num(); ++Index)
+			{
+				const FAutoLayout_NodeState* Remembered = State ? State->Find(Feeders[Index]->NodeGuid) : nullptr;
+				if (!Remembered || Remembered->DataLinks != AutoLayout_NodeState(Feeders[Index]).DataLinks || (Index > 0 && Given.Contains(Feeders[Index])))
+				{
+					return false;
+				}
+				for (const UEdGraphPin* Pin : Feeders[Index]->Pins)
+				{
+					for (const UEdGraphPin* Linked : Pin && Pin->Direction == EGPD_Input ? Pin->LinkedTo : TArray<UEdGraphPin*>())
+					{
+						if (!HasExecPin(Linked->GetOwningNode()))
+						{
+							Feeders.AddUnique(Linked->GetOwningNode());
+						}
+					}
+				}
+			}
+			return HasExecPin(Start);
+		};
 		for (int32 Index = 0; Index < Region.Num(); ++Index)
 		{
+			if (KeepsInputs(Region[Index]))
+			{
+				continue;
+			}
 			for (UEdGraphPin* Pin : Region[Index]->Pins)
 			{
 				if (!Pin || Pin->Direction != EGPD_Input)
@@ -3475,7 +3509,6 @@ namespace ClaireonBlueprintHelpers
 		FClaireonLayoutMetrics Metrics;
 		float ViewZoom = 1.0f;
 		TSharedPtr<SGraphEditor> GraphEditor = AutoLayout_MeasureNodes(Graph, Metrics, &ViewZoom);
-		const TMap<FGuid, FAutoLayout_NodeState>* State = AutoLayout_GraphStates.Find(Graph);
 		TSet<const UEdGraphNode*> NewNodes;
 		for (const UEdGraphNode* Node : Region)
 		{
@@ -3601,7 +3634,9 @@ namespace ClaireonBlueprintHelpers
 					}
 				}
 			}
-			if (PredecessorsRight > PieceLeft)
+			// With nothing new left of the anchor its distance to them is the one the user made
+			const bool bAnchorFirst = Anchor && PieceLeft == Kept.FindChecked(Anchor).X;
+			if (PredecessorsRight > PieceLeft && !bAnchorFirst)
 			{
 				Offset.X += PredecessorsRight - PieceLeft;
 			}

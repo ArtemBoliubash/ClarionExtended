@@ -24,8 +24,8 @@ public:
 	/** Moves Nodes into place and returns the size used for every node; comment boxes among them wrap their members */
 	static TMap<const UEdGraphNode*, FIntPoint> Arrange(const TArray<UEdGraphNode*>& Nodes, const FClaireonLayoutMetrics& Metrics);
 	/** Moves the nodes around a piece that was just placed: what runs after it goes right, lower rows go down,
-	 * comment boxes keep their nodes. OldPlaces are the positions of the piece before it was placed */
-	static void MakeRoom(UEdGraph* Graph, const TArray<UEdGraphNode*>& Piece, const TSet<const UEdGraphNode*>& NewNodes, const TSet<const UEdGraphNode*>& Waiting, const TMap<const UEdGraphNode*, FIntPoint>& OldPlaces, const FClaireonLayoutMetrics& Metrics);
+	 * comment boxes keep their nodes. PiecePlaces are the positions of the piece before it was placed */
+	static void MakeRoom(UEdGraph* Graph, const TArray<UEdGraphNode*>& Piece, const TSet<const UEdGraphNode*>& NewNodes, const TSet<const UEdGraphNode*>& Waiting, const TMap<const UEdGraphNode*, FIntPoint>& PiecePlaces, const FClaireonLayoutMetrics& Metrics);
 
 private:
 	/** An exec node with the data nodes that feed it first, or a lone data node with its feeders */

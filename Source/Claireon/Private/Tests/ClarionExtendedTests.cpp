@@ -813,6 +813,56 @@ bool FClarionLayoutFarEditsTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_CUSTOM_SIMPLE_AUTOMATION_TEST(FClarionLayoutInsertTest, FClarionExtendedTestBase, "ClarionExtended.Layout.Insert",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FClarionLayoutInsertTest::RunTest(const FString& Parameters)
+{
+	ON_SCOPE_EXIT { Cleanup(); };
+	if (!MakeBlueprint() || !ApplyOk(TEXT("event Go:\n    PrintString(\"first\")\n    SetActorHiddenInGame(true)\n    PrintText(GetObjectName(self))")))
+	{
+		return false;
+	}
+	const auto Find = [this](const TCHAR* Title)
+	{
+		const TObjectPtr<UEdGraphNode>* Found = EventGraph()->Nodes.FindByPredicate([Title](const UEdGraphNode* Node) { return Node->GetNodeTitle(ENodeTitleType::ListView).ToString().StartsWith(Title); });
+		return Found ? Found->Get() : nullptr;
+	};
+	UEdGraphNode* First = Find(TEXT("Print String"));
+	UEdGraphNode* Reader = Find(TEXT("Print Text"));
+	UEdGraphNode* Feeder = Find(TEXT("Get Object Name"));
+	UEdGraphNode* Hidden = Find(TEXT("Set Actor Hidden"));
+	if (!TestTrue(TEXT("Nodes"), First && Reader && Feeder && Hidden))
+	{
+		return false;
+	}
+	// The user has the inputs under their node
+	Feeder->NodePosX = Reader->NodePosX - 40;
+	Feeder->NodePosY = Reader->NodePosY + 260;
+	for (const UEdGraphPin* Pin : Feeder->Pins)
+	{
+		if (Pin->Direction == EGPD_Input && !Pin->LinkedTo.IsEmpty())
+		{
+			Pin->LinkedTo[0]->GetOwningNode()->NodePosX = Feeder->NodePosX;
+			Pin->LinkedTo[0]->GetOwningNode()->NodePosY = Feeder->NodePosY + 120;
+		}
+	}
+	const auto At = [](const UEdGraphNode* Node) { return FIntPoint(Node->NodePosX, Node->NodePosY); };
+	const FIntPoint FirstAt = At(First);
+	const FIntPoint HiddenAt = At(Hidden);
+	const FIntPoint ReaderAt = At(Reader);
+	const FIntPoint Under = At(Feeder) - ReaderAt;
+	if (!ApplyOk(*FString::Printf(TEXT("after %s.then:\n    PrintString(\"new\")"), *Hidden->NodeGuid.ToString(EGuidFormats::Digits).Left(8))))
+	{
+		return false;
+	}
+	TestLayout();
+	TestEqual(TEXT("The start of the chain stays"), At(First), FirstAt);
+	TestEqual(TEXT("The node before the new one stays"), At(Hidden), HiddenAt);
+	TestEqual(TEXT("The input stays under its node"), At(Feeder) - At(Reader), Under);
+	TestTrue(FString::Printf(TEXT("Room for one node, %d"), At(Reader).X - ReaderAt.X), At(Reader).X - ReaderAt.X <= 300);
+	return true;
+}
+
 IMPLEMENT_CUSTOM_SIMPLE_AUTOMATION_TEST(FClarionLayoutEditsTest, FClarionExtendedTestBase, "ClarionExtended.Layout.ManyEdits",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 bool FClarionLayoutEditsTest::RunTest(const FString& Parameters)

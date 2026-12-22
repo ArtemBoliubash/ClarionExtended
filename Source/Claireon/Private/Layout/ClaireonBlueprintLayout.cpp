@@ -989,8 +989,27 @@ void FClaireonBlueprintLayout::ShiftUnit(FUnit& Unit, int32 X, int32 Y)
 	}
 }
 
-void FClaireonBlueprintLayout::MakeRoom(UEdGraph* Graph, const TArray<UEdGraphNode*>& Piece, const TSet<const UEdGraphNode*>& NewNodes, const TSet<const UEdGraphNode*>& Waiting, const TMap<const UEdGraphNode*, FIntPoint>& OldPlaces, const FClaireonLayoutMetrics& Metrics)
+void FClaireonBlueprintLayout::MakeRoom(UEdGraph* Graph, const TArray<UEdGraphNode*>& Piece, const TSet<const UEdGraphNode*>& NewNodes, const TSet<const UEdGraphNode*>& Waiting, const TMap<const UEdGraphNode*, FIntPoint>& PiecePlaces, const FClaireonLayoutMetrics& Metrics)
 {
+	// Inputs that are no part of the piece go with their old node
+	TMap<const UEdGraphNode*, FIntPoint> OldPlaces = PiecePlaces;
+	TArray<FUnit> Units = CollectUnits(Graph);
+	for (const FUnit& Unit : Units)
+	{
+		const FIntPoint* Old = NewNodes.Contains(Unit.Main) ? nullptr : PiecePlaces.Find(Unit.Main);
+		const FIntPoint Way = Old ? FIntPoint(Unit.Main->NodePosX, Unit.Main->NodePosY) - *Old : FIntPoint::ZeroValue;
+		for (UEdGraphNode* Node : Unit.Nodes)
+		{
+			if (Old && !PiecePlaces.Contains(Node))
+			{
+				OldPlaces.Add(Node, FIntPoint(Node->NodePosX, Node->NodePosY));
+				Node->Modify();
+				Node->NodePosX += Way.X;
+				Node->NodePosY += Way.Y;
+			}
+		}
+	}
+
 	TMap<const UEdGraphNode*, FIntPoint> Sizes;
 	TMap<const UEdGraphNode*, int32> Rails;
 	for (UEdGraphNode* Node : Graph->Nodes)
@@ -1053,7 +1072,6 @@ void FClaireonBlueprintLayout::MakeRoom(UEdGraph* Graph, const TArray<UEdGraphNo
 		}
 	}
 
-	TArray<FUnit> Units = CollectUnits(Graph);
 	for (FUnit& Unit : Units)
 	{
 		Unit.bMoved = Unit.Nodes.ContainsByPredicate([&Piece](UEdGraphNode* Node) { return Piece.Contains(Node); });
