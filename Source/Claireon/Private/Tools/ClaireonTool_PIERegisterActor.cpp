@@ -61,7 +61,7 @@ IClaireonTool::FToolResult ClaireonTool_PIERegisterActor::Execute(const TSharedP
 
 	if (!GEditor->IsPlaySessionInProgress())
 	{
-		return MakeErrorResult(TEXT("PIE is not running. Start a PIE session first with pie_start."));
+		return MakeErrorResult(TEXT("PIE is not running. Start a PIE session first with pie_start_async."));
 	}
 
 	// Locate the PIE world. Required so we can scope the actor lookup -- a path

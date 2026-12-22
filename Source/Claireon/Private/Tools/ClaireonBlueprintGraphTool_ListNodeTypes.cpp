@@ -21,9 +21,8 @@ TArray<FString> ClaireonBlueprintGraphTool_ListNodeTypes::GetSearchKeywords() co
 
 FString ClaireonBlueprintGraphTool_ListNodeTypes::GetDescription() const
 {
-    return TEXT("List every node_type bp_add_node accepts, as a structured array of "
-                "{alias, kind, required_params, optional_params, description}. Read from the same registry "
-                "bp_add_node dispatches on, so the list cannot drift from what actually works. Read-only; "
+    return TEXT("List every node type a bp_apply_delta script can make, as a structured array of "
+                "{alias, kind, required_params, optional_params, description}. Read-only, "
                 "needs no session and takes no asset.");
 }
 
@@ -47,7 +46,6 @@ FToolResult ClaireonBlueprintGraphTool_ListNodeTypes::Execute(const TSharedPtr<F
         switch (Kind)
         {
         case ClaireonBlueprintNodeTypes::ENodeTypeKind::Factory:   return TEXT("factory");
-        case ClaireonBlueprintNodeTypes::ENodeTypeKind::Inline:    return TEXT("inline");
         case ClaireonBlueprintNodeTypes::ENodeTypeKind::Shorthand: return TEXT("shorthand");
         case ClaireonBlueprintNodeTypes::ENodeTypeKind::Generic:   return TEXT("generic");
         default:                                                   return TEXT("unknown");
@@ -101,7 +99,7 @@ FToolResult ClaireonBlueprintGraphTool_ListNodeTypes::Execute(const TSharedPtr<F
         "'K2Node_MakeArray' or a project K2Node subclass name directly also works."));
 
     return MakeSuccessResult(Data, FString::Printf(
-        TEXT("%d of %d bp_add_node node_type(s)."), NodeTypesArray.Num(), TotalCount));
+        TEXT("%d of %d node type(s)."), NodeTypesArray.Num(), TotalCount));
 }
 
 // ----------------------------------------------------------------------------
@@ -111,23 +109,20 @@ FToolResult ClaireonBlueprintGraphTool_ListNodeTypes::Execute(const TSharedPtr<F
 FString ClaireonBlueprintGraphTool_ListNodeTypes::GetFullDescription() const
 {
     return TEXT(
-        "Enumerates bp_add_node's whole node_type space as structured data, so a caller "
+        "Lists the node types of a bp_apply_delta script as structured data, so a caller "
         "can discover what is constructible instead of guessing from prose.\n\n"
         "Data.node_types is a JSON ARRAY (not a text blob) of objects:\n"
-        "  alias           -- the string to pass as node_type\n"
-        "  kind            -- 'factory' | 'inline' | 'shorthand' | 'generic'\n"
+        "  alias           -- the type to write in the script, 'id = Type key=value'\n"
+        "  kind            -- 'factory' | 'shorthand' | 'generic'\n"
         "  required_params -- params the call is rejected without\n"
         "  optional_params -- params that change the result but may be omitted\n"
         "  description     -- one line on what the node is and any gotcha\n\n"
         "'shorthand' entries are rewritten to a MacroInstance of the engine's "
-        "StandardMacros library. 'inline' entries are built by dedicated branches in "
-        "bp_add_node; a few of them (Tunnel, FunctionEntry) are find-only and locate an "
-        "existing node rather than creating one.\n\n"
+        "StandardMacros library.\n\n"
         "Data.generic_escape_hatch documents how to reach node classes that have no "
         "alias, including the rule that a class-shaped node_type auto-routes through "
         "Generic.\n\n"
-        "The table is the same one bp_add_node dispatches on, so this list cannot drift "
-        "from the dispatchable surface. Optional 'filter' narrows by alias substring.");
+        "Optional 'filter' narrows by alias substring.");
 }
 
 FString ClaireonBlueprintGraphTool_ListNodeTypes::GetExampleUsage() const

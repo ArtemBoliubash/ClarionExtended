@@ -423,7 +423,7 @@ namespace Cl628IdxInternal
 	 * (loose plural match), in [0, 1]. Zero when the operation is empty.
 	 *
 	 * This is the second half of the P2-20 signal: the domain boost is flat
-	 * within a category, so it cannot rank bp_apply_spec over bp_apply_delta
+	 * within a category, so it cannot rank one apply tool over another
 	 * for "apply spec blueprint" -- prose matches ("spec"* prefix hits on
 	 * "specify"/"specific" in sibling descriptions) outweigh the name token
 	 * under bm25 length normalization. An operation token is a term the tool

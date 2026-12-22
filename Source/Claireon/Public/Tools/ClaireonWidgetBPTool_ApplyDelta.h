@@ -7,10 +7,7 @@
 
 class UWidgetBlueprint;
 
-/**
- * WidgetBP apply_delta MCP tool. Thin wrapper around
- * FClaireonDeltaApplicator_WidgetBP. Connect phase = reparent (D5).
- */
+/** Edits a Widget Blueprint with a text script */
 class CLAIREON_API FClaireonWidgetBPTool_ApplyDelta : public IClaireonTool
 {
 public:

@@ -731,7 +731,7 @@ IClaireonTool::FToolResult ClaireonTool_GetBlueprintProperties::Execute(const TS
 
 			// cdo_fields_text: ImportText-form values for exactly the fields whose
 			// value DIFFERS from the parent class default. This is the replayable
-			// CDO diff -- feed each entry to bp_set_cdo_property(property_name,
+			// CDO diff -- feed each entry to a 'default' line of bp_apply_delta (property_name,
 			// value) on a copy to reproduce the source's CDO state (cdo_fields'
 			// depth-limited JSON is lossy for arrays/structs and cannot round-trip).
 			UObject* ParentCDO = IsValid(Blueprint->ParentClass)

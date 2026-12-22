@@ -16,7 +16,7 @@ FString ClaireonWidgetBPTool_ListWidgetClasses::GetOperation() const { return TE
 
 FString ClaireonWidgetBPTool_ListWidgetClasses::GetDescription() const
 {
-    return TEXT("List UWidget subclasses the editor can instantiate. Stateless / read-only / non-session: never mutates and does not require an open session, though one may be passed for symmetry. Optionally filter by case-insensitive substring or restrict to panel classes only. Use to discover valid widget_class values for widgetbp_add_widget.");
+    return TEXT("List UWidget subclasses the editor can instantiate. Stateless / read-only / non-session: never mutates and does not require an open session, though one may be passed for symmetry. Optionally filter by case-insensitive substring or restrict to panel classes only. Use to find the classes for a widgetbp_apply_delta script.");
 }
 
 TSharedPtr<FJsonObject> ClaireonWidgetBPTool_ListWidgetClasses::GetInputSchema() const

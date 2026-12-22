@@ -8,7 +8,6 @@
 #include "ClaireonBridge.h"
 #include "Dom/JsonObject.h"
 #include "Dom/JsonValue.h"
-#include "Tools/ClaireonSpecApplicator_Blueprint.h"
 #include "Tools/ClaireonBlueprintGraphEditToolBase_Internal.h"
 #include "ClaireonLog.h"
 #include "ClaireonSafeExec.h"
@@ -226,7 +225,7 @@ FToolResult ClaireonBlueprintGraphTool_Open::Execute(const TSharedPtr<FJsonObjec
 		// graph. Historically the requested graph was silently dropped, then the
 		// "refuse" policy forced a bp_close + bp_open round trip per graph change.
 		// Since the caller names the graph explicitly, retargeting is exactly the
-		// requested behavior (same mechanism as bp_switch_graph): observable via
+		// requested behavior: observable via
 		// the status line and cursor history, never silent.
 		UEdGraph* ExistingGraph = Data->Graph.Get();
 		// Requires Graph: reopening a graph-less MacroLibrary/Interface session must not

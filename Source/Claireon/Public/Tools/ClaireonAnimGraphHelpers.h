@@ -100,12 +100,6 @@ namespace ClaireonAnimGraphHelpers
 	/** Serialize all pins on a node with full connection details and type info. */
 	TArray<TSharedPtr<FJsonValue>> SerializeAllPins(const UEdGraphNode* Node, bool bIncludeDefaults = true);
 
-	/**
-	 * Serialize the runtime FAnimNode struct properties from an UAnimGraphNode_Base.
-	 * Uses UProperty reflection to read the inner FAnimNode member.
-	 */
-	TSharedPtr<FJsonObject> SerializeAnimNodeProperties(UAnimGraphNode_Base* AnimNode);
-
 	// ========================================================================
 	// Property Bindings & Fast Path
 	// ========================================================================
@@ -139,29 +133,6 @@ namespace ClaireonAnimGraphHelpers
 	 * OnStateEntered, OnStateLeft, OnStateFullyBlended, etc.).
 	 */
 	TArray<TSharedPtr<FJsonValue>> SerializeNodeBoundEvents(UEdGraphNode* Node, UAnimBlueprint* AnimBP);
-
-	// ========================================================================
-	// State Machine
-	// ========================================================================
-
-	/** Serialize state machine topology: entry state, states, transitions, conduits. */
-	TSharedPtr<FJsonObject> SerializeStateMachine(UAnimationStateMachineGraph* SMGraph);
-
-	/** Serialize full transition details including blend settings and condition graph. */
-	TSharedPtr<FJsonObject> SerializeTransition(UAnimStateTransitionNode* TransNode);
-
-	// ========================================================================
-	// Class Settings & Blueprint Metadata
-	// ========================================================================
-
-	/** Serialize animation blueprint class settings (parent, skeleton, interfaces, flags). */
-	TSharedPtr<FJsonObject> SerializeClassSettings(UAnimBlueprint* AnimBP);
-
-	/** Serialize all blueprint variables. */
-	TArray<TSharedPtr<FJsonValue>> SerializeVariables(UAnimBlueprint* AnimBP);
-
-	/** Serialize all blueprint functions with thread safety flags. */
-	TArray<TSharedPtr<FJsonValue>> SerializeFunctions(UAnimBlueprint* AnimBP);
 
 	// ========================================================================
 	// Analysis & Warnings

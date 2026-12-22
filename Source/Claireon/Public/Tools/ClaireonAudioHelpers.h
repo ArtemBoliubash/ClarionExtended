@@ -71,7 +71,7 @@ EClaireonAudioAssetKind AudioAssetKindFromString(FStringView Str);
 EClaireonAudioAssetKind ResolveAudioAssetKindFromPath(const FString& AssetPath, FString& OutError);
 
 /**
- * Helper functions for the audio_inspect / audio_edit / audio_apply tools.
+ * Helper functions of the audio tools
  * Parallels ClaireonNiagaraHelpers. All signatures here are the stable surface; implementations
  * land incrementally across stages 000-006.
  */
@@ -80,10 +80,6 @@ namespace ClaireonAudioHelpers
 	/** Resolves AssetPath via ClaireonPathResolver::Resolve, loads the UObject, classifies into OutKind.
 	 *  Returns nullptr and writes to OutError on failure (unresolved path, load failure, unsupported class). */
 	UObject* LoadAudioAsset(const FString& AssetPath, EClaireonAudioAssetKind& OutKind, FString& OutError);
-
-	/** Convert a JSON value to string form for property writes (matches the bundled tool's
-	 *  JsonValueToString helper). Numbers are formatted as integers when finite-and-whole. */
-	FString JsonValueToString(const TSharedPtr<FJsonValue>& V);
 
 	/** Reflection-populated short-name -> USoundNode subclass map. Lazy-initialized on first call.
 	 *  Short names: strip "SoundNode" prefix, convert to snake_case. e.g. USoundNodeWavePlayer -> "wave_player". */

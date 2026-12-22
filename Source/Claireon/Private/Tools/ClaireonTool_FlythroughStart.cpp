@@ -120,7 +120,7 @@ IClaireonTool::FToolResult ClaireonTool_FlythroughStart::Execute(const TSharedPt
 {
 	if (!IsValid(GEditor) || !GEditor->IsPlaySessionInProgress())
 	{
-		return MakeErrorResult(TEXT("PIE is not running. Start a PIE session first with pie_start"));
+		return MakeErrorResult(TEXT("PIE is not running. Start a PIE session first with pie_start_async"));
 	}
 
 	if (FClaireonFlythroughManager::GetActive())

@@ -25,7 +25,7 @@ FString ClaireonBlueprintGraphTool_AddFunction::GetOperation() const { return TE
 
 FString ClaireonBlueprintGraphTool_AddFunction::GetDescription() const
 {
-	return TEXT("Create a new user-defined function graph on the Blueprint in the open editing session. Requires open session_id from bp_open (or pass asset_path to auto-open). Transactional. Parity with animbp_add_function for regular Blueprints. The function_name must be unique on the BP. Accepts either session_id or asset_path; auto-opens a session when asset_path is supplied.");
+	return TEXT("Create a new user-defined function graph on the Blueprint in the open editing session. Requires open session_id from bp_open (or pass asset_path to auto-open). Transactional. The function_name must be unique on the BP. Accepts either session_id or asset_path; auto-opens a session when asset_path is supplied.");
 }
 
 TSharedPtr<FJsonObject> ClaireonBlueprintGraphTool_AddFunction::GetInputSchema() const
@@ -107,7 +107,7 @@ FToolResult ClaireonBlueprintGraphTool_AddFunction::AddFunction_Impl(
 					TEXT("Use the add_function_override operation with function_name='%s'. A new function of this name overrides nothing and will not compile."),
 					*Conflict.ResolvedFunctionName.ToString())
 				: FString::Printf(
-					TEXT("Implement the event instead: add_node with node_type='EventOverride' and function_name='%s'. A new function of this name overrides nothing and will not compile."),
+					TEXT("Implement the event instead: 'e = event %s'. A new function of this name overrides nothing and will not compile."),
 					*Conflict.ResolvedFunctionName.ToString());
 			break;
 		case ClaireonBlueprintHelpers::FCustomEventNameConflict::EKind::ParentFunction:

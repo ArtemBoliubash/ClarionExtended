@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: MIT
 
 #include "Tools/ClaireonWidgetBPTool_ApplyDelta.h"
-#include "Tools/FClaireonDeltaApplicator_WidgetBP.h"
 #include "Tools/FToolSchemaBuilder.h"
 #include "Tools/ClaireonAssetUtils.h"
 #include "ClaireonPathResolver.h"
@@ -26,41 +25,29 @@ TSharedPtr<FJsonObject> FClaireonWidgetBPTool_ApplyDelta::GetInputSchema() const
 {
 	FToolSchemaBuilder S;
 	S.AddString(TEXT("session_id"), TEXT("Existing widgetbp edit session id (mutually exclusive with asset_path)."));
-	S.AddString(TEXT("asset_path"), TEXT("Widget Blueprint asset path; opens a temporary session if no session_id is provided. Fail-on-missing."));
+	S.AddString(TEXT("asset_path"), TEXT("Widget Blueprint asset path"));
 	S.AddString(TEXT("script"), TEXT("Edits as text, the form widgetbp_get_text shows. Indentation is the tree: "
 		"'TextBlock as Title' under '#Panel' makes a widget there ('at 0' gives its place), 'Text = \"Hi\"' sets a property, "
 		"'Slot.Padding = (Left=4)' the placement in the panel, '#Title' under another panel moves it there, 'slot #Name' is a named slot, "
 		"'del #Title' removes a widget with all in it, '# comment'. 'Text <- GetTitle' or 'Text <- Stats.Name' binds a property, '<- None' ends it. "
 		"'Animation as FadeIn' (not indented) takes the lines of level_sequence_apply_delta: 'Playback = 0..20', 'Possessable as Title', under it 'FloatTrack', "
-		"'Property = RenderOpacity', 'Section', 'Keys = 0: 0 | 10: 1'. 'Widget = Title.Slot' or 'self' binds to the slot or the whole widget. 'del Animation #FadeIn'."));
+		"'Property = RenderOpacity', 'Section', 'Keys = 0: 0 | 10: 1'. 'Widget = Title.Slot' or 'self' binds to the slot or the whole widget. 'del Animation #FadeIn'."), true);
 	S.AddBoolean(TEXT("compile"), TEXT("Compile and list errors."));
 	S.AddBoolean(TEXT("save"), TEXT("Compile and save, a read-only file is checked out first. Not saved with compile errors."));
 	S.AddBoolean(TEXT("dry_run"), TEXT("Only check it."));
-	S.AddObject(TEXT("remove_nodes"), TEXT("Phase 2 entries: widget names (strings) or {name|id} objects."));
-	S.AddObject(TEXT("nodes"), TEXT("Phase 3 entries: {id, type, parent_id?, name?, slot_properties?{}}. type is widget class (short or path)."));
-	S.AddObject(TEXT("connections"), TEXT("Phase 4 entries (reparent, D5): {widget_id, new_parent_id, new_parent_slot_id?}. Delegates to ClaireonWidgetHelpers::MoveWidget."));
 	return S.Build();
 }
 
 IClaireonTool::FToolResult FClaireonWidgetBPTool_ApplyDelta::Execute(const TSharedPtr<FJsonObject>& Arguments)
 {
 	FString Script;
-	if (Arguments->TryGetStringField(TEXT("script"), Script))
+	Arguments->TryGetStringField(TEXT("script"), Script);
+	FToolResult Result = RunScript(Arguments, Script);
+	if (Result.bIsError)
 	{
-		FToolResult Result = RunScript(Arguments, Script);
-		if (Result.bIsError)
-		{
-			Result.ErrorMessage = ClaireonTool_ApplyBlueprintDelta::WithCode(Result.ErrorMessage);
-		}
-		return Result;
+		Result.ErrorMessage = ClaireonTool_ApplyBlueprintDelta::WithCode(Result.ErrorMessage);
 	}
-	FString Error;
-	if (FClaireonTreeText::HasScriptOption(Arguments, Error))
-	{
-		return MakeErrorResult(Error);
-	}
-	FClaireonDeltaApplicator_WidgetBP Applicator;
-	return Applicator.ApplyDelta(Arguments, TEXT("[Claireon] Apply WidgetBP Delta (batch)"));
+	return Result;
 }
 
 UWidgetBlueprint* FClaireonWidgetBPTool_ApplyDelta::Load(const TSharedPtr<FJsonObject>& Arguments, FString& OutError)

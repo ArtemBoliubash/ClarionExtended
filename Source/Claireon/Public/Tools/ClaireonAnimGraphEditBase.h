@@ -61,12 +61,6 @@ protected:
 	/** Build the standard state response with graph nodes and cursor. */
 	FToolResult BuildStateResponse(const FString& SessionId, FAnimGraphEditToolData* Data);
 
-	/**
-	 * Refresh the Blueprint editor in-place without closing/reopening it (no tab switching).
-	 * Finds the open FBlueprintEditor for the asset and calls RefreshEditors().
-	 * No-op if the editor is not open.
-	 */
-	static void RefreshBlueprintEditorInPlace(UBlueprint* Blueprint);
 };
 
 // Macro to reduce declaration boilerplate for individual animgraph edit tool classes.

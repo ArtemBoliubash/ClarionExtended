@@ -452,173 +452,6 @@ namespace ClaireonBlueprintHelpers
 		return false;
 	}
 
-	void PropagateWildcardTypesViaLinks(TArray<UEdGraphNode*> SeedNodes, int32 MaxIterations)
-	{
-		// Extracted verbatim from ClaireonBlueprintGraphTool_ConnectPins so the literal-write
-		// path in SetPinValue can run the same forward propagation after promoting a pin.
-		//
-		// TryCreateConnection's K2 schema path resolves wildcards on UK2Node_CallArrayFunction /
-		// UK2Node_Select / UK2Node_MakeArray, but generic wildcard pins on tunnels/knots/macro
-		// instances can survive with category "wildcard" after the link is made. Fixed-point
-		// loop: for each wildcard pin still holding category=wildcard, if its linked neighbors
-		// have a resolved category, propagate the neighbor's type onto the pin.
-		// NotifyPinConnectionListChanged on the owner lets the K2 node re-coerce sibling pins.
-		// The iteration cap guards against pathological cycles in macro graphs.
-		const FName WildcardCat = UEdGraphSchema_K2::PC_Wildcard;
-		auto IsWildcard = [&WildcardCat](const UEdGraphPin* Pin) -> bool
-		{
-			return Pin && Pin->PinType.PinCategory == WildcardCat;
-		};
-
-		for (int32 Iter = 0; Iter < MaxIterations; ++Iter)
-		{
-			bool bChangedAny = false;
-
-			TArray<UEdGraphNode*> NodesToScan;
-			for (UEdGraphNode* Seed : SeedNodes)
-			{
-				if (IsValid(Seed)) { NodesToScan.AddUnique(Seed); }
-			}
-			// Expand to include any node touched by our seeds' current links.
-			for (UEdGraphNode* Seed : SeedNodes)
-			{
-				if (!IsValid(Seed)) { continue; }
-				for (UEdGraphPin* Pin : Seed->Pins)
-				{
-					if (!Pin) { continue; }
-					for (UEdGraphPin* Linked : Pin->LinkedTo)
-					{
-						if (Linked) { NodesToScan.AddUnique(Linked->GetOwningNodeUnchecked()); }
-					}
-				}
-			}
-
-			for (UEdGraphNode* N : NodesToScan)
-			{
-				if (!IsValid(N)) { continue; }
-				for (UEdGraphPin* WildPin : N->Pins)
-				{
-					if (!IsWildcard(WildPin) || WildPin->LinkedTo.Num() == 0) { continue; }
-					// Find a linked neighbor whose category is resolved.
-					const UEdGraphPin* ResolvedNeighbor = nullptr;
-					for (UEdGraphPin* Linked : WildPin->LinkedTo)
-					{
-						if (Linked && Linked->PinType.PinCategory != WildcardCat)
-						{
-							ResolvedNeighbor = Linked;
-							break;
-						}
-					}
-					if (!ResolvedNeighbor) { continue; }
-
-					// Copy the neighbor's pin type (preserves container kind: Array / Set / Map
-					// / Single). This is the same propagation pattern UK2Node_CallArrayFunction
-					// uses internally.
-					WildPin->PinType = ResolvedNeighbor->PinType;
-					if (UEdGraphNode* Owner = WildPin->GetOwningNodeUnchecked(); IsValid(Owner))
-					{
-						// NotifyPinConnectionListChanged is K2-specific; UEdGraphNode base class
-						// doesn't expose it. Cast first; if not a K2Node, fall back to graph-level
-						// notification which UK2Node's override also routes through.
-						if (UK2Node* K2Owner = Cast<UK2Node>(Owner); IsValid(K2Owner))
-						{
-							K2Owner->NotifyPinConnectionListChanged(WildPin);
-						}
-						else if (UEdGraph* OwnerGraph = Owner->GetGraph(); IsValid(OwnerGraph))
-						{
-							OwnerGraph->NotifyGraphChanged();
-						}
-					}
-					bChangedAny = true;
-				}
-			}
-
-			if (!bChangedAny)
-			{
-				break;
-			}
-		}
-	}
-
-	void PromoteWildcardContainerElementPin(UEdGraphPin* ElementPin, const FEdGraphPinType& InferredType)
-	{
-		if (!ElementPin)
-		{
-			return;
-		}
-
-		// The pin's own container kind is authoritative -- element pins are always
-		// EPinContainerType::None and the inferred type never carries a meaningful one.
-		const EPinContainerType PreservedContainer = ElementPin->PinType.ContainerType;
-		ElementPin->PinType = InferredType;
-		ElementPin->PinType.ContainerType = PreservedContainer;
-
-		UEdGraphNode* Node = ElementPin->GetOwningNodeUnchecked();
-		if (!IsValid(Node))
-		{
-			return;
-		}
-
-		if (UK2Node_MakeContainer* MakeNode = Cast<UK2Node_MakeContainer>(Node); IsValid(MakeNode))
-		{
-			// Mirror what UK2Node_MakeContainer::NotifyPinConnectionListChanged does for the
-			// linked case, invoked directly because there is no link to trigger the hook.
-			TArray<UEdGraphPin*> KeyPins;
-			TArray<UEdGraphPin*> ValuePins;
-			MakeNode->GetKeyAndValuePins(KeyPins, ValuePins);
-			const bool bIsValuePin = ValuePins.Contains(ElementPin);
-
-			if (UEdGraphPin* OutputPin = MakeNode->GetOutputPin())
-			{
-				if (bIsValuePin)
-				{
-					// Map value half lives in PinValueType, not the pin type proper.
-					if (OutputPin->PinType.PinValueType.TerminalCategory == UEdGraphSchema_K2::PC_Wildcard)
-					{
-						OutputPin->PinType.PinValueType.TerminalCategory = InferredType.PinCategory;
-						OutputPin->PinType.PinValueType.TerminalSubCategory = InferredType.PinSubCategory;
-						OutputPin->PinType.PinValueType.TerminalSubCategoryObject = InferredType.PinSubCategoryObject;
-					}
-				}
-				else if (OutputPin->PinType.PinCategory == UEdGraphSchema_K2::PC_Wildcard)
-				{
-					// Preserve the output's container kind (Array / Set / Map).
-					OutputPin->PinType.PinCategory = InferredType.PinCategory;
-					OutputPin->PinType.PinSubCategory = InferredType.PinSubCategory;
-					OutputPin->PinType.PinSubCategoryObject = InferredType.PinSubCategoryObject;
-				}
-			}
-
-			// Sibling propagation: other still-wildcard element pins of the same half
-			// (key vs value) take the promoted type too. New behavior -- the engine only
-			// promotes siblings in response to a real connection.
-			const TArray<UEdGraphPin*>& Siblings = bIsValuePin ? ValuePins : KeyPins;
-			for (UEdGraphPin* Sibling : Siblings)
-			{
-				if (!Sibling || Sibling == ElementPin) { continue; }
-				if (Sibling->PinType.PinCategory != UEdGraphSchema_K2::PC_Wildcard) { continue; }
-				const EPinContainerType SiblingContainer = Sibling->PinType.ContainerType;
-				Sibling->PinType = InferredType;
-				Sibling->PinType.ContainerType = SiblingContainer;
-			}
-		}
-
-		// Deliberately NOT calling NotifyPinConnectionListChanged here. On an unlinked
-		// pin it takes the reset-to-wildcard branch (K2Node_MakeContainer.cpp:265), whose
-		// PinsInUse check is driven by DoesDefaultValueMatchAutogenerated(). The caller
-		// has not written the literal yet at this point, so the default still matches and
-		// the node would undo the promotion we just made. The pin types above are set
-		// directly, which is what that hook would have done for a linked pin anyway.
-		if (UEdGraph* OwnerGraph = Node->GetGraph(); IsValid(OwnerGraph))
-		{
-			OwnerGraph->NotifyGraphChanged();
-		}
-
-		// The now-typed pin may sit on a node with other links elsewhere in the graph
-		// that still need forward propagation.
-		PropagateWildcardTypesViaLinks({Node});
-	}
-
 	namespace ClaireonBlueprintHelpers_FindNodesByTitle_Internal
 	{
 		/** Return the first line of a node title with trailing whitespace stripped.
@@ -942,28 +775,6 @@ namespace ClaireonBlueprintHelpers
 		return TEXT("ubergraph");
 	}
 
-	bool ParseGraphKind(const FString& Wire, EClaireonGraphKind& OutKind)
-	{
-		static const EClaireonGraphKind AllKinds[] = {
-			EClaireonGraphKind::Ubergraph,
-			EClaireonGraphKind::Function,
-			EClaireonGraphKind::Macro,
-			EClaireonGraphKind::DelegateSignature,
-			EClaireonGraphKind::InterfaceImplementation,
-			EClaireonGraphKind::Extension,
-		};
-
-		for (const EClaireonGraphKind Kind : AllKinds)
-		{
-			if (Wire.Equals(GraphKindToWireString(Kind), ESearchCase::IgnoreCase))
-			{
-				OutKind = Kind;
-				return true;
-			}
-		}
-		return false;
-	}
-
 	TArray<FGraphEnumerationEntry> EnumerateTopLevelGraphs(UBlueprint* Blueprint)
 	{
 		TArray<FGraphEnumerationEntry> Result;
@@ -1031,40 +842,6 @@ namespace ClaireonBlueprintHelpers
 		}
 
 		return Result;
-	}
-
-	TArray<UEdGraphPin*> FindCompatiblePins(UEdGraphNode* Node, UEdGraphPin* Pin)
-	{
-		TArray<UEdGraphPin*> CompatiblePins;
-
-		if (!IsValid(Node) || !Pin)
-		{
-			return CompatiblePins;
-		}
-
-		const UEdGraphSchema_K2* Schema = Cast<UEdGraphSchema_K2>(Node->GetSchema());
-		if (!IsValid(Schema))
-		{
-			return CompatiblePins;
-		}
-
-		// Find pins with opposite direction
-		EEdGraphPinDirection OppositeDirection = (Pin->Direction == EGPD_Input) ? EGPD_Output : EGPD_Input;
-
-		for (UEdGraphPin* NodePin : Node->Pins)
-		{
-			if (NodePin && NodePin->Direction == OppositeDirection)
-			{
-				// Check if connection is possible
-				FPinConnectionResponse Response = Schema->CanCreateConnection(Pin, NodePin);
-				if (Response.Response == CONNECT_RESPONSE_MAKE || Response.Response == CONNECT_RESPONSE_BREAK_OTHERS_A || Response.Response == CONNECT_RESPONSE_BREAK_OTHERS_B || Response.Response == CONNECT_RESPONSE_BREAK_OTHERS_AB)
-				{
-					CompatiblePins.Add(NodePin);
-				}
-			}
-		}
-
-		return CompatiblePins;
 	}
 
 	namespace ClaireonBlueprintHelpers_Private
@@ -1692,22 +1469,6 @@ namespace ClaireonBlueprintHelpers
 		return ParseVariableTypeChecked(Base);
 	}
 
-	FEdGraphPinType ParseVariableType(const FString& TypeString)
-	{
-		FParseVariableTypeResult Local = ParseVariableTypeChecked(TypeString);
-		if (!Local.bSucceeded)
-		{
-			UE_LOG(LogClaireon, Warning,
-				TEXT("[ParseVariableType] legacy-path parse failed for '%s': %s -- falling back to String."),
-				*TypeString, *Local.Error);
-			// The unchecked parser falls back to String for unknown types.
-			FEdGraphPinType Fallback;
-			Fallback.PinCategory = UEdGraphSchema_K2::PC_String;
-			return Fallback;
-		}
-		return Local.PinType;
-	}
-
 	FString FormatVariableTypeString(const FEdGraphPinType& PinType)
 	{
 		// Format both the main type and map value terminal for replay.
@@ -2115,7 +1876,7 @@ namespace ClaireonBlueprintHelpers
 							TEXT("Use the add_function_override operation with function_name='%s' so the graph implements the real event."),
 							*Conflict.ResolvedFunctionName.ToString())
 						: FString::Printf(
-							TEXT("Create the override instead: node_type='EventOverride' with function_name='%s'. A Custom Event of this name does not override it, never runs, and does not compile."),
+							TEXT("Create the override instead: 'e = event %s'. A Custom Event of this name does not override it, never runs, and does not compile."),
 							*Conflict.ResolvedFunctionName.ToString());
 				}
 				else
@@ -2151,7 +1912,7 @@ namespace ClaireonBlueprintHelpers
 					TEXT("'%s' is a function on implemented interface %s."),
 					*EventName, *Conflict.OwnerName);
 				Conflict.Remedy = FString::Printf(
-					TEXT("Implement the interface function rather than shadowing it: node_type='EventOverride' with function_name='%s' for an event-type interface function, or edit the interface function graph of that name. A Custom Event beside it is a different function that no interface call reaches."),
+					TEXT("Implement the interface function rather than shadowing it: 'e = event %s' for an event-type interface function, or edit the interface function graph of that name. A Custom Event beside it is a different function that no interface call reaches."),
 					*Conflict.ResolvedFunctionName.ToString());
 				return Conflict;
 			}
@@ -3065,44 +2826,6 @@ namespace ClaireonBlueprintHelpers
 
 		return FString::Printf(TEXT("Available nodes (%d of %d):\n%s"),
 			FMath::Min(Count, MaxCount), TotalNodes, *Result);
-	}
-
-	FString FormatAvailablePins(UEdGraphNode* Node)
-	{
-		if (!IsValid(Node))
-			return TEXT("");
-
-		FString Result;
-		for (UEdGraphPin* Pin : Node->Pins)
-		{
-			if (!Pin)
-				continue;
-			FString Direction = (Pin->Direction == EGPD_Input) ? TEXT("input") : TEXT("output");
-			Result += FString::Printf(TEXT("  %s (%s)\n"), *Pin->GetName(), *Direction);
-		}
-		return Result;
-	}
-
-	TArray<UEdGraphNode*> FindNodesByClassAndTitle(UEdGraph* Graph, const FString& ClassName, const FString& Title)
-	{
-		TArray<UEdGraphNode*> Results;
-		if (!IsValid(Graph))
-			return Results;
-
-		for (UEdGraphNode* Node : Graph->Nodes)
-		{
-			if (!IsValid(Node))
-				continue;
-
-			bool bClassMatch = ClassName.IsEmpty() || Node->GetClass()->GetName().Contains(ClassName);
-			bool bTitleMatch = Title.IsEmpty() || Node->GetNodeTitle(ENodeTitleType::ListView).ToString().Contains(Title);
-
-			if (bClassMatch && bTitleMatch)
-			{
-				Results.Add(Node);
-			}
-		}
-		return Results;
 	}
 
 	bool IsBlueprintAssetClass(const FString& ClassName)

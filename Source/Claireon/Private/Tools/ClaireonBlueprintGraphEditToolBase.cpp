@@ -204,7 +204,7 @@ FToolResult ClaireonBlueprintGraphEditToolBase::BuildStateResponse(const FString
 {
 	// Deliberately NOT Data->IsValid(): that requires a live Graph as well, and a
 	// session on a MacroLibrary/Interface Blueprint legitimately has none until
-	// bp_add_macro or bp_add_function creates one. Reporting state is exactly what
+	// bp_add_macro or a func line creates one. Reporting state is exactly what
 	// such a session needs to be able to do; the graph-less branch below handles it.
 	if (!Data || !Data->Blueprint.IsValid())
 	{
@@ -311,7 +311,7 @@ FToolResult ClaireonBlueprintGraphEditToolBase::BuildStateResponse(const FString
 	// No active graph. MacroLibrary and Interface Blueprints have no ubergraph
 	// (FBlueprintEditorUtils::DoesSupportEventGraphs is false for both), so a
 	// session on one legitimately has Data->Graph == null until bp_add_macro or
-	// bp_add_function creates a graph. Both the "changed" and "full" blocks below
+	// a func line creates a graph. Both the "changed" and "full" blocks below
 	// dereference Graph unconditionally, so answer here instead.
 	// =========================================================================
 	if (!IsValid(Graph))
@@ -324,7 +324,7 @@ FToolResult ClaireonBlueprintGraphEditToolBase::BuildStateResponse(const FString
 		NoGraphText += FString::Printf(TEXT("## Session\nSession ID: %s\nBlueprint: %s\n\n"),
 			bReadOnlyNoSession ? TEXT("(none -- read-only, no session opened)") : *SessionId,
 			IsValid(Blueprint) ? *Blueprint->GetPathName() : TEXT("<invalid>"));
-		NoGraphText += TEXT("Graph: (none -- no active graph; call bp_add_macro to create one, then bp_add_node targets it)\n");
+		NoGraphText += TEXT("Graph: (none -- no active graph; bp_add_macro or a 'func' line of bp_apply_delta creates one)\n");
 		return MakeSuccessResultWithHint(ResponseData, NoGraphText + GuidCorrectionNote, SessionHint);
 	}
 
@@ -1142,10 +1142,10 @@ bool ClaireonBlueprintGraphEditToolBase::ResolveOrOpenSession(
 			return false;
 		}
 
-		// Success or ReusedExistingSession: populate ToolData if needed.
+		// The asset or the graph of a reused session may be deleted and made again
 		const FString& OpenedSessionId = OpenResult.SessionId;
 		FBlueprintEditToolData* Data = ToolData.Find(OpenedSessionId);
-		if (!Data)
+		if (!Data || Data->Blueprint.Get() != Blueprint || (Graph && !Data->Graph.IsValid()))
 		{
 			InitToolDataForSession(OpenedSessionId, Blueprint, Graph);
 			Data = ToolData.Find(OpenedSessionId);

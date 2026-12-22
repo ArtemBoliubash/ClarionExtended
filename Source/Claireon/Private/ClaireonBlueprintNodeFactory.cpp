@@ -19,6 +19,16 @@
 // K2Node includes — mirrors Operation_AddNode's include set
 #include "K2Node.h"
 #include "K2Node_AsyncAction.h"
+#include "K2Node_AddComponent.h"
+#include "K2Node_AddDelegate.h"
+#include "K2Node_AssignDelegate.h"
+#include "K2Node_CallDelegate.h"
+#include "K2Node_ClearDelegate.h"
+#include "K2Node_ComponentBoundEvent.h"
+#include "K2Node_CreateDelegate.h"
+#include "K2Node_RemoveDelegate.h"
+#include "K2Node_Timeline.h"
+#include "Engine/TimelineTemplate.h"
 #include "K2Node_CallFunction.h"
 #include "K2Node_CallArrayFunction.h"
 #include "K2Node_CallDataTableFunction.h"
@@ -67,6 +77,7 @@
 #include "Animation/AnimBlueprint.h"
 
 #include "Kismet2/BlueprintEditorUtils.h"
+#include "Kismet2/KismetEditorUtilities.h"
 #include "Kismet/BlueprintAsyncActionBase.h"
 #include "Misc/PackageName.h"
 #include "UObject/PropertyPortFlags.h"
@@ -279,12 +290,6 @@ namespace ClaireonBlueprintNodeFactory
 	}
 	using namespace ClaireonBlueprintNodeFactory_Private;
 
-	// ------------------------------------------------------------------------
-	// CreateNode — typed dispatch for K2 node creation.
-	// Mirrors the node_type surface of Operation_AddNode (see that file for the
-	// canonical schema documentation). The two are intentionally kept in sync;
-	// unifying them into a single dispatcher is tracked as a follow-up refactor.
-	// ------------------------------------------------------------------------
 
 	FCreateResult CreateNode(
 		UBlueprint* Blueprint,
@@ -341,20 +346,7 @@ namespace ClaireonBlueprintNodeFactory
 			}
 			Params->TryGetStringField(TEXT("function_class"), FunctionClass);
 
-			// Accept the dotted "Class.Function" spelling in function_name.
-			//
-			// bp_apply_spec's node specs carry `function: "KismetSystemLibrary.PrintString"`,
-			// and ClaireonSpecApplicator_Blueprint renames that field to function_name
-			// verbatim. Nothing then split it, so the lookup below asked for a UFunction
-			// literally named "KismetSystemLibrary.PrintString", never found one, and
-			// authored an unbound node. Before the P1-9d pin guard that node was committed
-			// with a success status, so bp_apply_spec reported applying a CallFunction node
-			// it had actually left dead -- for every dotted spec, silently.
-			//
-			// Splitting here rather than in the applicator fixes bp_add_node and
-			// bp_apply_delta at the same choke point. UFunction names cannot contain a
-			// dot, so the last dot is unambiguously the class/function boundary, and an
-			// explicit function_class always wins over the dotted form.
+			// function_name may be "Class.Function", a function name has no dot and an explicit function_class wins
 			bool bClassCameFromDottedName = false;
 			if (FunctionClass.IsEmpty())
 			{
@@ -1104,6 +1096,176 @@ namespace ClaireonBlueprintNodeFactory
 			NewNode = EventNode;
 			Desc = FString::Printf(TEXT("Event Override: %s"), *TargetFunc->GetName());
 		}
+		else if (NodeType == TEXT("AddDelegate") || NodeType == TEXT("RemoveDelegate") || NodeType == TEXT("ClearDelegate")
+			|| NodeType == TEXT("CallDelegate") || NodeType == TEXT("AssignDelegate"))
+		{
+			FString DelegateName, TargetClass;
+			if (!Params->TryGetStringField(TEXT("delegate_name"), DelegateName))
+			{
+				Out.Error = FString::Printf(TEXT("%s: missing required field 'delegate_name'"), *NodeType);
+				return Out;
+			}
+			UClass* Owner = IsValid(Blueprint->SkeletonGeneratedClass) ? Blueprint->SkeletonGeneratedClass : Blueprint->ParentClass;
+			const bool bSelf = !Params->TryGetStringField(TEXT("target_class"), TargetClass) || TargetClass.IsEmpty();
+			if (!bSelf)
+			{
+				ClaireonNameResolver::FNameResolveResult R;
+				Owner = ClaireonNameResolver::ResolveClassName(TargetClass, nullptr, R);
+				if (!IsValid(Owner)) { Out.Error = R.Error; return Out; }
+				if (!R.ResolutionNote.IsEmpty()) Out.Warnings.Add(R.ResolutionNote);
+			}
+			const FMulticastDelegateProperty* Delegate = FindFProperty<FMulticastDelegateProperty>(Owner, FName(*DelegateName));
+			if (!Delegate)
+			{
+				Out.Error = FString::Printf(TEXT("%s: '%s' has no event dispatcher '%s'"), *NodeType, *GetNameSafe(Owner), *DelegateName);
+				return Out;
+			}
+			const TSubclassOf<UK2Node_BaseMCDelegate> NodeClass = NodeType == TEXT("AddDelegate") ? UK2Node_AddDelegate::StaticClass()
+				: NodeType == TEXT("RemoveDelegate") ? UK2Node_RemoveDelegate::StaticClass()
+				: NodeType == TEXT("ClearDelegate") ? UK2Node_ClearDelegate::StaticClass()
+				: NodeType == TEXT("CallDelegate") ? UK2Node_CallDelegate::StaticClass()
+				: UK2Node_AssignDelegate::StaticClass();
+			UK2Node_BaseMCDelegate* N = NewObject<UK2Node_BaseMCDelegate>(Graph, NodeClass);
+			N->SetFromProperty(Delegate, bSelf, Owner);
+			NewNode = N;
+			Desc = FString::Printf(TEXT("%s: %s"), *NodeType, *DelegateName);
+			if (NodeType == TEXT("AssignDelegate"))
+			{
+				FString EventName = DelegateName + TEXT("_Event");
+				Params->TryGetStringField(TEXT("event_name"), EventName);
+				PostAllocate = [N, Graph, EventName, Position]()
+				{
+					const UFunction* Signature = N->GetDelegateSignature();
+					UK2Node_CustomEvent* Event = Signature ? UK2Node_CustomEvent::CreateFromFunction(Position + FVector2D(-150, 150), Graph, EventName, Signature, false) : nullptr;
+					if (Event)
+					{
+						GetDefault<UEdGraphSchema_K2>()->TryCreateConnection(Event->FindPin(UK2Node_Event::DelegateOutputName), N->GetDelegatePin());
+					}
+				};
+			}
+		}
+		else if (NodeType == TEXT("CreateDelegate"))
+		{
+			FString FunctionName;
+			if (!Params->TryGetStringField(TEXT("function_name"), FunctionName))
+			{
+				Out.Error = TEXT("CreateDelegate: missing required field 'function_name'");
+				return Out;
+			}
+			UK2Node_CreateDelegate* N = NewObject<UK2Node_CreateDelegate>(Graph);
+			N->SelectedFunctionName = FName(*FunctionName);
+			NewNode = N;
+			Desc = FString::Printf(TEXT("Create Delegate: %s"), *FunctionName);
+		}
+		else if (NodeType == TEXT("ComponentBoundEvent"))
+		{
+			FString ComponentName, DelegateName;
+			if (!Params->TryGetStringField(TEXT("component_name"), ComponentName) || !Params->TryGetStringField(TEXT("delegate_name"), DelegateName))
+			{
+				Out.Error = TEXT("ComponentBoundEvent: missing required field 'component_name' or 'delegate_name'");
+				return Out;
+			}
+			const FObjectProperty* Component = FindFProperty<FObjectProperty>(Blueprint->SkeletonGeneratedClass, FName(*ComponentName));
+			if (!Component || !Component->PropertyClass->IsChildOf<UActorComponent>())
+			{
+				Out.Error = FString::Printf(TEXT("ComponentBoundEvent: the Blueprint has no component '%s'"), *ComponentName);
+				return Out;
+			}
+			const FMulticastDelegateProperty* Delegate = FindFProperty<FMulticastDelegateProperty>(Component->PropertyClass, FName(*DelegateName));
+			if (!Delegate)
+			{
+				Out.Error = FString::Printf(TEXT("ComponentBoundEvent: %s has no event '%s'"), *Component->PropertyClass->GetName(), *DelegateName);
+				return Out;
+			}
+			if (const UK2Node* Bound = FKismetEditorUtilities::FindBoundEventForComponent(Blueprint, Delegate->GetFName(), Component->GetFName()))
+			{
+				Out.Error = FString::Printf(TEXT("ComponentBoundEvent: %s.%s exists already (node GUID: %s), use that node"), *ComponentName, *DelegateName, *Bound->NodeGuid.ToString());
+				return Out;
+			}
+			UK2Node_ComponentBoundEvent* N = NewObject<UK2Node_ComponentBoundEvent>(Graph);
+			N->InitializeComponentBoundEventParams(Component, Delegate);
+			NewNode = N;
+			Desc = FString::Printf(TEXT("Event: %s.%s"), *ComponentName, *DelegateName);
+		}
+		else if (NodeType == TEXT("Timeline"))
+		{
+			FString TimelineName;
+			if (!Params->TryGetStringField(TEXT("timeline_name"), TimelineName))
+			{
+				Out.Error = TEXT("Timeline: missing required field 'timeline_name'");
+				return Out;
+			}
+			if (Blueprint->FindTimelineTemplateByVariableName(FName(*TimelineName)))
+			{
+				Out.Error = FString::Printf(TEXT("Timeline '%s' exists already"), *TimelineName);
+				return Out;
+			}
+			Blueprint->Modify();
+			UTimelineTemplate* Template = FBlueprintEditorUtils::AddNewTimeline(Blueprint, FName(*TimelineName));
+			if (!Template)
+			{
+				Out.Error = FString::Printf(TEXT("Timeline '%s' was not made, only the event graphs of an actor have timelines"), *TimelineName);
+				return Out;
+			}
+			bool bFlag = false;
+			Template->bAutoPlay = Params->TryGetBoolField(TEXT("autoplay"), bFlag) && bFlag;
+			Template->bLoop = Params->TryGetBoolField(TEXT("loop"), bFlag) && bFlag;
+			Params->TryGetNumberField(TEXT("length"), Template->TimelineLength);
+			UK2Node_Timeline* N = NewObject<UK2Node_Timeline>(Graph);
+			N->TimelineName = FName(*TimelineName);
+			N->TimelineGuid = Template->TimelineGuid;
+			NewNode = N;
+			Desc = FString::Printf(TEXT("Timeline: %s"), *TimelineName);
+		}
+		else if (NodeType == TEXT("AddComponent"))
+		{
+			FString ComponentClassName;
+			if (!Params->TryGetStringField(TEXT("component_class"), ComponentClassName))
+			{
+				Out.Error = TEXT("AddComponent: missing required field 'component_class'");
+				return Out;
+			}
+			ClaireonNameResolver::FNameResolveResult R;
+			UClass* ComponentClass = ClaireonNameResolver::ResolveClassName(ComponentClassName, UActorComponent::StaticClass(), R);
+			if (!IsValid(ComponentClass)) { Out.Error = R.Error; return Out; }
+			if (!R.ResolutionNote.IsEmpty()) Out.Warnings.Add(R.ResolutionNote);
+			if (!Blueprint->GeneratedClass || !FBlueprintEditorUtils::IsActorBased(Blueprint))
+			{
+				Out.Error = TEXT("AddComponent: only a compiled Blueprint of an actor has such nodes");
+				return Out;
+			}
+			// The values of the new component live in a template of the Blueprint, the node names it
+			Blueprint->Modify();
+			const FName TemplateName = MakeUniqueObjectName(Blueprint->GeneratedClass, ComponentClass,
+				FName(*(UK2Node_AddComponent::ComponentTemplateNamePrefix + ComponentClass->GetName())));
+			UActorComponent* Template = NewObject<UActorComponent>(Blueprint->GeneratedClass, ComponentClass, TemplateName, RF_ArchetypeObject | RF_Public | RF_Transactional);
+			Blueprint->ComponentTemplates.Add(Template);
+			UK2Node_AddComponent* N = NewObject<UK2Node_AddComponent>(Graph);
+			N->FunctionReference.SetFromField<UFunction>(AActor::StaticClass()->FindFunctionByName(UK2Node_AddComponent::GetAddComponentFunctionName()), true);
+			N->TemplateType = ComponentClass;
+			NewNode = N;
+			PostAllocate = [N, Template, ComponentClass]()
+			{
+				N->GetReturnValuePin()->PinType.PinSubCategoryObject = ComponentClass;
+				N->GetTemplateNamePinChecked()->DefaultValue = Template->GetName();
+				N->ReconstructNode();
+			};
+			Desc = FString::Printf(TEXT("Add Component: %s"), *ComponentClass->GetName());
+		}
+		else if (NodeType == TEXT("FunctionResult"))
+		{
+			TArray<UK2Node_FunctionEntry*> Entries;
+			Graph->GetNodesOfClass(Entries);
+			if (Entries.IsEmpty())
+			{
+				Out.Error = TEXT("FunctionResult: the graph is no function");
+				return Out;
+			}
+			UK2Node_FunctionResult* N = NewObject<UK2Node_FunctionResult>(Graph);
+			N->FunctionReference = Entries[0]->FunctionReference;
+			NewNode = N;
+			Desc = TEXT("Return Node");
+		}
 		else if (NodeType == TEXT("Knot"))
 		{
 			NewNode = NewObject<UK2Node_Knot>(Graph);
@@ -1590,9 +1752,7 @@ namespace ClaireonBlueprintNodeFactory
 			}
 
 			Out.Error = FString::Printf(
-				TEXT("Unsupported node_type '%s' in factory. Use 'Generic' with 'class_name' for custom types, "
-				     "or bp_add_node for typed support not yet in the factory "
-				     "(SpawnActor variants, Delegate nodes, Timeline)."), *NodeType);
+				TEXT("Unsupported node_type '%s' in factory. Use 'Generic' with 'class_name' for custom types."), *NodeType);
 			// Registry names sharing a part with the typo, or one or two letters off from it or from their start
 			TArray<FString> Close;
 			const FString Typed = NodeType.ToLower();

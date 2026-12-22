@@ -18,8 +18,8 @@ FString ClaireonPCGGraphTool_Create::GetDescription() const
 {
 	return TEXT("Create a new, empty UPCGGraph asset at the given /Game/ content path. The graph "
 				"starts with only its built-in Input and Output nodes. Non-session and immediate; "
-				"errors if an asset already exists at that path. Follow with pcg_open to begin "
-				"editing, or pass the path straight to pcg_apply_delta / pcg_apply_spec.");
+				"errors if an asset already exists at that path. pcg_apply_delta "
+				"fills it.");
 }
 
 TSharedPtr<FJsonObject> ClaireonPCGGraphTool_Create::GetInputSchema() const

@@ -6,7 +6,6 @@
 #include "Tools/FToolSchemaBuilder.h"
 #include "ClaireonBlueprintHelpers.h"
 #include "Dom/JsonObject.h"
-#include "Tools/ClaireonSpecApplicator_Blueprint.h"
 #include "Tools/ClaireonBlueprintGraphEditToolBase_Internal.h"
 #include "ClaireonLog.h"
 #include "ClaireonSafeExec.h"
@@ -103,7 +102,7 @@ FString ClaireonBlueprintGraphTool_InspectNode::GetOperation() const { return TE
 
 FString ClaireonBlueprintGraphTool_InspectNode::GetDescription() const
 {
-    return TEXT("Return a single node as compact text (every pin with type, links, default; format=json for the structured form) from the open Blueprint editing session without dumping the whole graph. Requires open session_id from bp_open (or pass asset_path to auto-open). Read-only. Pair with bp_get_state to navigate, then drill in here for property-level detail. Accepts either session_id or asset_path; auto-opens a session when asset_path is supplied.");
+    return TEXT("Return a single node as compact text (every pin with type, links, default; format=json for the structured form) from the open Blueprint editing session without dumping the whole graph. Requires open session_id from bp_open (or pass asset_path to auto-open). Read-only. Accepts either session_id or asset_path; auto-opens a session when asset_path is supplied.");
 }
 
 TSharedPtr<FJsonObject> ClaireonBlueprintGraphTool_InspectNode::GetInputSchema() const
@@ -146,7 +145,7 @@ FToolResult ClaireonBlueprintGraphTool_InspectNode::Execute(const TSharedPtr<FJs
 	if (Cast<UAnimGraphNode_Base>(Node))
 	{
 		return MakeErrorResult(FString::Printf(
-			TEXT("Node %s is an AnimGraph node; use animbp_get_node to inspect AnimGraph nodes."),
+			TEXT("Node %s is an AnimGraph node; use animbp_get_text to read AnimGraph nodes."),
 			*Node->NodeGuid.ToString(EGuidFormats::Digits)));
 	}
 

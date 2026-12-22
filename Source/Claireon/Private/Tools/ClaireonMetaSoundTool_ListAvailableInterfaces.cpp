@@ -23,8 +23,8 @@ FString FClaireonMetaSoundTool_ListAvailableInterfaces::GetDescription() const
 {
 	return TEXT("Return all registered MetaSound frontend interface names (e.g. 'UE.Spatialization', "
 				"'UE.Source.Stereo'). Stateless / read-only / non-session: reads the interface registry, "
-				"so no open session is required. Use it to discover the exact name to put in the "
-				"interfaces[] section of metasound_apply_spec. Returns {interfaces:[{name, "
+				"so no open session is required. The names go into the 'interface' "
+				"lines of metasound_apply_delta. Returns {interfaces:[{name, "
 				"major_version, minor_version}, ...]}.");
 }
 

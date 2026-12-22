@@ -192,7 +192,7 @@ Before creating new ViewModels, check whether the project already has ones that 
    - Use `claireon.asset_list` to browse `/Game/UI/ViewModels/` or similar paths
 
 2. Inspect matching ViewModels:
-   - Use `claireon.widgetbp_get_tree` with `include_mvvm_bindings: true` on existing widgets that use them
+   - Use `claireon.widgetbp_get_text` on existing widgets that use them
    - Check if the ViewModel's properties cover the fields you need
 
 3. If an existing ViewModel matches:
@@ -475,7 +475,7 @@ After all widgets are added and configured:
 
 ### Step 6: Verify the result
 
-Use `claireon.widgetbp_get_tree` to inspect the final widget tree:
+Use `claireon.widgetbp_get_text` to inspect the final widget tree:
 
 ```json
 {

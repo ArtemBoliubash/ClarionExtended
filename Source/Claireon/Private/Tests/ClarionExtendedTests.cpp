@@ -37,6 +37,7 @@
 #include "K2Node_FunctionResult.h"
 #include "K2Node_VariableGet.h"
 #include "Kismet2/BlueprintEditorUtils.h"
+#include "Kismet2/KismetEditorUtilities.h"
 #include "Internationalization/Regex.h"
 #include "Misc/PackageName.h"
 #include "Misc/ScopeExit.h"
@@ -57,7 +58,9 @@
 #include "Channels/MovieSceneChannelProxy.h"
 #include "Channels/MovieSceneDoubleChannel.h"
 #include "Components/StateTreeComponentSchema.h"
+#include "Algo/Count.h"
 #include "Engine/PointLight.h"
+#include "Engine/TimelineTemplate.h"
 #include "LevelSequence.h"
 #include "MetasoundDocumentInterface.h"
 #include "MetasoundFrontendDocument.h"
@@ -427,6 +430,21 @@ bool FClarionScriptRollbackTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("No variable after a dry run"), Blueprint->NewVariables.IsEmpty());
 	TestEqual(TEXT("Graph text"), ReadText(), Before);
 	return true;
+}
+
+IMPLEMENT_CUSTOM_SIMPLE_AUTOMATION_TEST(FClarionScriptRecreatedTest, FClarionExtendedTestBase, "ClarionExtended.Script.RecreatedAsset",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FClarionScriptRecreatedTest::RunTest(const FString& Parameters)
+{
+	ON_SCOPE_EXIT { Cleanup(); };
+	if (!MakeBlueprint() || !ApplyOk(TEXT("e = event Go")))
+	{
+		return false;
+	}
+	// Deleted by hand, the session of the path stays open
+	ObjectTools::ForceDeleteObjects({ Blueprint }, /*ShowConfirmation=*/false);
+	Blueprint = FKismetEditorUtilities::CreateBlueprint(AActor::StaticClass(), CreatePackage(*AssetPath), *FPackageName::GetShortName(AssetPath), BPTYPE_Normal);
+	return TestNotNull(TEXT("New Blueprint"), Blueprint) && ApplyOk(TEXT("e = event Again")) && TestTrue(TEXT("The new asset is edited: ") + ReadText(), ReadText().Contains(TEXT("Again")));
 }
 
 IMPLEMENT_CUSTOM_SIMPLE_AUTOMATION_TEST(FClarionScriptGettersTest, FClarionExtendedTestBase, "ClarionExtended.Script.Getters",
@@ -1043,13 +1061,61 @@ bool FClarionSaveTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+IMPLEMENT_CUSTOM_SIMPLE_AUTOMATION_TEST(FClarionEventNodesTest, FClarionExtendedTestBase, "ClarionExtended.Script.EventNodes",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FClarionEventNodesTest::RunTest(const FString& Parameters)
+{
+	if (!MakeBlueprint())
+	{
+		return false;
+	}
+	ON_SCOPE_EXIT { Cleanup(); };
+	const TSharedRef<FJsonObject> Component = MakeShared<FJsonObject>();
+	Component->SetStringField(TEXT("asset_path"), AssetPath);
+	Component->SetStringField(TEXT("component_class"), TEXT("BoxComponent"));
+	Component->SetStringField(TEXT("component_name"), TEXT("Box"));
+	TestFalse(TEXT("A component"), Call(TEXT("bp_add_component"), Component).bIsError);
+	const auto Run = [this](const TCHAR* What, const TCHAR* Script)
+	{
+		const TSharedRef<FJsonObject> Args = MakeShared<FJsonObject>();
+		Args->SetStringField(TEXT("asset_path"), AssetPath);
+		Args->SetStringField(TEXT("script"), Script);
+		Args->SetBoolField(TEXT("compile"), true);
+		const IClaireonTool::FToolResult Result = Call(TEXT("bp_apply_delta"), Args);
+		TestFalse(FString::Printf(TEXT("%s: %s"), What, *Result.ErrorMessage), Result.bIsError);
+		TestTrue(FString::Printf(TEXT("%s compiles: %s"), What, *Result.Summary), Blueprint->Status != BS_Error);
+	};
+	const auto Count = [this](const TCHAR* Class)
+	{
+		return (int32)Algo::CountIf(EventGraph()->Nodes, [Class](const UEdGraphNode* Node) { return Node->GetClass()->GetName() == Class; });
+	};
+	Run(TEXT("Event of a component"), TEXT("over = event Box.OnComponentBeginOverlap\np = KismetSystemLibrary.PrintString\nover -> p"));
+	Run(TEXT("Block of a component event"), TEXT("event Box.OnComponentEndOverlap(OtherActor):\n    PrintString(GetObjectName(OtherActor))"));
+	Run(TEXT("Block of an event that is there"), TEXT("after \"On Component End Overlap (Box)\".then:\n    PrintString(\"more\")"));
+	TestEqual(TEXT("Component events"), Count(TEXT("K2Node_ComponentBoundEvent")), 2);
+	Run(TEXT("Timeline"), TEXT("t = Timeline timeline_name=Fade length=2 loop=true\ne = event ReceiveBeginPlay\ne -> t.Play"));
+	const UTimelineTemplate* Timeline = Blueprint->FindTimelineTemplateByVariableName(TEXT("Fade"));
+	TestTrue(TEXT("Timeline settings"), Timeline && Timeline->bLoop && FMath::IsNearlyEqual(Timeline->TimelineLength, 2.f));
+	Run(TEXT("Bind an event"), TEXT("h = event HandleHit in=Other:Actor\nb = AddDelegate delegate_name=OnDestroyed\nd = AssignDelegate delegate_name=OnActorBeginOverlap\nb -> d"));
+	TestEqual(TEXT("Bind node"), Count(TEXT("K2Node_AddDelegate")), 1);
+	TestEqual(TEXT("Assign node with its event"), Count(TEXT("K2Node_AssignDelegate")), 1);
+	Run(TEXT("Add Component node"), TEXT("a = AddComponent component_class=PointLightComponent"));
+	TestEqual(TEXT("Component template"), Blueprint->ComponentTemplates.Num(), 1);
+
+	const TSharedRef<FJsonObject> Twice = MakeShared<FJsonObject>();
+	Twice->SetStringField(TEXT("asset_path"), AssetPath);
+	Twice->SetStringField(TEXT("script"), TEXT("x = event Box.OnComponentBeginOverlap"));
+	TestTrue(TEXT("A second event of the same kind is refused"), Call(TEXT("bp_apply_delta"), Twice).bIsError);
+	return true;
+}
+
 IMPLEMENT_CUSTOM_SIMPLE_AUTOMATION_TEST(FClarionReadInPIETest, FClarionExtendedTestBase, "ClarionExtended.Read.WhilePlaying",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
 bool FClarionReadInPIETest::RunTest(const FString& Parameters)
 {
 	FClaireonServer* Server = FModuleManager::GetModuleChecked<FClaireonModule>(TEXT("Claireon")).GetServer();
-	for (const TCHAR* Name : { TEXT("python_execute"), TEXT("bp_get_graph"), TEXT("bp_inspect_node"), TEXT("bp_list_graphs"), TEXT("bp_get_state"), TEXT("bp_search"),
-		TEXT("bp_get_properties"), TEXT("bp_get_component_details"), TEXT("behaviortree_inspect"), TEXT("level_sequence_inspect"), TEXT("uobject_inspect"), TEXT("log_tail") })
+	for (const TCHAR* Name : { TEXT("python_execute"), TEXT("bp_get_graph"), TEXT("bp_inspect_node"), TEXT("bp_list_graphs"), TEXT("bp_search"),
+		TEXT("bp_get_properties"), TEXT("bp_get_component_details"), TEXT("behaviortree_get_text"), TEXT("level_sequence_get_text"), TEXT("uobject_inspect"), TEXT("log_tail") })
 	{
 		const TSharedPtr<IClaireonTool> Tool = Server->FindTool(Name);
 		if (TestNotNull(Name, Tool.Get()))
@@ -1100,15 +1166,11 @@ bool FClarionToolHelpTest::RunTest(const FString& Parameters)
 	const FString Edit = Help(TEXT("bp_apply_delta"));
 	TestTrue(TEXT("The script syntax is there in full, the arrays are not"), Edit.Contains(TEXT("asset /Game/A")) && !Edit.Contains(TEXT("pin_defaults")));
 	const FString Material = Help(TEXT("material_apply_delta"));
-	TestTrue(TEXT("The short signature: ") + Material, Material.StartsWith(TEXT("material_apply_delta(session_id=None, asset_path=None, script=None, compile: bool=None, save: bool=None, dry_run: bool=None)\n")));
+	TestTrue(TEXT("The short signature: ") + Material, Material.StartsWith(TEXT("material_apply_delta(asset_path, script, compile: bool=None, save: bool=None, dry_run: bool=None)\n")));
 	const TSharedRef<FJsonObject> Search = MakeShared<FJsonObject>();
 	Search->SetStringField(TEXT("query"), TEXT("material"));
 	const FString List = Call(TEXT("tool_search"), Search).Data->GetStringField(TEXT("text"));
 	TestTrue(FString::Printf(TEXT("A search is a short list: %d"), List.Len()), List.Len() < 3500 && List.Contains(TEXT("material_get_text(asset_path, all: bool=None)\n    Read a material")));
-	const TSharedRef<FJsonObject> NoScript = MakeShared<FJsonObject>();
-	NoScript->SetStringField(TEXT("asset_path"), TEXT("/Game/NoSuchAsset"));
-	NoScript->SetBoolField(TEXT("dry_run"), true);
-	TestTrue(TEXT("Refused: dry_run without a script"), Call(TEXT("material_apply_delta"), NoScript).ErrorMessage.Contains(TEXT("works only with 'script'")));
 	return true;
 }
 
@@ -1179,37 +1241,15 @@ bool FClarionBehaviorTreeTest::RunTest(const FString& Parameters)
 		return false;
 	}
 
-	const TSharedRef<FJsonObject> OpenArgs = MakeShared<FJsonObject>();
-	OpenArgs->SetStringField(TEXT("asset_path"), AssetPath);
-	const IClaireonTool::FToolResult Opened = Call(TEXT("behaviortree_open"), OpenArgs);
-	if (Opened.bIsError)
+	const TSharedRef<FJsonObject> Args = MakeShared<FJsonObject>();
+	Args->SetStringField(TEXT("asset_path"), AssetPath);
+	Args->SetStringField(TEXT("script"), TEXT("Root\n  BTComposite_Selector as main\n    @BTService_DefaultFocus\n    @BTDecorator_Blackboard\n"));
+	const IClaireonTool::FToolResult Result = Call(TEXT("behaviortree_apply_delta"), Args);
+	TestFalse(TEXT("behaviortree_apply_delta: ") + Result.ErrorMessage, Result.bIsError);
+	if (TestEqual(TEXT("No loose copies in the graph"), Graph->Nodes.Num(), 2))
 	{
-		AddError(TEXT("behaviortree_open: ") + Opened.ErrorMessage);
-		return false;
+		TestEqual(TEXT("Sub nodes of the selector"), CastChecked<UAIGraphNode>(Graph->Nodes[1])->SubNodes.Num(), 2);
 	}
-	const FString Session = Opened.Data->GetStringField(TEXT("session_id"));
-	const auto Edit = [&](const TCHAR* Tool, const TCHAR* ClassField, const TCHAR* Class, const TCHAR* NodeField, const UEdGraphNode* Node)
-	{
-		const TSharedRef<FJsonObject> Args = MakeShared<FJsonObject>();
-		Args->SetStringField(TEXT("session_id"), Session);
-		Args->SetStringField(ClassField, Class);
-		Args->SetStringField(NodeField, Node->NodeGuid.ToString(EGuidFormats::DigitsWithHyphensLower));
-		const IClaireonTool::FToolResult Result = Call(Tool, Args);
-		TestFalse(FString::Printf(TEXT("%s: %s"), Tool, *Result.ErrorMessage), Result.bIsError);
-	};
-	Edit(TEXT("behaviortree_add_node"), TEXT("node_class"), TEXT("BTComposite_Selector"), TEXT("parent_node_id"), Graph->Nodes[0]);
-	if (TestEqual(TEXT("Nodes after the selector"), Graph->Nodes.Num(), 2))
-	{
-		const UAIGraphNode* Selector = Cast<UAIGraphNode>(Graph->Nodes[1]);
-		Edit(TEXT("behaviortree_add_service"), TEXT("service_class"), TEXT("BTService_DefaultFocus"), TEXT("node_id"), Selector);
-		Edit(TEXT("behaviortree_add_decorator"), TEXT("decorator_class"), TEXT("BTDecorator_Blackboard"), TEXT("node_id"), Selector);
-		TestEqual(TEXT("No loose copies in the graph"), Graph->Nodes.Num(), 2);
-		TestEqual(TEXT("Sub nodes of the selector"), Selector->SubNodes.Num(), 2);
-	}
-
-	const TSharedRef<FJsonObject> CloseArgs = MakeShared<FJsonObject>();
-	CloseArgs->SetStringField(TEXT("session_id"), Session);
-	Call(TEXT("behaviortree_close"), CloseArgs);
 	return true;
 }
 

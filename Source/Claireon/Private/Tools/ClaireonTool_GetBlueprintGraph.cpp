@@ -928,7 +928,7 @@ IClaireonTool::FToolResult ClaireonTool_GetBlueprintGraph::Execute(const TShared
 
 				// Object/class pin identities live in DefaultObject, not DefaultValue
 				// (e.g. CreateWidget's Class pin, asset-reference pins). Emit the object
-				// path so replay can restore it via bp_set_pin_value.
+				// path so replay can restore it .
 				if (bIncludePinDefaults
 					&& (DetailLevel == TEXT("full") || DetailLevel == TEXT("summary"))
 					&& Pin->DefaultObject

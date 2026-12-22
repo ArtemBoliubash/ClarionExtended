@@ -7,7 +7,6 @@
 #include "ClaireonBlueprintHelpers.h"
 #include "Tools/ClaireonPropertyUtils.h"
 #include "Dom/JsonObject.h"
-#include "Tools/ClaireonSpecApplicator_Blueprint.h"
 #include "Tools/ClaireonBlueprintGraphEditToolBase_Internal.h"
 #include "ClaireonLog.h"
 #include "ClaireonSafeExec.h"
@@ -105,7 +104,7 @@ FString ClaireonBlueprintGraphTool_SetProperty::GetDescription() const
 {
     return TEXT("Set a property on a component template or the Blueprint CDO in the open editing session. property_name "
                 "takes a plain UPROPERTY name or a dotted path into nested structs, array elements, and instanced "
-                "sub-objects (e.g. 'Operations[0].Weight') -- the same resolver bp_set_cdo_property uses. Session-mode "
+                "sub-objects (e.g. 'Operations[0].Weight'). Session-mode "
                 "tool: transactional; pass session_id from bp_open, or asset_path to auto-open.");
 }
 
@@ -191,7 +190,7 @@ FToolResult ClaireonBlueprintGraphTool_SetProperty::Execute(const TSharedPtr<FJs
 	// FindPropertyByName. The old flat lookup meant a dotted path such as
 	// "PrimaryComponentTick.bStartWithTickEnabled" could never resolve -- it was looked up
 	// verbatim as a single property name -- even though this tool's own description already
-	// promised dot notation, and the sibling bp_set_cdo_property supported it. Both tools now
+	// promised dot notation. Both tools now
 	// go through ClaireonPropertyUtils so nested structs, array elements, and instanced
 	// sub-objects behave identically on either one.
 	void* PropertyContainer = nullptr;

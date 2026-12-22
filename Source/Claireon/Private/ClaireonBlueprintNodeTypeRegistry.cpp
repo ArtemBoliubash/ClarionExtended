@@ -104,36 +104,24 @@ namespace ClaireonBlueprintNodeTypes
 		Add(TEXT("FlipFlop"), ENodeTypeKind::Shorthand, {}, Pos, TEXT("StandardMacros FlipFlop."));
 		Add(TEXT("Gate"), ENodeTypeKind::Shorthand, {}, Pos, TEXT("StandardMacros Gate."));
 		Add(TEXT("IsValid"), ENodeTypeKind::Shorthand, {}, Pos, TEXT("StandardMacros IsValid."));
-		// "StandardMacroBranch" is deliberately NOT registered as a creatable shorthand.
-		// It advertised a "StandardMacros Branch macro, as distinct from the native Branch
-		// node", but no such macro exists: StandardMacros contains no Branch graph, and
-		// bp_add_node's macro chain never handled the name, so every attempt to create one
-		// failed. Branch in Blueprints is the native K2Node_IfThenElse, registered
-		// separately. The name is still meaningful on the READ side --
-		// ClaireonBPMacroHandler maps a macro instance called StandardMacroBranch to
-		// if/else when decompiling an existing graph -- which is why it is not deleted
-		// outright, only removed from the creatable surface.
+		// No "StandardMacroBranch": StandardMacros has no such graph, the name only reads old text
 
-		// ---- Inline-handled (dedicated branches in bp_add_node) ----
-		Add(TEXT("AddComponent"), ENodeTypeKind::Inline, {TEXT("component_class")},
-			{TEXT("component_name"), TEXT("parent_name"), TEXT("position")},
-			TEXT("Add a component to the Blueprint's construction script."));
-		Add(TEXT("Timeline"), ENodeTypeKind::Inline, {TEXT("timeline_name")}, Pos, TEXT("Timeline node and its template."));
-		Add(TEXT("Tunnel"), ENodeTypeKind::Inline, {}, Pos,
-			TEXT("FIND-ONLY: locates an existing macro graph's entry/exit tunnel. Create macros with bp_add_macro."));
-		Add(TEXT("FunctionEntry"), ENodeTypeKind::Inline, {}, Pos, TEXT("FIND-ONLY: a function graph's entry node."));
-		Add(TEXT("FunctionResult"), ENodeTypeKind::Inline, {}, Pos, TEXT("A function graph's result node."));
+		Add(TEXT("AddComponent"), ENodeTypeKind::Factory, {TEXT("component_class")},
+			Pos,
+			TEXT("Add Component node, makes a component while the game runs. bp_add_component adds one to the Blueprint."));
+		Add(TEXT("Timeline"), ENodeTypeKind::Factory, {TEXT("timeline_name")}, {TEXT("length"), TEXT("loop"), TEXT("autoplay"), TEXT("position")}, TEXT("Timeline node, bp_timeline_add_track gives it tracks."));
+		Add(TEXT("FunctionResult"), ENodeTypeKind::Factory, {}, Pos, TEXT("A function graph's result node."));
 		Add(TEXT("EventOverride"), ENodeTypeKind::Factory, {TEXT("function_name")}, Pos,
 			TEXT("Override an inherited event. bp_add_function_override is the richer route."));
-		Add(TEXT("ComponentBoundEvent"), ENodeTypeKind::Inline,
+		Add(TEXT("ComponentBoundEvent"), ENodeTypeKind::Factory,
 			{TEXT("component_name"), TEXT("delegate_name")}, Pos,
 			TEXT("Event bound to a component's delegate property."));
-		Add(TEXT("AddDelegate"), ENodeTypeKind::Inline, {TEXT("delegate_name")}, Pos, TEXT("Bind to a multicast delegate."));
-		Add(TEXT("RemoveDelegate"), ENodeTypeKind::Inline, {TEXT("delegate_name")}, Pos, TEXT("Unbind from a multicast delegate."));
-		Add(TEXT("ClearDelegate"), ENodeTypeKind::Inline, {TEXT("delegate_name")}, Pos, TEXT("Clear all bindings."));
-		Add(TEXT("CallDelegate"), ENodeTypeKind::Inline, {TEXT("delegate_name")}, Pos, TEXT("Broadcast a multicast delegate."));
-		Add(TEXT("CreateDelegate"), ENodeTypeKind::Inline, {}, Pos, TEXT("Make a delegate value from a function."));
-		Add(TEXT("AssignDelegate"), ENodeTypeKind::Inline, {TEXT("delegate_name")}, Pos,
+		Add(TEXT("AddDelegate"), ENodeTypeKind::Factory, {TEXT("delegate_name")}, Pos, TEXT("Bind to a multicast delegate."));
+		Add(TEXT("RemoveDelegate"), ENodeTypeKind::Factory, {TEXT("delegate_name")}, Pos, TEXT("Unbind from a multicast delegate."));
+		Add(TEXT("ClearDelegate"), ENodeTypeKind::Factory, {TEXT("delegate_name")}, Pos, TEXT("Clear all bindings."));
+		Add(TEXT("CallDelegate"), ENodeTypeKind::Factory, {TEXT("delegate_name")}, Pos, TEXT("Broadcast a multicast delegate."));
+		Add(TEXT("CreateDelegate"), ENodeTypeKind::Factory, {TEXT("function_name")}, Pos, TEXT("Make a delegate value from a function."));
+		Add(TEXT("AssignDelegate"), ENodeTypeKind::Factory, {TEXT("delegate_name")}, Pos,
 			TEXT("Bind a delegate and create its companion custom event in one step."));
 
 		// ---- Escape hatch ----
@@ -148,20 +136,6 @@ namespace ClaireonBlueprintNodeTypes
 	{
 		static const TArray<FNodeTypeInfo> Registry = BuildRegistry();
 		return Registry;
-	}
-
-	bool IsFactoryHandled(const FString& NodeType)
-	{
-		for (const FNodeTypeInfo& Info : GetRegistry())
-		{
-			// Shorthand entries reach the factory too, but only after the macro
-			// rewrite has replaced node_type with MacroInstance.
-			if (Info.Kind != ENodeTypeKind::Inline && NodeType.Equals(Info.Alias, ESearchCase::CaseSensitive))
-			{
-				return true;
-			}
-		}
-		return false;
 	}
 
 	bool IsMacroShorthand(const FString& NodeType)

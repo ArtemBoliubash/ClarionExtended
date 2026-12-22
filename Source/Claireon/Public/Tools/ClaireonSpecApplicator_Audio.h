@@ -39,7 +39,6 @@ public:
 	bool ApplySoundClassSpec(const TSharedPtr<FJsonObject>& Spec, FString& OutSummary, FString& OutError);
 	bool ApplySoundMixSpec(const TSharedPtr<FJsonObject>& Spec, FString& OutSummary, FString& OutError);
 	bool ApplySoundCueSpec(const TSharedPtr<FJsonObject>& Spec, FString& OutSummary, FString& OutError);
-	bool ApplyMetaSoundSpec(const TSharedPtr<FJsonObject>& Spec, FString& OutSummary, FString& OutError);
 
 private:
 	// Populated in Pass 1. Stable across Pass 1 -> Pass 2.

@@ -5,12 +5,7 @@
 
 #include "Tools/IClaireonTool.h"
 
-/**
- * E10: stateless StateTree health check. Returns
- * {ready_to_run, last_compiled_editor_data_hash, cold_load_valid} so callers can verify a
- * compiled / saved tree before trying to use it at runtime without scraping editor logs.
- * Distinct from claireon.statetree_status which inspects an open session; this is asset-level.
- */
+/** Tells if a State Tree asset is compiled and ready to run */
 class CLAIREON_API FClaireonStateTreeTool_AssetStatus : public IClaireonTool
 {
 public:

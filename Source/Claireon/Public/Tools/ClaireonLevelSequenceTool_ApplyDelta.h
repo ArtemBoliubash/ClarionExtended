@@ -5,10 +5,7 @@
 
 #include "Tools/IClaireonTool.h"
 
-/**
- * LevelSequence apply_delta MCP tool. Thin wrapper around
- * FClaireonDeltaApplicator_LevelSequence. Remove + Create only (D1).
- */
+/** Edits a Level Sequence with a text script */
 class CLAIREON_API FClaireonLevelSequenceTool_ApplyDelta : public IClaireonTool
 {
 public:
@@ -17,7 +14,6 @@ public:
 	virtual FString GetDescription() const override;
 	virtual TSharedPtr<FJsonObject> GetInputSchema() const override;
 	virtual FToolResult Execute(const TSharedPtr<FJsonObject>& Arguments) override;
-	virtual EClaireonToolSessionMode GetSessionMode() const override { return EClaireonToolSessionMode::RequiresSession; }
 	virtual bool RequiresNoPIE() const override { return true; }
 
 private:

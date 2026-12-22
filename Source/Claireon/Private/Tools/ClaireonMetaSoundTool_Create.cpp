@@ -22,7 +22,7 @@ FString FClaireonMetaSoundTool_Create::GetDescription() const
 {
 	return TEXT("Create an empty UMetaSoundSource asset at the given /Game/ content path. Non-session, "
 				"immediate operation; no session_id is needed. Errors if an asset already exists. "
-				"Follow with metasound.open to start a session for graph editing.");
+				"metasound_apply_delta fills it.");
 }
 
 TSharedPtr<FJsonObject> FClaireonMetaSoundTool_Create::GetInputSchema() const

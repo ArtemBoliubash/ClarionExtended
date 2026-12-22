@@ -188,20 +188,3 @@ FToolResult ClaireonAnimGraphEditToolBase::BuildStateResponse(const FString& Ses
 // RefreshBlueprintEditorInPlace
 // ============================================================================
 
-void ClaireonAnimGraphEditToolBase::RefreshBlueprintEditorInPlace(UBlueprint* Blueprint)
-{
-	if (!IsValid(Blueprint) || !IsValid(GEditor)) return;
-
-	UAssetEditorSubsystem* Subsystem = GEditor->GetEditorSubsystem<UAssetEditorSubsystem>();
-	if (!IsValid(Subsystem)) return;
-
-	IAssetEditorInstance* EditorInstance = Subsystem->FindEditorForAsset(Blueprint, false);
-	if (!EditorInstance) return;
-
-	// Cast to FBlueprintEditor and refresh in-place
-	FBlueprintEditor* BPEditor = static_cast<FBlueprintEditor*>(EditorInstance);
-	if (BPEditor)
-	{
-		BPEditor->RefreshEditors();
-	}
-}

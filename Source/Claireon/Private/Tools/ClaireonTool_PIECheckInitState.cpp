@@ -130,7 +130,7 @@ IClaireonTool::FToolResult ClaireonTool_PIECheckInitState::Execute(const TShared
 
 	if (!GEditor->IsPlaySessionInProgress())
 	{
-		return MakeErrorResult(TEXT("PIE is not running. Start a PIE session first with pie_start"));
+		return MakeErrorResult(TEXT("PIE is not running. Start a PIE session first with pie_start_async"));
 	}
 
 	// Parse parameters

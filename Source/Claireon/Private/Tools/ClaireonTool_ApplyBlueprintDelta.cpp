@@ -291,12 +291,12 @@ TSharedPtr<FJsonObject> ClaireonTool_ApplyBlueprintDelta::GetInputSchema() const
 	S.AddString(TEXT("revision"), TEXT("The 'revision' of the graph as bp_get_graph or the last edit gave it. The edit is refused when the graph changed since."), false);
 	S.AddBoolean(TEXT("dry_run"), TEXT("Run and check every step, report it with the changed text, then take it all back. The Blueprint stays as it was."));
 	S.AddString(TEXT("script"), TEXT("Edits as text, one per line, '#' starts a comment. Node refs: local id, GUID (prefix) or \"Quoted Title\"; pins by name or shown name, quote ones with spaces.\n"
-		"p = KismetSystemLibrary.PrintString   (also: g = get Var or get Var@Class, s = set Var, u = parent Func, f = SelfFunc, d = Delay, e = event ReceiveBeginPlay, h = event TakeHit in=Amount:float, b = Branch, c = Cast target_class=X, extra key=value or @x,y)\n"
+		"p = KismetSystemLibrary.PrintString   (also: g = get Var or get Var@Class, s = set Var, u = parent Func, f = SelfFunc, d = Delay, e = event ReceiveBeginPlay, h = event TakeHit in=Amount:float, o = event Box.OnComponentBeginOverlap, t = Timeline timeline_name=Fade length=1, b = Branch, c = Cast target_class=X, extra key=value or @x,y)\n"
 		"p.InString = Hello   (pin default, rest of line)\n"
 		"\"Event BeginPlay\" -> b -> p   (exec chain, bare nodes use then/execute, a middle pin is the output it leaves by: b.else)\n"
 		"g -> p.\"In String\"   (data, a bare source with one output uses it)\n"
 		"br.Condition <- Health <= 0 and not Dead   (expression: + - * / % compare and or not, Func(a, Pin=b), Class.Func(), obj.Var, obj.Func(), Cast(Class, obj))\n"
-		"event TakeHit(Amount: float):   (statement block, indented lines below; 'after node:' or 'after node.pin:' puts lines into an old chain, what ran next runs after them, 'body:' fills the function graph_name)\n"
+		"event TakeHit(Amount: float):   (or event Box.OnComponentHit(OtherActor):, statement block, indented lines below; 'after node:' or 'after node.pin:' puts lines into an old chain, what ran next runs after them, 'body:' fills the function graph_name)\n"
 		"    Health = Health - Amount   (also: Func(x), let x = Func(), obj.Var = v, X += 1, node_id)\n"
 		"    if Health <= 0:   (elif, else, while cond:, for item in Items:, for i in 0 to 5:, break, return value)\n"
 		"        PrintString(\"dead\")\n"
@@ -307,13 +307,8 @@ TSharedPtr<FJsonObject> ClaireonTool_ApplyBlueprintDelta::GetInputSchema() const
 		"func Heal in=Amount:float out=Ok:bool is_pure=true   (made first, graph_name may name it to fill it in the same call)\n"
 		"comment \"Text\" node1 node2   (box around the nodes after layout)\n"
 		"bp_get_graph text pastes back as is: a node line (id first, or id = Type) picks the node, its indented lines edit it: pin = value, pin <- src.pin, pin -> dst. A new link, value or expression replaces what the pin had, pure nodes only it read go away. Node lines of another graph are made here, so graph text can be copied."), false);
-	S.AddArray(TEXT("disconnect"), TEXT("Array of connections to break first. Each: {node (GUID/unique GUID prefix of >= 8 hex chars/title/local_id), pin, target_node? (for selective disconnect)}"));
-	S.AddArray(TEXT("remove_nodes"), TEXT("Array of node GUIDs (full, or a unique prefix of >= 8 hex chars) or titles to remove"));
-	S.AddArray(TEXT("nodes"), TEXT("Array of nodes to create. Each: {id (local ref), node_type, position?: {x,y}, ...typed params (function_name, struct_type, ...), node_properties?: {}, num_extra_pins?: int}"));
-	S.AddArray(TEXT("pin_defaults"), TEXT("Array of pin default values to write after nodes are created and before connections are made. Each: {node (local id/GUID/unique GUID prefix of >= 8 hex chars/title), pin, value}. Input pins only, and the pin must be unconnected. Any failing entry rolls back the WHOLE batch, like every other op here."));
 	S.AddBoolean(TEXT("prefer_local_gets"), TEXT("Default true. When a connection sources a function parameter from the entry node, or a variable read more than 512 units from the consumer, emit a get next to the consumer instead of a long wire. Set false for literal wiring, e.g. when deliberately sharing one source pin."));
 	S.AddBoolean(TEXT("auto_layout"), TEXT("Default true. After wiring, the nodes this call created or rewired are arranged in place with the Epic layered layout, overriding 'position', so no bp_format is needed. A node wired to nothing keeps its 'position'. Existing nodes covered by the new ones shift right. Set false to keep every 'position' as given."));
-	S.AddArray(TEXT("connections"), TEXT("Array of connections. Each: {from (local id/GUID/unique GUID prefix of >= 8 hex chars/title), from_pin, to (same forms), to_pin}. Ambiguous GUID prefixes error naming every candidate. On abort the whole batch rolls back and the error's data carries a structured report: node_specs (per-spec status), id_map (rolled-back local-id -> GUID), and failing_connection_index. Deprecated dict form {connections:[...]} is accepted with a warning."));
 	return S.Build();
 }
 
@@ -1539,7 +1534,7 @@ FToolResult ClaireonTool_ApplyBlueprintDelta::ApplyOne(const TSharedPtr<FJsonObj
 		}
 	}
 
-	// Values of the class and its components, the same setter as bp_set_cdo_property
+	// Values of the class and its components
 	const TArray<TSharedPtr<FJsonValue>>* DefaultArray = nullptr;
 	int32 DefaultsSet = 0;
 	if (Ops->TryGetArrayField(TEXT("class_defaults"), DefaultArray))
@@ -2374,8 +2369,19 @@ bool ClaireonTool_ApplyBlueprintDelta::ParseScript(const FString& Script, const 
 		}
 		else if (Type == TEXT("event") && Tokens.Num() > 1)
 		{
-			Spec->SetStringField(TEXT("node_type"), TEXT("EventOverride"));
-			Spec->SetStringField(TEXT("function_name"), Unquote(Tokens[1]));
+			const FString Name = Unquote(Tokens[1]);
+			FString Component, Delegate;
+			if (Name.Split(TEXT("."), &Component, &Delegate))
+			{
+				Spec->SetStringField(TEXT("node_type"), TEXT("ComponentBoundEvent"));
+				Spec->SetStringField(TEXT("component_name"), Component);
+				Spec->SetStringField(TEXT("delegate_name"), Delegate);
+			}
+			else
+			{
+				Spec->SetStringField(TEXT("node_type"), TEXT("EventOverride"));
+				Spec->SetStringField(TEXT("function_name"), Name);
+			}
 			First = 2;
 		}
 		else if (Type == TEXT("call") && Tokens.Num() > 1)
@@ -2430,7 +2436,7 @@ bool ClaireonTool_ApplyBlueprintDelta::ParseScript(const FString& Script, const 
 	const auto IsEvent = [](const TSharedPtr<FJsonValue>& Value)
 	{
 		FString Type;
-		return Value->AsObject().IsValid() && Value->AsObject()->TryGetStringField(TEXT("node_type"), Type) && (Type == TEXT("EventOverride") || Type == TEXT("CustomEvent"));
+		return Value->AsObject().IsValid() && Value->AsObject()->TryGetStringField(TEXT("node_type"), Type) && (Type == TEXT("EventOverride") || Type == TEXT("CustomEvent") || Type == TEXT("ComponentBoundEvent"));
 	};
 	Algo::StableSort(Nodes, [&IsEvent](const TSharedPtr<FJsonValue>& A, const TSharedPtr<FJsonValue>& B) { return IsEvent(A) && !IsEvent(B); });
 

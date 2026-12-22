@@ -27,7 +27,7 @@ FString ClaireonTool_PIEWaitFor::GetOperation() const { return TEXT("wait_for");
 
 FString ClaireonTool_PIEWaitFor::GetDescription() const
 {
-    return TEXT("Wait for a PIE condition (map load, PIE ready, actor valid, init state, duration) without blocking the editor. Returns immediately if the condition already holds; otherwise returns {status:'waiting', wait_id} and re-checks once per frame. Poll the wait_id (via this tool or pie_wait_poll) for the terminal state. Stateless / non-session.");
+    return TEXT("Wait for a PIE condition (map load, PIE ready, actor valid, init state, duration) without blocking the editor. Returns immediately if the condition already holds; otherwise returns {status:'waiting', wait_id} and re-checks once per frame. Poll the wait_id with this tool for the terminal state. Stateless / non-session.");
 }
 
 TSharedPtr<FJsonObject> ClaireonTool_PIEWaitFor::GetInputSchema() const
@@ -491,7 +491,7 @@ IClaireonTool::FToolResult ClaireonTool_PIEWaitFor::Execute(const TSharedPtr<FJs
 	Output += FString::Printf(TEXT("timeoutSeconds: %.1f\n"), TimeoutSeconds);
 	Output += FString::Printf(
 		TEXT("Note: Condition '%s' is not yet met. The wait is re-checked once per editor frame without blocking. ")
-		TEXT("Poll pie_wait_for (or pie_wait_poll) with {\"wait_id\": \"%s\"} to retrieve the terminal state; ")
+		TEXT("Poll pie_wait_for with {\"wait_id\": \"%s\"} to retrieve the terminal state; ")
 		TEXT("it reports timedOut after %.1f seconds if the condition never holds.\n"),
 		*Condition, *Outcome.WaitId, TimeoutSeconds);
 

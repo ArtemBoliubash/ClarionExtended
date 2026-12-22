@@ -24,8 +24,6 @@ public:
 	static bool IsLink(const FString& Text);
 	/** Whether a line sends an output somewhere: 'Result -> Parameters.Name' */
 	static bool IsOutLink(const FString& Text);
-	/** Whether an option that works only with a script is on, the old JSON edits would pass over it */
-	static bool HasScriptOption(const TSharedPtr<FJsonObject>& Arguments, FString& OutError);
 	/** Whether the script is the text of another asset, 'Class #id' lines make new nodes then. Has tells if this asset has the id */
 	static bool IsFromOther(const FString& Script, TFunctionRef<bool(const FString& Id)> Has);
 

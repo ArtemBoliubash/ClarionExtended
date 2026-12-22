@@ -14,9 +14,11 @@
 #include "EdGraph/EdGraphPin.h"
 #include "EdGraphSchema_K2.h"
 #include "Engine/Blueprint.h"
+#include "K2Node_ComponentBoundEvent.h"
 #include "K2Node_FunctionEntry.h"
 #include "K2Node_Event.h"
 #include "Kismet2/BlueprintEditorUtils.h"
+#include "Kismet2/KismetEditorUtilities.h"
 #include "UObject/UnrealType.h"
 
 FClaireonScriptBlocks::FClaireonScriptBlocks(const UBlueprint* InBlueprint, const UEdGraph* InGraph,
@@ -1038,13 +1040,38 @@ bool FClaireonScriptBlocks::Header(const FLine& Line)
 	{
 		return Fail(TEXT("expected 'event Name(Param: type, ...):'"));
 	}
-	const FString Name = Tokens[At++].Text;
+	FString Name = Tokens[At++].Text;
 	const TSharedRef<FJsonObject> Spec = MakeShared<FJsonObject>();
-	Spec->SetStringField(TEXT("node_type"), TEXT("EventOverride"));
-	Spec->SetStringField(TEXT("function_name"), Name);
-	const UFunction* Override = Blueprint && Blueprint->ParentClass ? Blueprint->ParentClass->FindFunctionByName(FName(*Name)) : nullptr;
+	const UFunction* Override = nullptr;
 	// An event the graph has already is used as it is
-	const UK2Node_Event* Existing = Override ? FBlueprintEditorUtils::FindOverrideForFunction(Blueprint, Override->GetOuterUClass(), Override->GetFName()) : nullptr;
+	const UK2Node_Event* Existing = nullptr;
+	if (TakeSymbol(TEXT(".")))
+	{
+		if (AtEnd() || Tokens[At].Kind != EToken::Name)
+		{
+			return Fail(TEXT("expected 'event Component.Event(Param, ...):'"));
+		}
+		const FString Delegate = Tokens[At++].Text;
+		Spec->SetStringField(TEXT("node_type"), TEXT("ComponentBoundEvent"));
+		Spec->SetStringField(TEXT("component_name"), Name);
+		Spec->SetStringField(TEXT("delegate_name"), Delegate);
+		const FObjectProperty* Component = Blueprint ? FindFProperty<FObjectProperty>(Blueprint->SkeletonGeneratedClass, FName(*Name)) : nullptr;
+		const FMulticastDelegateProperty* Property = Component ? FindFProperty<FMulticastDelegateProperty>(Component->PropertyClass, FName(*Delegate)) : nullptr;
+		if (!Property)
+		{
+			return Fail(FString::Printf(TEXT("the Blueprint has no component '%s' with an event '%s'"), *Name, *Delegate));
+		}
+		Override = Property->SignatureFunction;
+		Existing = Cast<UK2Node_Event>(FKismetEditorUtilities::FindBoundEventForComponent(Blueprint, Property->GetFName(), Component->GetFName()));
+		Name += TEXT("_") + Delegate;
+	}
+	else
+	{
+		Spec->SetStringField(TEXT("node_type"), TEXT("EventOverride"));
+		Spec->SetStringField(TEXT("function_name"), Name);
+		Override = Blueprint && Blueprint->ParentClass ? Blueprint->ParentClass->FindFunctionByName(FName(*Name)) : nullptr;
+		Existing = Override ? FBlueprintEditorUtils::FindOverrideForFunction(Blueprint, Override->GetOuterUClass(), Override->GetFName()) : nullptr;
+	}
 	// The grey placeholder of a new Blueprint gives way to a real node
 	Existing = Existing && Existing->IsAutomaticallyPlacedGhostNode() ? nullptr : Existing;
 	const FString NodeRef = Existing ? Existing->NodeGuid.ToString(EGuidFormats::Digits) : Name;

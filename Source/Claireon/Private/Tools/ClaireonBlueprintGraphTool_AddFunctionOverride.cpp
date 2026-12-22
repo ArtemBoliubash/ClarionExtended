@@ -7,7 +7,6 @@
 #include "Tools/FToolSchemaBuilder.h"
 #include "ClaireonBlueprintHelpers.h"
 #include "Dom/JsonObject.h"
-#include "Tools/ClaireonSpecApplicator_Blueprint.h"
 #include "Tools/ClaireonBlueprintGraphEditToolBase_Internal.h"
 #include "ClaireonLog.h"
 #include "ClaireonSafeExec.h"
@@ -318,7 +317,7 @@ FToolResult ClaireonBlueprintGraphTool_AddFunctionOverride::AddFunctionOverride_
 		return MakeErrorResult(FString::Printf(
 			TEXT("'%s' is an interface function on '%s', which this Blueprint already implements. "
 				 "bp_add_interface created a graph per interface function -- edit that graph "
-				 "(bp_open + bp_set_graph) instead of creating an override."),
+				 "with bp_apply_delta and its graph_name instead of creating an override."),
 			*FunctionName, *InterfaceClass->GetName()));
 	}
 
@@ -590,8 +589,8 @@ FToolResult ClaireonBlueprintGraphTool_AddFunctionOverride::AddFunctionOverride_
 		const FString FuncDisplayName = TargetFunc->GetName();
 		OverrideResult.Warnings.Add(FString::Printf(
 			TEXT("Parent '%s' has a non-empty body. Event override was created; parent body will NOT run "
-				 "unless you add a 'Parent: %s' call node (bp_add_node node_type='CallParentFunction', "
-				 "function_name='%s')."),
+				 "unless you add a 'Parent: %s' call node (bp_apply_delta script line "
+				 "'p = parent %s')."),
 			*FuncDisplayName, *FuncDisplayName, *FuncDisplayName));
 	}
 

@@ -215,209 +215,6 @@ UClass* ClaireonPCGGraphHelpers::ResolveSettingsClass(const FString& ClassName, 
 // Formatting
 // ============================================================================
 
-FString ClaireonPCGGraphHelpers::FormatGraphStructure(const UPCGGraph* Graph, const FString& DetailLevel)
-{
-	if (!IsValid(Graph))
-	{
-		return TEXT("(null graph)");
-	}
-
-	const bool bFull = DetailLevel.Equals(TEXT("full"), ESearchCase::IgnoreCase);
-	const bool bOutline = DetailLevel.Equals(TEXT("outline"), ESearchCase::IgnoreCase);
-	const TArray<UPCGNode*>& Nodes = Graph->GetNodes();
-
-	FString Output;
-	Output += FString::Printf(TEXT("PCG Graph: %s\n"), *Graph->GetPathName());
-	Output += FString::Printf(TEXT("Nodes: %d\n\n"), Nodes.Num());
-
-	// Show input node
-	if (UPCGNode* InputNode = Graph->GetInputNode(); IsValid(InputNode))
-	{
-		Output += FormatNodeDetail(Graph, InputNode, INDEX_NONE, bFull);
-		Output += TEXT("\n");
-	}
-
-	// Show all graph nodes
-	for (int32 i = 0; i < Nodes.Num(); ++i)
-	{
-		const UPCGNode* Node = Nodes[i];
-		if (!IsValid(Node))
-		{
-			continue;
-		}
-
-		// Skip input/output nodes as they're shown separately
-		if (Node == Graph->GetInputNode() || Node == Graph->GetOutputNode())
-		{
-			continue;
-		}
-
-		if (bOutline)
-		{
-			Output += FString::Printf(TEXT("[%d] %s\n"), i, *GetNodeDisplayName(Node));
-		}
-		else
-		{
-			Output += FormatNodeDetail(Graph, Node, i, bFull);
-			Output += TEXT("\n");
-		}
-	}
-
-	// Show output node
-	if (UPCGNode* OutputNode = Graph->GetOutputNode(); IsValid(OutputNode))
-	{
-		Output += FormatNodeDetail(Graph, OutputNode, INDEX_NONE, bFull);
-		Output += TEXT("\n");
-	}
-
-	return Output;
-}
-
-FString ClaireonPCGGraphHelpers::FormatNodeDetail(const UPCGGraph* Graph, const UPCGNode* Node, int32 NodeIndex, bool bIncludeProperties)
-{
-	if (!IsValid(Node))
-	{
-		return TEXT("(null node)\n");
-	}
-
-	FString Output;
-
-	// Node header
-	bool bIsInput = (IsValid(Graph) && Node == Graph->GetInputNode());
-	bool bIsOutput = (IsValid(Graph) && Node == Graph->GetOutputNode());
-
-	if (bIsInput)
-	{
-		Output += TEXT("[Input] GraphInput");
-	}
-	else if (bIsOutput)
-	{
-		Output += TEXT("[Output] GraphOutput");
-	}
-	else if (NodeIndex != INDEX_NONE)
-	{
-		Output += FString::Printf(TEXT("[%d] %s"), NodeIndex, *GetNodeDisplayName(Node));
-	}
-	else
-	{
-		Output += FString::Printf(TEXT("%s"), *GetNodeDisplayName(Node));
-	}
-
-	const UPCGSettings* Settings = Node->GetSettings();
-	if (IsValid(Settings) && !bIsInput && !bIsOutput)
-	{
-		Output += FString::Printf(TEXT(" (%s)"), *Settings->GetClass()->GetName());
-	}
-	Output += TEXT("\n");
-
-	// Input pins
-	for (const TObjectPtr<UPCGPin>& Pin : Node->GetInputPins())
-	{
-		if (!Pin)
-		{
-			continue;
-		}
-		Output += FString::Printf(TEXT("  In: \"%s\""), *Pin->Properties.Label.ToString());
-		Output += FormatPinConnections(Graph, Pin);
-		Output += TEXT("\n");
-	}
-
-	// Output pins
-	for (const TObjectPtr<UPCGPin>& Pin : Node->GetOutputPins())
-	{
-		if (!Pin)
-		{
-			continue;
-		}
-		Output += FString::Printf(TEXT("  Out: \"%s\""), *Pin->Properties.Label.ToString());
-		Output += FormatPinConnections(Graph, Pin);
-		Output += TEXT("\n");
-	}
-
-	// Properties
-	if (bIncludeProperties && IsValid(Settings))
-	{
-		FString Props = ReadNodeProperties(Node);
-		if (!Props.IsEmpty())
-		{
-			Output += TEXT("  Properties:\n");
-			// Indent each line
-			TArray<FString> Lines;
-			Props.ParseIntoArrayLines(Lines);
-			for (const FString& Line : Lines)
-			{
-				Output += FString::Printf(TEXT("    %s\n"), *Line);
-			}
-		}
-	}
-
-	return Output;
-}
-
-FString ClaireonPCGGraphHelpers::FormatPinConnections(const UPCGGraph* Graph, const UPCGPin* Pin)
-{
-	if (!IsValid(Pin) || !Pin->IsConnected())
-	{
-		return TEXT("");
-	}
-
-	FString Output;
-	bool bIsOutput = Pin->IsOutputPin();
-
-	for (const TObjectPtr<UPCGEdge>& Edge : Pin->Edges)
-	{
-		if (!Edge || !Edge->IsValid())
-		{
-			continue;
-		}
-
-		const UPCGPin* OtherPin = Edge->GetOtherPin(Pin);
-		if (!IsValid(OtherPin) || !OtherPin->Node)
-		{
-			continue;
-		}
-
-		const UPCGNode* OtherNode = OtherPin->Node;
-		FString OtherNodeName;
-
-		if (IsValid(Graph) && OtherNode == Graph->GetInputNode())
-		{
-			OtherNodeName = TEXT("GraphInput");
-		}
-		else if (IsValid(Graph) && OtherNode == Graph->GetOutputNode())
-		{
-			OtherNodeName = TEXT("GraphOutput");
-		}
-		else
-		{
-			int32 OtherIndex = INDEX_NONE;
-			if (IsValid(Graph))
-			{
-				OtherIndex = Graph->GetNodes().IndexOfByKey(OtherNode);
-			}
-			if (OtherIndex != INDEX_NONE)
-			{
-				OtherNodeName = FString::Printf(TEXT("[%d] %s"), OtherIndex, *GetNodeDisplayName(OtherNode));
-			}
-			else
-			{
-				OtherNodeName = GetNodeDisplayName(OtherNode);
-			}
-		}
-
-		if (bIsOutput)
-		{
-			Output += FString::Printf(TEXT(" -> %s.\"%s\""), *OtherNodeName, *OtherPin->Properties.Label.ToString());
-		}
-		else
-		{
-			Output += FString::Printf(TEXT(" <- %s.\"%s\""), *OtherNodeName, *OtherPin->Properties.Label.ToString());
-		}
-	}
-
-	return Output;
-}
-
 
 namespace ClaireonPCGGraphHelpers_Readback
 {
@@ -475,24 +272,6 @@ namespace ClaireonPCGGraphHelpers_Readback
 	}
 } // namespace ClaireonPCGGraphHelpers_Readback
 
-FString ClaireonPCGGraphHelpers::ReadNodeProperties(const UPCGNode* Node)
-{
-	if (!IsValid(Node))
-	{
-		return TEXT("");
-	}
-
-	const UPCGSettings* Settings = Node->GetSettings();
-	if (!IsValid(Settings))
-	{
-		return TEXT("");
-	}
-
-	FString Output;
-	ClaireonPCGGraphHelpers_Readback::AppendPropertyLines(Settings, FString(), 0, Output);
-	return Output;
-}
-
 bool ClaireonPCGGraphHelpers::SetNodeProperty(UPCGNode* Node, const FString& PropertyPath, const FString& PropertyValue, FString& OutError)
 {
 	EPCGChangeType Unused = EPCGChangeType::None;
@@ -537,8 +316,8 @@ bool ClaireonPCGGraphHelpers::SetNodeProperty(UPCGNode* Node, const FString& Pro
 		OutError = FString::Printf(
 			TEXT("Property '%s' on %s is deprecated and is not read by the node; writing it would ")
 			TEXT("silently do nothing. Use the live property instead -- it is usually nested (for ")
-			TEXT("example 'Parameters.%s' or 'SubgraphInstance.Graph'). Call pcg_get_node_properties ")
-			TEXT("to see the effective layout."),
+			TEXT("example 'Parameters.%s' or 'SubgraphInstance.Graph'). pcg_get_text ")
+			TEXT("shows the layout."),
 			*PropertyPath, *Settings->GetClass()->GetName(), *Property->GetName());
 		return false;
 	}
@@ -569,7 +348,7 @@ bool ClaireonPCGGraphHelpers::SetNodeProperty(UPCGNode* Node, const FString& Pro
 				}
 				OutError = FString::Printf(
 					TEXT("'%s' is neither a GUID nor the name of a parameter on this graph. Declare it ")
-					TEXT("with pcg_add_user_parameter first (it returns property_guid). Known ")
+					TEXT("first. Known ")
 					TEXT("parameters: %s"),
 					*PropertyValue, Known.Num() ? *FString::Join(Known, TEXT(", ")) : TEXT("(none)"));
 				return false;
@@ -727,14 +506,6 @@ void ClaireonPCGGraphHelpers::CollectLiveComponentsUsingGraph(const UPCGGraph* G
 		}
 		OutComponents.Add(Component);
 	}
-}
-
-int32 ClaireonPCGGraphHelpers::CountLiveComponentsUsingGraph(const UPCGGraph* Graph)
-{
-	TArray<UPCGComponent*> Components;
-	int32 Skipped = 0;
-	CollectLiveComponentsUsingGraph(Graph, Components, Skipped, TNumericLimits<int32>::Max());
-	return Components.Num();
 }
 
 int32 ClaireonPCGGraphHelpers::CountManagedISMInstances(const UPCGComponent* Component)
@@ -982,34 +753,6 @@ EPCGChangeType ClaireonPCGGraphHelpers::GetChangeTypeForOp(EPCGGraphEditOp Op)
 	}
 }
 
-FString ClaireonPCGGraphHelpers::ChangeTypeToString(EPCGChangeType ChangeType)
-{
-	if (ChangeType == EPCGChangeType::None)
-	{
-		return TEXT("None");
-	}
-
-	TArray<FString> Parts;
-	auto Append = [&Parts, ChangeType](EPCGChangeType Flag, const TCHAR* Name)
-	{
-		if (EnumHasAnyFlags(ChangeType, Flag))
-		{
-			Parts.Add(Name);
-		}
-	};
-
-	Append(EPCGChangeType::Cosmetic, TEXT("Cosmetic"));
-	Append(EPCGChangeType::Settings, TEXT("Settings"));
-	Append(EPCGChangeType::Input, TEXT("Input"));
-	Append(EPCGChangeType::Edge, TEXT("Edge"));
-	Append(EPCGChangeType::Node, TEXT("Node"));
-	Append(EPCGChangeType::Structural, TEXT("Structural"));
-	Append(EPCGChangeType::GenerationGrid, TEXT("GenerationGrid"));
-	Append(EPCGChangeType::ShaderSource, TEXT("ShaderSource"));
-
-	return FString::Join(Parts, TEXT("|"));
-}
-
 void ClaireonPCGGraphHelpers::NotifyGraphChanged(UPCGGraph* Graph, EPCGChangeType ChangeType)
 {
 	if (!IsValid(Graph))
@@ -1124,29 +867,6 @@ namespace ClaireonPCGGraphHelpers_Placement
 		OutY = OriginY + StepY * (StartIndex % RowsPerColumn);
 	}
 } // namespace ClaireonPCGGraphHelpers_Placement
-
-void ClaireonPCGGraphHelpers::AssignDefaultNodePosition(UPCGGraph* Graph, UPCGNode* Node)
-{
-	using namespace ClaireonPCGGraphHelpers_Placement;
-
-	if (!IsValid(Graph) || !IsValid(Node))
-	{
-		return;
-	}
-
-#if WITH_EDITORONLY_DATA
-	if (Node->PositionX != 0 || Node->PositionY != 0)
-	{
-		return;
-	}
-
-	int32 X = OriginX;
-	int32 Y = OriginY;
-	FindFreeSlot(Graph, Node, /*StartIndex=*/0, X, Y);
-	Node->PositionX = X;
-	Node->PositionY = Y;
-#endif
-}
 
 void ClaireonPCGGraphHelpers::ComputeDisplayPosition(const UPCGGraph* Graph, const UPCGNode* Node, int32& OutX, int32& OutY)
 {

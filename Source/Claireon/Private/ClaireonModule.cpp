@@ -55,7 +55,6 @@
 #include "Tools/ClaireonTool_GetBlueprintGraph.h"
 #include "Tools/ClaireonTool_SearchInBlueprints.h"
 #include "Tools/ClaireonTool_SearchInBlueprintsIndexStatus.h"
-#include "Tools/ClaireonTool_ListBlueprintGraphNodes.h"
 #include "Tools/ClaireonTool_ApplyBlueprintDelta.h"
 
 // Per-family apply_delta tools
@@ -92,32 +91,24 @@
 #include "Tools/ClaireonTool_WPGenerateStreaming.h"
 #include "Tools/ClaireonTool_UClassCheckAsyncActionDelegateSignatures.h"
 #include "Tools/ClaireonTool_ReplaceStructUsage.h"
-#include "Tools/ClaireonAnimGraphTools_CopyGraph.h"
 
 // Blueprint graph editing (decomposed -- one tool per operation)
 #include "Tools/ClaireonBlueprintGraphTool_Open.h"
 #include "Tools/ClaireonBlueprintGraphTool_Create.h"
 #include "Tools/ClaireonBlueprintGraphTool_ListGraphs.h"
-#include "Tools/ClaireonBlueprintGraphTool_AddNode.h"
-#include "Tools/ClaireonBlueprintGraphTool_RemoveNode.h"
 #include "Tools/ClaireonBlueprintGraphTool_PruneReroutes.h"
 #include "Tools/ClaireonBlueprintGraphTool_ReconstructNode.h"
 #include "Tools/ClaireonBlueprintGraphTool_SetGameplayTags.h"
 #include "Tools/ClaireonBlueprintGraphTool_SuggestNode.h"
-#include "Tools/ClaireonBlueprintGraphTool_ConnectPins.h"
-#include "Tools/ClaireonBlueprintGraphTool_DisconnectPin.h"
-#include "Tools/ClaireonBlueprintGraphTool_SetPinValue.h"
 #include "Tools/ClaireonBlueprintGraphTool_SetNodeProperty.h"
 #include "Tools/ClaireonBlueprintGraphTool_AddPin.h"
 #include "Tools/ClaireonBlueprintGraphTool_RemovePin.h"
 #include "Tools/ClaireonBlueprintGraphTool_SplitPin.h"
 #include "Tools/ClaireonBlueprintGraphTool_RecombinePin.h"
-#include "Tools/ClaireonBlueprintGraphTool_AddVariable.h"
 #include "Tools/ClaireonBlueprintGraphTool_AddLocalVariable.h"
 #include "Tools/ClaireonBlueprintGraphTool_TimelineAddTrack.h"
 #include "Tools/ClaireonBlueprintGraphTool_SetFunctionProperties.h"
 #include "Tools/ClaireonBlueprintGraphTool_SetVariableProperties.h"
-#include "Tools/ClaireonBlueprintGraphTool_RemoveVariable.h"
 #include "Tools/ClaireonBlueprintGraphTool_AddComponent.h"
 #include "Tools/ClaireonBlueprintGraphTool_SetProperty.h"
 #include "Tools/ClaireonBlueprintGraphTool_RemoveComponent.h"
@@ -125,31 +116,20 @@
 #include "Tools/ClaireonBlueprintGraphTool_RenameComponent.h"
 #include "Tools/ClaireonBlueprintGraphTool_SetRootComponent.h"
 #include "Tools/ClaireonBlueprintGraphTool_GetComponentDetails.h"
-#include "Tools/ClaireonBlueprintGraphTool_MoveCursor.h"
-#include "Tools/ClaireonBlueprintGraphTool_CursorBack.h"
-#include "Tools/ClaireonBlueprintGraphTool_SwitchGraph.h"
 #include "Tools/ClaireonBlueprintGraphTool_InspectNode.h"
-#include "Tools/ClaireonBlueprintGraphTool_SelectNode.h"
 #include "Tools/ClaireonBlueprintGraphTool_Selection.h"
-#include "Tools/ClaireonBlueprintGraphTool_SelectPin.h"
-#include "Tools/ClaireonBlueprintGraphTool_SelectNearestNode.h"
-#include "Tools/ClaireonBlueprintGraphTool_GetState.h"
 #include "Tools/ClaireonBlueprintGraphTool_ImportNodes.h"
 #include "Tools/ClaireonBlueprintGraphTool_Compile.h"
 #include "Tools/ClaireonBlueprintGraphTool_Save.h"
 #include "Tools/ClaireonBlueprintGraphTool_Format.h"
-#include "Tools/ClaireonBlueprintGraphTool_StackIslands.h"
 #include "Tools/ClaireonBlueprintGraphTool_Close.h"
 #include "Tools/ClaireonBlueprintGraphTool_CloseAll.h"
-#include "Tools/ClaireonBlueprintGraphTool_MoveNode.h"
 #include "Tools/ClaireonBlueprintGraphTool_AddFunction.h"
 #include "Tools/ClaireonBlueprintGraphTool_AddFunctionOverride.h"
 #include "Tools/ClaireonBlueprintGraphTool_AddMacro.h"
 #include "Tools/ClaireonBlueprintGraphTool_ListNodeTypes.h"
 #include "Tools/ClaireonBlueprintGraphTool_AddInterface.h"
-#include "Tools/ClaireonBlueprintGraphTool_ImplementInterface.h"
 #include "Tools/ClaireonBlueprintGraphTool_RemoveInterface.h"
-#include "Tools/ClaireonBlueprintGraphTool_ApplySpec.h"
 
 #include "Tools/ClaireonTool_PythonAuditLog.h"
 #include "Tools/ClaireonTool_ProjectInfo.h"
@@ -196,8 +176,6 @@
 #include "Tools/ClaireonTool_AssetReload.h"
 #include "Tools/ClaireonTool_AssetMove.h"
 #include "Tools/ClaireonTool_AssetFindActorsByLabel.h"
-#include "Tools/ClaireonTool_MaterialListExpressions.h"
-#include "Tools/ClaireonTool_MaterialRenameParameter.h"
 // Enum fixup + raw property read
 #include "Tools/ClaireonTool_FixupStaleEnumValues.h"
 #include "Tools/ClaireonTool_EditorGetEditorPropertyRaw.h"
@@ -209,48 +187,12 @@
 #include "Tools/ClaireonTool_TestRun.h"
 #include "Tools/ClaireonTool_TestList.h"
 // State Tree MCP tools
-#include "Tools/ClaireonTool_StateTreeInspect.h"
 #include "Tools/ClaireonTool_StateTreeListNodeTypes.h"
 #include "Tools/ClaireonTool_StateTreeGetSchema.h"
 #include "Tools/ClaireonTool_StateTreeListBindingSources.h"
 #include "Tools/ClaireonTool_StateTreeRuntimeInspect.h"
 #include "Tools/ClaireonTool_StateTreeRuntimeSendEvent.h"
 #include "Tools/ClaireonStateTreeTool_Create.h"
-#include "Tools/ClaireonStateTreeTool_Open.h"
-#include "Tools/ClaireonStateTreeTool_Close.h"
-#include "Tools/ClaireonStateTreeTool_Status.h"
-#include "Tools/ClaireonStateTreeTool_AddState.h"
-#include "Tools/ClaireonStateTreeTool_RemoveState.h"
-#include "Tools/ClaireonStateTreeTool_RenameState.h"
-#include "Tools/ClaireonStateTreeTool_MoveState.h"
-#include "Tools/ClaireonStateTreeTool_SetStateType.h"
-#include "Tools/ClaireonStateTreeTool_SetStateSelectionBehavior.h"
-#include "Tools/ClaireonStateTreeTool_SetStateEnabled.h"
-#include "Tools/ClaireonStateTreeTool_AddTask.h"
-#include "Tools/ClaireonStateTreeTool_RemoveTask.h"
-#include "Tools/ClaireonStateTreeTool_AddEnterCondition.h"
-#include "Tools/ClaireonStateTreeTool_RemoveEnterCondition.h"
-#include "Tools/ClaireonStateTreeTool_AddConsideration.h"
-#include "Tools/ClaireonStateTreeTool_RemoveConsideration.h"
-#include "Tools/ClaireonStateTreeTool_AddTransition.h"
-#include "Tools/ClaireonStateTreeTool_RemoveTransition.h"
-#include "Tools/ClaireonStateTreeTool_ModifyTransition.h"
-#include "Tools/ClaireonStateTreeTool_AddTransitionCondition.h"
-#include "Tools/ClaireonStateTreeTool_RemoveTransitionCondition.h"
-#include "Tools/ClaireonStateTreeTool_AddEvaluator.h"
-#include "Tools/ClaireonStateTreeTool_RemoveEvaluator.h"
-#include "Tools/ClaireonStateTreeTool_AddGlobalTask.h"
-#include "Tools/ClaireonStateTreeTool_RemoveGlobalTask.h"
-#include "Tools/ClaireonStateTreeTool_AddBinding.h"
-#include "Tools/ClaireonStateTreeTool_AddPropertyFunction.h"
-#include "Tools/ClaireonStateTreeTool_RemoveBinding.h"
-#include "Tools/ClaireonStateTreeTool_SetNodeProperty.h"
-#include "Tools/ClaireonStateTreeTool_SetStateProperty.h"
-#include "Tools/ClaireonStateTreeTool_SetTransitionProperty.h"
-#include "Tools/ClaireonStateTreeTool_SetSchemaProperty.h"
-#include "Tools/ClaireonStateTreeTool_Compile.h"
-#include "Tools/ClaireonStateTreeTool_Save.h"
-#include "Tools/ClaireonStateTreeTool_ApplySpec.h"
 #include "Tools/ClaireonStateTreeTool_AssetStatus.h"
 
 // Diff MCP tools
@@ -282,76 +224,29 @@
 
 // Meta tools
 #include "Tools/ClaireonTool_SearchTools.h"
-#include "Tools/ClaireonTool_FeedbackSubmit.h"
 
 // Widget Blueprint MCP tools
-#include "Tools/ClaireonTool_GetWidgetBPTree.h"
 // Widget Blueprint editing (decomposed -- one tool per operation)
 #include "Tools/ClaireonWidgetBPTool_Open.h"
 #include "Tools/ClaireonWidgetBPTool_Create.h"
-#include "Tools/ClaireonWidgetBPTool_GetState.h"
-#include "Tools/ClaireonWidgetBPTool_Focus.h"
 #include "Tools/ClaireonWidgetBPTool_Compile.h"
 #include "Tools/ClaireonWidgetBPTool_Save.h"
 #include "Tools/ClaireonWidgetBPTool_Close.h"
-#include "Tools/ClaireonWidgetBPTool_AddWidget.h"
-#include "Tools/ClaireonWidgetBPTool_RemoveWidget.h"
-#include "Tools/ClaireonWidgetBPTool_MoveWidget.h"
 #include "Tools/ClaireonWidgetBPTool_ReplaceWidget.h"
 #include "Tools/ClaireonWidgetBPTool_RenameWidget.h"
-#include "Tools/ClaireonWidgetBPTool_SetWidgetProperty.h"
-#include "Tools/ClaireonWidgetBPTool_SetSlotProperty.h"
-#include "Tools/ClaireonWidgetBPTool_GetWidgetDetails.h"
-#include "Tools/ClaireonWidgetBPTool_AddBinding.h"
-#include "Tools/ClaireonWidgetBPTool_RemoveBinding.h"
-#include "Tools/ClaireonWidgetBPTool_ListAnimations.h"
 #include "Tools/ClaireonWidgetBPTool_ImportWidgets.h"
 #include "Tools/ClaireonWidgetBPTool_ExportWidgets.h"
 #include "Tools/ClaireonWidgetBPTool_ListWidgetClasses.h"
-#include "Tools/ClaireonWidgetBPTool_ListMVVMViewModels.h"
-#include "Tools/ClaireonWidgetBPTool_AddMVVMViewModel.h"
-#include "Tools/ClaireonWidgetBPTool_RemoveMVVMViewModel.h"
-#include "Tools/ClaireonWidgetBPTool_ListMVVMBindings.h"
-#include "Tools/ClaireonWidgetBPTool_AddMVVMBinding.h"
-#include "Tools/ClaireonWidgetBPTool_EditMVVMBinding.h"
-#include "Tools/ClaireonWidgetBPTool_RemoveMVVMBinding.h"
-#include "Tools/ClaireonWidgetBPTool_ApplySpec.h"
 // Widget Blueprint animation extras
-#include "Tools/ClaireonWidgetBPTool_CreateAnimation.h"
-#include "Tools/ClaireonWidgetBPTool_DeleteAnimation.h"
-#include "Tools/ClaireonWidgetBPTool_RenameAnimation.h"
 #include "Tools/ClaireonWidgetBPTool_DuplicateAnimation.h"
-#include "Tools/ClaireonWidgetBPTool_GetAnimationDetails.h"
-#include "Tools/ClaireonWidgetBPTool_AddAnimationBinding.h"
-#include "Tools/ClaireonWidgetBPTool_AddAnimationTrack.h"
-#include "Tools/ClaireonWidgetBPTool_AddAnimationKeyframe.h"
-#include "Tools/ClaireonWidgetBPTool_RemoveAnimationKeyframe.h"
-#include "Tools/ClaireonWidgetBPTool_RemoveAnimationTrack.h"
 #include "Tools/ClaireonTool_EditorWaitSeconds.h"
 #include "Tools/ClaireonTool_WorldGetActive.h"
 #include "Tools/ClaireonTool_EditorIsAssetEditorOpen.h"
-#include "Tools/ClaireonWidgetBPTool_SetAnimationProperty.h"
 
 // Behavior Tree + EQS MCP tools
-#include "Tools/ClaireonTool_BehaviorTreeInspect.h"
 #include "Tools/ClaireonTool_BehaviorTreeInspectBlackboard.h"
 // Behavior Tree editing (decomposed -- one tool per operation)
-#include "Tools/ClaireonBehaviorTreeTool_Open.h"
-#include "Tools/ClaireonBehaviorTreeTool_Close.h"
-#include "Tools/ClaireonBehaviorTreeTool_Status.h"
-#include "Tools/ClaireonBehaviorTreeTool_AddNode.h"
-#include "Tools/ClaireonBehaviorTreeTool_RemoveNode.h"
-#include "Tools/ClaireonBehaviorTreeTool_MoveNode.h"
-#include "Tools/ClaireonBehaviorTreeTool_SetNodeProperty.h"
-#include "Tools/ClaireonBehaviorTreeTool_AddDecorator.h"
-#include "Tools/ClaireonBehaviorTreeTool_RemoveDecorator.h"
-#include "Tools/ClaireonBehaviorTreeTool_AddService.h"
-#include "Tools/ClaireonBehaviorTreeTool_RemoveService.h"
-#include "Tools/ClaireonBehaviorTreeTool_SetSubtreeAsset.h"
-#include "Tools/ClaireonBehaviorTreeTool_UpdateAsset.h"
-#include "Tools/ClaireonBehaviorTreeTool_Save.h"
 #include "Tools/ClaireonBehaviorTreeTool_ListNodeTypes.h"
-#include "Tools/ClaireonBehaviorTreeTool_ApplySpec.h"
 // Blackboard editing (decomposed -- one tool per operation)
 #include "Tools/ClaireonBlackboardTool_Open.h"
 #include "Tools/ClaireonBlackboardTool_Close.h"
@@ -378,105 +273,21 @@
 #include "Tools/ClaireonEQSTool_RemoveTest.h"
 #include "Tools/ClaireonEQSTool_ReorderTests.h"
 #include "Tools/ClaireonEQSTool_SetNodeProperty.h"
-#include "Tools/ClaireonTool_NiagaraInspect.h"
-#include "Tools/ClaireonNiagaraTool_Open.h"
-#include "Tools/ClaireonNiagaraTool_Close.h"
-#include "Tools/ClaireonNiagaraTool_Status.h"
-#include "Tools/ClaireonNiagaraTool_FocusEmitter.h"
-#include "Tools/ClaireonNiagaraTool_Create.h"
-#include "Tools/ClaireonNiagaraTool_AddEmitter.h"
-#include "Tools/ClaireonNiagaraTool_RemoveEmitter.h"
-#include "Tools/ClaireonNiagaraTool_RenameEmitter.h"
-#include "Tools/ClaireonNiagaraTool_SetEmitterEnabled.h"
-#include "Tools/ClaireonNiagaraTool_AddRenderer.h"
-#include "Tools/ClaireonNiagaraTool_RemoveRenderer.h"
-#include "Tools/ClaireonNiagaraTool_SetRendererProperty.h"
-#include "Tools/ClaireonNiagaraTool_SetEmitterProperty.h"
 #include "Tools/ClaireonNiagaraTool_ListModules.h"
-#include "Tools/ClaireonNiagaraTool_AddModule.h"
-#include "Tools/ClaireonNiagaraTool_RemoveModule.h"
-#include "Tools/ClaireonNiagaraTool_GetModuleInputs.h"
-#include "Tools/ClaireonNiagaraTool_SetModuleInput.h"
-#include "Tools/ClaireonNiagaraTool_SetSystemProperty.h"
-#include "Tools/ClaireonNiagaraTool_AddParameter.h"
-#include "Tools/ClaireonNiagaraTool_RemoveParameter.h"
-#include "Tools/ClaireonNiagaraTool_SetParameterValue.h"
-#include "Tools/ClaireonNiagaraTool_Compile.h"
-#include "Tools/ClaireonNiagaraTool_Save.h"
-#include "Tools/ClaireonNiagaraTool_ApplySpec.h"
 
 // Level Sequence MCP tools
-#include "Tools/ClaireonTool_SequenceInspect.h"
 #include "Tools/ClaireonTool_SequenceListTrackTypes.h"
 #include "Tools/ClaireonTool_SequenceActorPlace.h"
 
 // Level Sequence editing (decomposed -- one tool per operation)
-#include "Tools/ClaireonLevelSequenceTool_Open.h"
-#include "Tools/ClaireonLevelSequenceTool_ApplySpec.h"
-#include "Tools/ClaireonLevelSequenceTool_Close.h"
-#include "Tools/ClaireonLevelSequenceTool_GetState.h"
-#include "Tools/ClaireonLevelSequenceTool_Save.h"
-#include "Tools/ClaireonLevelSequenceTool_FocusBinding.h"
-#include "Tools/ClaireonLevelSequenceTool_FocusTrack.h"
-#include "Tools/ClaireonLevelSequenceTool_AddPossessable.h"
-#include "Tools/ClaireonLevelSequenceTool_RemovePossessable.h"
-#include "Tools/ClaireonLevelSequenceTool_RebindActor.h"
-#include "Tools/ClaireonLevelSequenceTool_AddSpawnable.h"
-#include "Tools/ClaireonLevelSequenceTool_AddTrack.h"
-#include "Tools/ClaireonLevelSequenceTool_RemoveTrack.h"
-#include "Tools/ClaireonLevelSequenceTool_SetTrackProperty.h"
-#include "Tools/ClaireonLevelSequenceTool_AddSection.h"
-#include "Tools/ClaireonLevelSequenceTool_RemoveSection.h"
-#include "Tools/ClaireonLevelSequenceTool_AddKeyframe.h"
-#include "Tools/ClaireonLevelSequenceTool_RemoveKeyframe.h"
-#include "Tools/ClaireonLevelSequenceTool_SetPlaybackRange.h"
-#include "Tools/ClaireonLevelSequenceTool_AddEventKey.h"
-#include "Tools/ClaireonLevelSequenceTool_CreateEventEndpoint.h"
 
 // Material MCP tools
-#include "Tools/ClaireonTool_MaterialInspect.h"
-#include "Tools/ClaireonTool_MaterialInstanceInspect.h"
-#include "Tools/ClaireonTool_MaterialApply.h"
 #include "Tools/ClaireonMaterialTool_ApplyToActor.h"
 #include "Tools/ClaireonMaterialTool_ApplyToBlueprint.h"
 
 // Material editing (decomposed -- one tool per operation)
-#include "Tools/ClaireonMaterialTool_Open.h"
-#include "Tools/ClaireonMaterialTool_Create.h"
-#include "Tools/ClaireonMaterialTool_ApplySpec.h"
-#include "Tools/ClaireonMaterialTool_Close.h"
-#include "Tools/ClaireonMaterialTool_Status.h"
-#include "Tools/ClaireonMaterialTool_Save.h"
-#include "Tools/ClaireonMaterialTool_Compile.h"
-#include "Tools/ClaireonMaterialTool_AddExpression.h"
-#include "Tools/ClaireonMaterialTool_RemoveExpression.h"
-#include "Tools/ClaireonMaterialTool_ConnectExpressions.h"
-#include "Tools/ClaireonMaterialTool_DisconnectExpressionInput.h"
-#include "Tools/ClaireonMaterialTool_ConnectToMaterialOutput.h"
-#include "Tools/ClaireonMaterialTool_SetExpressionProperty.h"
-#include "Tools/ClaireonMaterialTool_SetParameterDefault.h"
-#include "Tools/ClaireonMaterialTool_SetShadingModel.h"
-#include "Tools/ClaireonMaterialTool_SetBlendMode.h"
 
 // Material instance editing (decomposed -- one tool per operation)
-#include "Tools/ClaireonMaterialInstanceTool_Open.h"
-#include "Tools/ClaireonMaterialInstanceTool_Create.h"
-#include "Tools/ClaireonMaterialInstanceTool_ApplySpec.h"
-#include "Tools/ClaireonMaterialInstanceTool_Close.h"
-#include "Tools/ClaireonMaterialInstanceTool_Status.h"
-#include "Tools/ClaireonMaterialInstanceTool_Save.h"
-#include "Tools/ClaireonMaterialInstanceTool_SetParent.h"
-#include "Tools/ClaireonMaterialInstanceTool_SetScalarParameter.h"
-#include "Tools/ClaireonMaterialInstanceTool_SetVectorParameter.h"
-#include "Tools/ClaireonMaterialInstanceTool_SetTextureParameter.h"
-#include "Tools/ClaireonMaterialInstanceTool_SetStaticSwitchParameter.h"
-#include "Tools/ClaireonMaterialInstanceTool_SetStaticComponentMaskParameter.h"
-#include "Tools/ClaireonMaterialInstanceTool_ClearParameterOverride.h"
-#include "Tools/ClaireonMaterialInstanceTool_ClearScalarOverride.h"
-#include "Tools/ClaireonMaterialInstanceTool_ClearVectorOverride.h"
-#include "Tools/ClaireonMaterialInstanceTool_ClearTextureOverride.h"
-#include "Tools/ClaireonMaterialInstanceTool_ClearStaticSwitchOverride.h"
-#include "Tools/ClaireonMaterialInstanceTool_ClearStaticComponentMaskOverride.h"
 
 // Audio MCP tools
 #include "Tools/ClaireonTool_AudioInspect.h"
@@ -484,7 +295,6 @@
 #include "Tools/ClaireonAudioTool_PlaceAudioVolume.h"
 #include "Tools/ClaireonAudioTool_AttachAudioComponent.h"
 #include "Tools/ClaireonAudioTool_SetAudioProperty.h"
-#include "Tools/ClaireonTool_AudioApply.h"
 
 // Audio decomposed tools (42)
 #include "Tools/ClaireonSoundCueTool_Open.h"
@@ -501,22 +311,10 @@
 #include "Tools/ClaireonSoundCueTool_Create.h"
 #include "Tools/ClaireonSoundCueTool_ListNodeTypes.h"
 #include "Tools/ClaireonSoundCueTool_ApplySpec.h"
-#include "Tools/ClaireonMetaSoundTool_Open.h"
-#include "Tools/ClaireonMetaSoundTool_Close.h"
-#include "Tools/ClaireonMetaSoundTool_Status.h"
-#include "Tools/ClaireonMetaSoundTool_Save.h"
-#include "Tools/ClaireonMetaSoundTool_AddInput.h"
-#include "Tools/ClaireonMetaSoundTool_AddOutput.h"
-#include "Tools/ClaireonMetaSoundTool_AddNode.h"
-#include "Tools/ClaireonMetaSoundTool_SetDefault.h"
-#include "Tools/ClaireonMetaSoundTool_ConnectPins.h"
 #include "Tools/ClaireonMetaSoundTool_ApplyDelta.h"
 #include "Tools/ClaireonMetaSoundTool_Create.h"
 #include "Tools/ClaireonMetaSoundTool_GetText.h"
-#include "Tools/ClaireonMetaSoundTool_ApplySpec.h"
-#include "Tools/ClaireonMetaSoundTool_ListActiveSessions.h"
 #include "Tools/ClaireonMetaSoundTool_ListAvailableInterfaces.h"
-#include "Tools/ClaireonMetaSoundTool_DumpGraph.h"
 #if WITH_GAMEPLAY_CAMERAS
 #include "Tools/ClaireonCameraAssetTool_Create.h"
 #include "Tools/ClaireonCameraAssetTool_Duplicate.h"
@@ -532,7 +330,6 @@
 #include "Tools/ClaireonCameraAssetTool_GetNodeProperty.h"
 #include "Tools/ClaireonCameraAssetTool_SetNodeProperty.h"
 #endif // WITH_GAMEPLAY_CAMERAS
-#include "Tools/ClaireonSoundClassTool_SetProperty.h"
 #include "Tools/ClaireonSoundClassTool_AddChild.h"
 #include "Tools/ClaireonSoundClassTool_RemoveChild.h"
 #include "Tools/ClaireonSoundClassTool_Create.h"
@@ -543,10 +340,8 @@
 #include "Tools/ClaireonSoundMixTool_SetEnvelope.h"
 #include "Tools/ClaireonSoundMixTool_Create.h"
 #include "Tools/ClaireonSoundMixTool_ApplySpec.h"
-#include "Tools/ClaireonAttenuationTool_SetProperty.h"
 #include "Tools/ClaireonAttenuationTool_Create.h"
 #include "Tools/ClaireonAttenuationTool_ApplySpec.h"
-#include "Tools/ClaireonConcurrencyTool_SetProperty.h"
 #include "Tools/ClaireonConcurrencyTool_Create.h"
 #include "Tools/ClaireonConcurrencyTool_ApplySpec.h"
 #include "Tools/ClaireonDataAssetTool_Create.h"
@@ -558,18 +353,8 @@
 #include "Tools/ClaireonCurveTool_ClearKeys.h"
 
 // Data Table MCP tools
-#include "Tools/ClaireonTool_DataTableSearch.h"
-#include "Tools/ClaireonTool_DataTableGetInfo.h"
-#include "Tools/ClaireonTool_DataTableGetRows.h"
-#include "Tools/ClaireonTool_DataTableGetRowStructured.h"
-#include "Tools/ClaireonTool_DataTableFindRows.h"
-#include "Tools/ClaireonTool_DataTableAddRow.h"
-#include "Tools/ClaireonTool_DataTableRemoveRow.h"
-#include "Tools/ClaireonTool_DataTableDuplicateRow.h"
 #include "Tools/ClaireonTool_DataTableRenameRow.h"
 #include "Tools/ClaireonTool_DataTableMoveRow.h"
-#include "Tools/ClaireonTool_DataTableSetRowValues.h"
-#include "Tools/ClaireonTool_DataTableGetRowJson.h"
 #include "Tools/ClaireonTool_DataTableExportJson.h"
 #include "Tools/ClaireonTool_DataTableImportJson.h"
 #include "Tools/ClaireonTool_DataTableExportCsv.h"
@@ -618,32 +403,14 @@
 #include "Tools/ClaireonTool_ReleaseSessions.h"
 
 // PCG Graph MCP tools
-#include "Tools/ClaireonTool_PCGGraphInspect.h"
 
 // PCG Graph editing (decomposed -- one tool per operation)
 #include "Tools/ClaireonPCGEditorSync.h"
-#include "Tools/ClaireonPCGGraphTool_Open.h"
-#include "Tools/ClaireonPCGGraphTool_Close.h"
-#include "Tools/ClaireonPCGGraphTool_GetState.h"
-#include "Tools/ClaireonPCGGraphTool_AddNode.h"
-#include "Tools/ClaireonPCGGraphTool_RemoveNode.h"
-#include "Tools/ClaireonPCGGraphTool_Connect.h"
-#include "Tools/ClaireonPCGGraphTool_Disconnect.h"
-#include "Tools/ClaireonPCGGraphTool_DisconnectAll.h"
-#include "Tools/ClaireonPCGGraphTool_SetNodeProperty.h"
-#include "Tools/ClaireonPCGGraphTool_GetNodeProperties.h"
 #include "Tools/ClaireonPCGGraphTool_ListNodeTypes.h"
-#include "Tools/ClaireonPCGGraphTool_Focus.h"
-#include "Tools/ClaireonPCGGraphTool_CursorBack.h"
-#include "Tools/ClaireonPCGGraphTool_Save.h"
 #include "Tools/ClaireonPCGGraphTool_Refresh.h"
 #include "Tools/ClaireonPCGGraphTool_Generate.h"
 #include "Tools/ClaireonPCGGraphTool_InspectData.h"
-#include "Tools/ClaireonPCGGraphTool_ApplySpec.h"
 #include "Tools/ClaireonPCGGraphTool_Create.h"
-#include "Tools/ClaireonPCGGraphTool_SetSubgraph.h"
-#include "Tools/ClaireonPCGGraphTool_AddUserParameter.h"
-#include "Tools/ClaireonPCGGraphTool_SetSubgraphOverride.h"
 
 // Enhanced Input MCP tools
 #include "Tools/ClaireonTool_InputInspect.h"
@@ -761,21 +528,13 @@
 #include "Tools/ClaireonProxyTableTool_SetEntryValue.h"
 
 // Animation Graph inspection MCP tools
-#include "Tools/ClaireonTool_AnimGraphInspect.h"
 #include "Tools/ClaireonTool_AnimGraphGetText.h"
-#include "Tools/ClaireonTool_AnimGraphGetGraph.h"
-#include "Tools/ClaireonTool_AnimGraphGetNode.h"
-#include "Tools/ClaireonTool_AnimGraphGetStateMachine.h"
-#include "Tools/ClaireonTool_AnimGraphGetTransition.h"
 #include "Tools/ClaireonTool_AnimGraphAnalyze.h"
 
 // Animation Graph editing MCP tools
 #include "Tools/ClaireonAnimGraphTools_Lifecycle.h"
 #include "Tools/ClaireonAnimGraphTools_Session.h"
-#include "Tools/ClaireonAnimGraphTools_Node.h"
 #include "Tools/ClaireonAnimGraphTools_Pin.h"
-#include "Tools/ClaireonAnimGraphTools_StateMachine.h"
-#include "Tools/ClaireonAnimGraphTools_Variable.h"
 #include "Tools/ClaireonAnimGraphTools_Batch.h"
 
 // Blueprint-to-C++ translation tools
@@ -1307,11 +1066,6 @@ namespace ClaireonLaunch
 }
 
 // ---------------------------------------------------------------------------
-// Test seam: exposes TransientMcpConfig_BuildJson to unit specs without
-// requiring a running editor or filesystem I/O.
-// ---------------------------------------------------------------------------
-
-// ---------------------------------------------------------------------------
 // FClaireonBuiltinToolProvider -- private class that provides all built-in tools
 // ---------------------------------------------------------------------------
 
@@ -1379,32 +1133,24 @@ TArray<TSharedPtr<IClaireonTool>> FClaireonBuiltinToolProvider::GetTools() const
 	Tools.Add(MakeShared<ClaireonTool_GetBlueprintGraph>());
 	Tools.Add(MakeShared<ClaireonTool_SearchInBlueprints>());
 	Tools.Add(MakeShared<ClaireonTool_SearchInBlueprintsIndexStatus>());
-	Tools.Add(MakeShared<ClaireonTool_ListBlueprintGraphNodes>());
 
 	// Blueprint graph editing (decomposed -- one tool per operation)
 	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_Open>());
 	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_Create>());
 	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_ListGraphs>());
-	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_AddNode>());
-	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_RemoveNode>());
 	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_PruneReroutes>());
 	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_ReconstructNode>());
 	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_SetGameplayTags>());
 	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_SuggestNode>());
-	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_ConnectPins>());
-	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_DisconnectPin>());
-	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_SetPinValue>());
 	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_SetNodeProperty>());
 	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_AddPin>());
 	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_RemovePin>());
 	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_SplitPin>());
 	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_RecombinePin>());
-	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_AddVariable>());
 	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_AddLocalVariable>());
 	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_TimelineAddTrack>());
 	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_SetFunctionProperties>());
 	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_SetVariableProperties>());
-	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_RemoveVariable>());
 	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_AddComponent>());
 	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_SetProperty>());
 	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_RemoveComponent>());
@@ -1412,33 +1158,21 @@ TArray<TSharedPtr<IClaireonTool>> FClaireonBuiltinToolProvider::GetTools() const
 	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_RenameComponent>());
 	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_SetRootComponent>());
 	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_GetComponentDetails>());
-	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_MoveCursor>());
-	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_CursorBack>());
-	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_SwitchGraph>());
 	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_InspectNode>());
-	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_SelectNode>());
-	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_SelectPin>());
-	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_SelectNearestNode>());
 	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_SelectionGet>());
 	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_SelectionSet>());
 	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_SelectionClear>());
-	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_GetState>());
 	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_ImportNodes>());
 	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_Compile>());
 	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_Save>());
 	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_Format>());
-	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_StackIslands>());
 	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_Close>());
 	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_CloseAll>());
-	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_MoveNode>());
-	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_AddFunction>());
 	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_AddFunctionOverride>());
 	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_AddMacro>());
 	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_ListNodeTypes>());
 	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_AddInterface>());
-	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_ImplementInterface>());
 	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_RemoveInterface>());
-	Tools.Add(MakeShared<ClaireonBlueprintGraphTool_ApplySpec>());
 
 	Tools.Add(MakeShared<ClaireonTool_PythonAuditLog>());
 	Tools.Add(MakeShared<ClaireonTool_ProjectInfo>());
@@ -1598,8 +1332,6 @@ TArray<TSharedPtr<IClaireonTool>> FClaireonBuiltinToolProvider::GetTools() const
 	Tools.Add(MakeShared<ClaireonTool_AssetReload>());
 	Tools.Add(MakeShared<ClaireonTool_AssetMove>());
 	Tools.Add(MakeShared<ClaireonTool_AssetFindActorsByLabel>());
-	Tools.Add(MakeShared<ClaireonTool_MaterialListExpressions>());
-	Tools.Add(MakeShared<ClaireonTool_MaterialRenameParameter>());
 	// Enum fixup + raw property read
 	Tools.Add(MakeShared<ClaireonTool_FixupStaleEnumValues>());
 	Tools.Add(MakeShared<ClaireonTool_EditorGetEditorPropertyRaw>());
@@ -1611,7 +1343,6 @@ TArray<TSharedPtr<IClaireonTool>> FClaireonBuiltinToolProvider::GetTools() const
 	Tools.Add(MakeShared<ClaireonTool_TestPoll>());
 	Tools.Add(MakeShared<ClaireonTool_TestList>());
 	// State Tree MCP tools
-	Tools.Add(MakeShared<ClaireonTool_StateTreeInspect>());
 	Tools.Add(MakeShared<ClaireonTool_StateTreeListNodeTypes>());
 	Tools.Add(MakeShared<ClaireonTool_StateTreeGetSchema>());
 	Tools.Add(MakeShared<ClaireonTool_StateTreeListBindingSources>());
@@ -1619,41 +1350,6 @@ TArray<TSharedPtr<IClaireonTool>> FClaireonBuiltinToolProvider::GetTools() const
 	Tools.Add(MakeShared<ClaireonTool_StateTreeRuntimeSendEvent>());
 	// State Tree edit (decomposed per-operation tools)
 	Tools.Add(MakeShared<ClaireonStateTreeTool_Create>());
-	Tools.Add(MakeShared<ClaireonStateTreeTool_Open>());
-	Tools.Add(MakeShared<ClaireonStateTreeTool_Close>());
-	Tools.Add(MakeShared<ClaireonStateTreeTool_Status>());
-	Tools.Add(MakeShared<ClaireonStateTreeTool_AddState>());
-	Tools.Add(MakeShared<ClaireonStateTreeTool_RemoveState>());
-	Tools.Add(MakeShared<ClaireonStateTreeTool_RenameState>());
-	Tools.Add(MakeShared<ClaireonStateTreeTool_MoveState>());
-	Tools.Add(MakeShared<ClaireonStateTreeTool_SetStateType>());
-	Tools.Add(MakeShared<ClaireonStateTreeTool_SetStateSelectionBehavior>());
-	Tools.Add(MakeShared<ClaireonStateTreeTool_SetStateEnabled>());
-	Tools.Add(MakeShared<ClaireonStateTreeTool_AddTask>());
-	Tools.Add(MakeShared<ClaireonStateTreeTool_RemoveTask>());
-	Tools.Add(MakeShared<ClaireonStateTreeTool_AddEnterCondition>());
-	Tools.Add(MakeShared<ClaireonStateTreeTool_RemoveEnterCondition>());
-	Tools.Add(MakeShared<ClaireonStateTreeTool_AddConsideration>());
-	Tools.Add(MakeShared<ClaireonStateTreeTool_RemoveConsideration>());
-	Tools.Add(MakeShared<ClaireonStateTreeTool_AddTransition>());
-	Tools.Add(MakeShared<ClaireonStateTreeTool_RemoveTransition>());
-	Tools.Add(MakeShared<ClaireonStateTreeTool_ModifyTransition>());
-	Tools.Add(MakeShared<ClaireonStateTreeTool_AddTransitionCondition>());
-	Tools.Add(MakeShared<ClaireonStateTreeTool_RemoveTransitionCondition>());
-	Tools.Add(MakeShared<ClaireonStateTreeTool_AddEvaluator>());
-	Tools.Add(MakeShared<ClaireonStateTreeTool_RemoveEvaluator>());
-	Tools.Add(MakeShared<ClaireonStateTreeTool_AddGlobalTask>());
-	Tools.Add(MakeShared<ClaireonStateTreeTool_RemoveGlobalTask>());
-	Tools.Add(MakeShared<ClaireonStateTreeTool_AddBinding>());
-	Tools.Add(MakeShared<ClaireonStateTreeTool_AddPropertyFunction>());
-	Tools.Add(MakeShared<ClaireonStateTreeTool_RemoveBinding>());
-	Tools.Add(MakeShared<ClaireonStateTreeTool_SetNodeProperty>());
-	Tools.Add(MakeShared<ClaireonStateTreeTool_SetStateProperty>());
-	Tools.Add(MakeShared<ClaireonStateTreeTool_SetTransitionProperty>());
-	Tools.Add(MakeShared<ClaireonStateTreeTool_SetSchemaProperty>());
-	Tools.Add(MakeShared<ClaireonStateTreeTool_Compile>());
-	Tools.Add(MakeShared<ClaireonStateTreeTool_Save>());
-	Tools.Add(MakeShared<ClaireonStateTreeTool_ApplySpec>());
 	// stateless asset-level health check (asset_status), distinct from the session-level status tool.
 	Tools.Add(MakeShared<FClaireonStateTreeTool_AssetStatus>());
 
@@ -1672,73 +1368,27 @@ TArray<TSharedPtr<IClaireonTool>> FClaireonBuiltinToolProvider::GetTools() const
 	Tools.Add(MakeShared<ClaireonTool_TraceGetThreads>());
 
 	// Widget Blueprint MCP tools
-	Tools.Add(MakeShared<ClaireonTool_GetWidgetBPTree>());
 
 	// Widget Blueprint editing (decomposed -- one tool per operation)
 	Tools.Add(MakeShared<ClaireonWidgetBPTool_Open>());
 	Tools.Add(MakeShared<ClaireonWidgetBPTool_Create>());
-	Tools.Add(MakeShared<ClaireonWidgetBPTool_GetState>());
-	Tools.Add(MakeShared<ClaireonWidgetBPTool_Focus>());
 	Tools.Add(MakeShared<ClaireonWidgetBPTool_Compile>());
 	Tools.Add(MakeShared<ClaireonWidgetBPTool_Save>());
 	Tools.Add(MakeShared<ClaireonWidgetBPTool_Close>());
-	Tools.Add(MakeShared<ClaireonWidgetBPTool_AddWidget>());
-	Tools.Add(MakeShared<ClaireonWidgetBPTool_RemoveWidget>());
-	Tools.Add(MakeShared<ClaireonWidgetBPTool_MoveWidget>());
 	Tools.Add(MakeShared<ClaireonWidgetBPTool_ReplaceWidget>());
 	Tools.Add(MakeShared<ClaireonWidgetBPTool_RenameWidget>());
-	Tools.Add(MakeShared<ClaireonWidgetBPTool_SetWidgetProperty>());
-	Tools.Add(MakeShared<ClaireonWidgetBPTool_SetSlotProperty>());
-	Tools.Add(MakeShared<ClaireonWidgetBPTool_GetWidgetDetails>());
-	Tools.Add(MakeShared<ClaireonWidgetBPTool_AddBinding>());
-	Tools.Add(MakeShared<ClaireonWidgetBPTool_RemoveBinding>());
-	Tools.Add(MakeShared<ClaireonWidgetBPTool_ListAnimations>());
 	Tools.Add(MakeShared<ClaireonWidgetBPTool_ImportWidgets>());
 	Tools.Add(MakeShared<ClaireonWidgetBPTool_ExportWidgets>());
 	Tools.Add(MakeShared<ClaireonWidgetBPTool_ListWidgetClasses>());
-	Tools.Add(MakeShared<ClaireonWidgetBPTool_ListMVVMViewModels>());
-	Tools.Add(MakeShared<ClaireonWidgetBPTool_AddMVVMViewModel>());
-	Tools.Add(MakeShared<ClaireonWidgetBPTool_RemoveMVVMViewModel>());
-	Tools.Add(MakeShared<ClaireonWidgetBPTool_ListMVVMBindings>());
-	Tools.Add(MakeShared<ClaireonWidgetBPTool_AddMVVMBinding>());
-	Tools.Add(MakeShared<ClaireonWidgetBPTool_EditMVVMBinding>());
-	Tools.Add(MakeShared<ClaireonWidgetBPTool_RemoveMVVMBinding>());
-	Tools.Add(MakeShared<ClaireonWidgetBPTool_ApplySpec>());
 
 	// Widget Blueprint animation extras (stubbed pending dispatch backlog)
-	Tools.Add(MakeShared<ClaireonWidgetBPTool_CreateAnimation>());
-	Tools.Add(MakeShared<ClaireonWidgetBPTool_DeleteAnimation>());
-	Tools.Add(MakeShared<ClaireonWidgetBPTool_RenameAnimation>());
 	Tools.Add(MakeShared<ClaireonWidgetBPTool_DuplicateAnimation>());
-	Tools.Add(MakeShared<ClaireonWidgetBPTool_GetAnimationDetails>());
-	Tools.Add(MakeShared<ClaireonWidgetBPTool_AddAnimationBinding>());
-	Tools.Add(MakeShared<ClaireonWidgetBPTool_AddAnimationTrack>());
-	Tools.Add(MakeShared<ClaireonWidgetBPTool_AddAnimationKeyframe>());
-	Tools.Add(MakeShared<ClaireonWidgetBPTool_RemoveAnimationKeyframe>());
-	Tools.Add(MakeShared<ClaireonWidgetBPTool_RemoveAnimationTrack>());
-	Tools.Add(MakeShared<ClaireonWidgetBPTool_SetAnimationProperty>());
 
 	// Behavior Tree + EQS MCP tools
-	Tools.Add(MakeShared<ClaireonTool_BehaviorTreeInspect>());
 	Tools.Add(MakeShared<ClaireonTool_BehaviorTreeInspectBlackboard>());
 
 	// Behavior Tree editing (decomposed -- one tool per operation)
-	Tools.Add(MakeShared<ClaireonBehaviorTreeTool_Open>());
-	Tools.Add(MakeShared<ClaireonBehaviorTreeTool_Close>());
-	Tools.Add(MakeShared<ClaireonBehaviorTreeTool_Status>());
-	Tools.Add(MakeShared<ClaireonBehaviorTreeTool_AddNode>());
-	Tools.Add(MakeShared<ClaireonBehaviorTreeTool_RemoveNode>());
-	Tools.Add(MakeShared<ClaireonBehaviorTreeTool_MoveNode>());
-	Tools.Add(MakeShared<ClaireonBehaviorTreeTool_SetNodeProperty>());
-	Tools.Add(MakeShared<ClaireonBehaviorTreeTool_AddDecorator>());
-	Tools.Add(MakeShared<ClaireonBehaviorTreeTool_RemoveDecorator>());
-	Tools.Add(MakeShared<ClaireonBehaviorTreeTool_AddService>());
-	Tools.Add(MakeShared<ClaireonBehaviorTreeTool_RemoveService>());
-	Tools.Add(MakeShared<ClaireonBehaviorTreeTool_SetSubtreeAsset>());
-	Tools.Add(MakeShared<ClaireonBehaviorTreeTool_UpdateAsset>());
-	Tools.Add(MakeShared<ClaireonBehaviorTreeTool_Save>());
 	Tools.Add(MakeShared<ClaireonBehaviorTreeTool_ListNodeTypes>());
-	Tools.Add(MakeShared<ClaireonBehaviorTreeTool_ApplySpec>());
 
 	// Blackboard editing (decomposed -- one tool per operation)
 	Tools.Add(MakeShared<ClaireonBlackboardTool_Open>());
@@ -1770,115 +1420,30 @@ TArray<TSharedPtr<IClaireonTool>> FClaireonBuiltinToolProvider::GetTools() const
 	Tools.Add(MakeShared<ClaireonEQSTool_SetNodeProperty>());
 
 	// Niagara MCP tools
-	Tools.Add(MakeShared<ClaireonTool_NiagaraInspect>());
-	Tools.Add(MakeShared<ClaireonNiagaraTool_Open>());
-	Tools.Add(MakeShared<ClaireonNiagaraTool_Close>());
-	Tools.Add(MakeShared<ClaireonNiagaraTool_Status>());
-	Tools.Add(MakeShared<ClaireonNiagaraTool_FocusEmitter>());
-	Tools.Add(MakeShared<ClaireonNiagaraTool_Create>());
-	Tools.Add(MakeShared<ClaireonNiagaraTool_AddEmitter>());
-	Tools.Add(MakeShared<ClaireonNiagaraTool_RemoveEmitter>());
-	Tools.Add(MakeShared<ClaireonNiagaraTool_RenameEmitter>());
-	Tools.Add(MakeShared<ClaireonNiagaraTool_SetEmitterEnabled>());
-	Tools.Add(MakeShared<ClaireonNiagaraTool_AddRenderer>());
-	Tools.Add(MakeShared<ClaireonNiagaraTool_RemoveRenderer>());
-	Tools.Add(MakeShared<ClaireonNiagaraTool_SetRendererProperty>());
-	Tools.Add(MakeShared<ClaireonNiagaraTool_SetEmitterProperty>());
 	Tools.Add(MakeShared<ClaireonNiagaraTool_ListModules>());
-	Tools.Add(MakeShared<ClaireonNiagaraTool_AddModule>());
-	Tools.Add(MakeShared<ClaireonNiagaraTool_RemoveModule>());
-	Tools.Add(MakeShared<ClaireonNiagaraTool_GetModuleInputs>());
-	Tools.Add(MakeShared<ClaireonNiagaraTool_SetModuleInput>());
-	Tools.Add(MakeShared<ClaireonNiagaraTool_SetSystemProperty>());
-	Tools.Add(MakeShared<ClaireonNiagaraTool_AddParameter>());
-	Tools.Add(MakeShared<ClaireonNiagaraTool_RemoveParameter>());
-	Tools.Add(MakeShared<ClaireonNiagaraTool_SetParameterValue>());
-	Tools.Add(MakeShared<ClaireonNiagaraTool_Compile>());
-	Tools.Add(MakeShared<ClaireonNiagaraTool_Save>());
-	Tools.Add(MakeShared<ClaireonNiagaraTool_ApplySpec>());
 
 	// Level Sequence MCP tools
-	Tools.Add(MakeShared<ClaireonTool_SequenceInspect>());
 	Tools.Add(MakeShared<ClaireonTool_SequenceListTrackTypes>());
 	Tools.Add(MakeShared<ClaireonTool_SequenceActorPlace>());
 
 	// Level Sequence editing (decomposed -- one tool per operation)
-	Tools.Add(MakeShared<ClaireonLevelSequenceTool_Open>());
-	Tools.Add(MakeShared<ClaireonLevelSequenceTool_ApplySpec>());
-	Tools.Add(MakeShared<ClaireonLevelSequenceTool_Close>());
-	Tools.Add(MakeShared<ClaireonLevelSequenceTool_GetState>());
-	Tools.Add(MakeShared<ClaireonLevelSequenceTool_Save>());
-	Tools.Add(MakeShared<ClaireonLevelSequenceTool_FocusBinding>());
-	Tools.Add(MakeShared<ClaireonLevelSequenceTool_FocusTrack>());
-	Tools.Add(MakeShared<ClaireonLevelSequenceTool_AddPossessable>());
-	Tools.Add(MakeShared<ClaireonLevelSequenceTool_RemovePossessable>());
-	Tools.Add(MakeShared<ClaireonLevelSequenceTool_RebindActor>());
-	Tools.Add(MakeShared<ClaireonLevelSequenceTool_AddSpawnable>());
-	Tools.Add(MakeShared<ClaireonLevelSequenceTool_AddTrack>());
-	Tools.Add(MakeShared<ClaireonLevelSequenceTool_RemoveTrack>());
-	Tools.Add(MakeShared<ClaireonLevelSequenceTool_SetTrackProperty>());
-	Tools.Add(MakeShared<ClaireonLevelSequenceTool_AddSection>());
-	Tools.Add(MakeShared<ClaireonLevelSequenceTool_RemoveSection>());
-	Tools.Add(MakeShared<ClaireonLevelSequenceTool_AddKeyframe>());
-	Tools.Add(MakeShared<ClaireonLevelSequenceTool_RemoveKeyframe>());
-	Tools.Add(MakeShared<ClaireonLevelSequenceTool_SetPlaybackRange>());
-	Tools.Add(MakeShared<ClaireonLevelSequenceTool_AddEventKey>());
-	Tools.Add(MakeShared<ClaireonLevelSequenceTool_CreateEventEndpoint>());
 
 	// Material MCP tools
-	Tools.Add(MakeShared<ClaireonTool_MaterialInspect>());
-	Tools.Add(MakeShared<ClaireonTool_MaterialInstanceInspect>());
-	Tools.Add(MakeShared<ClaireonTool_MaterialApply>()); // DEPRECATED: dispatch stub, see per-kind tools below
 	Tools.Add(MakeShared<ClaireonMaterialTool_ApplyToActor>());
 	Tools.Add(MakeShared<ClaireonMaterialTool_ApplyToBlueprint>());
 
 	// Material editing (decomposed -- one tool per operation)
-	Tools.Add(MakeShared<ClaireonMaterialTool_Open>());
-	Tools.Add(MakeShared<ClaireonMaterialTool_Create>());
-	Tools.Add(MakeShared<ClaireonMaterialTool_ApplySpec>());
-	Tools.Add(MakeShared<ClaireonMaterialTool_Close>());
-	Tools.Add(MakeShared<ClaireonMaterialTool_Status>());
-	Tools.Add(MakeShared<ClaireonMaterialTool_Save>());
-	Tools.Add(MakeShared<ClaireonMaterialTool_Compile>());
-	Tools.Add(MakeShared<ClaireonMaterialTool_AddExpression>());
-	Tools.Add(MakeShared<ClaireonMaterialTool_RemoveExpression>());
-	Tools.Add(MakeShared<ClaireonMaterialTool_ConnectExpressions>());
-	Tools.Add(MakeShared<ClaireonMaterialTool_DisconnectExpressionInput>());
-	Tools.Add(MakeShared<ClaireonMaterialTool_ConnectToMaterialOutput>());
-	Tools.Add(MakeShared<ClaireonMaterialTool_SetExpressionProperty>());
-	Tools.Add(MakeShared<ClaireonMaterialTool_SetParameterDefault>());
-	Tools.Add(MakeShared<ClaireonMaterialTool_SetShadingModel>());
-	Tools.Add(MakeShared<ClaireonMaterialTool_SetBlendMode>());
 
 	// Material instance editing (decomposed -- one tool per operation)
-	Tools.Add(MakeShared<ClaireonMaterialInstanceTool_Open>());
-	Tools.Add(MakeShared<ClaireonMaterialInstanceTool_Create>());
-	Tools.Add(MakeShared<ClaireonMaterialInstanceTool_ApplySpec>());
-	Tools.Add(MakeShared<ClaireonMaterialInstanceTool_Close>());
-	Tools.Add(MakeShared<ClaireonMaterialInstanceTool_Status>());
-	Tools.Add(MakeShared<ClaireonMaterialInstanceTool_Save>());
-	Tools.Add(MakeShared<ClaireonMaterialInstanceTool_SetParent>());
-	Tools.Add(MakeShared<ClaireonMaterialInstanceTool_SetScalarParameter>());
-	Tools.Add(MakeShared<ClaireonMaterialInstanceTool_SetVectorParameter>());
-	Tools.Add(MakeShared<ClaireonMaterialInstanceTool_SetTextureParameter>());
-	Tools.Add(MakeShared<ClaireonMaterialInstanceTool_SetStaticSwitchParameter>());
-	Tools.Add(MakeShared<ClaireonMaterialInstanceTool_SetStaticComponentMaskParameter>());
-	Tools.Add(MakeShared<ClaireonMaterialInstanceTool_ClearParameterOverride>()); // DEPRECATED: dispatch stub, see per-type tools below
-	Tools.Add(MakeShared<ClaireonMaterialInstanceTool_ClearScalarOverride>());
-	Tools.Add(MakeShared<ClaireonMaterialInstanceTool_ClearVectorOverride>());
-	Tools.Add(MakeShared<ClaireonMaterialInstanceTool_ClearTextureOverride>());
-	Tools.Add(MakeShared<ClaireonMaterialInstanceTool_ClearStaticSwitchOverride>());
-	Tools.Add(MakeShared<ClaireonMaterialInstanceTool_ClearStaticComponentMaskOverride>());
 
 	// Audio MCP tools
 	Tools.Add(MakeShared<FClaireonTool_AudioInspect>());
-	Tools.Add(MakeShared<FClaireonTool_AudioApply>()); // DEPRECATED: dispatch stub, see per-op tools below
 	Tools.Add(MakeShared<FClaireonAudioTool_PlaceAmbientSound>());
 	Tools.Add(MakeShared<FClaireonAudioTool_PlaceAudioVolume>());
 	Tools.Add(MakeShared<FClaireonAudioTool_AttachAudioComponent>());
 	Tools.Add(MakeShared<FClaireonAudioTool_SetAudioProperty>());
 
-	// Audio decomposed tools (42; replaces the bundled audio_edit umbrella)
+	// Sound assets
 	// SoundCue (14)
 	Tools.Add(MakeShared<FClaireonSoundCueTool_Open>());
 	Tools.Add(MakeShared<FClaireonSoundCueTool_Close>());
@@ -1895,23 +1460,11 @@ TArray<TSharedPtr<IClaireonTool>> FClaireonBuiltinToolProvider::GetTools() const
 	Tools.Add(MakeShared<FClaireonSoundCueTool_ListNodeTypes>());
 	Tools.Add(MakeShared<FClaireonSoundCueTool_ApplySpec>());
 	// MetaSound (14)
-	Tools.Add(MakeShared<FClaireonMetaSoundTool_Open>());
-	Tools.Add(MakeShared<FClaireonMetaSoundTool_Close>());
-	Tools.Add(MakeShared<FClaireonMetaSoundTool_Status>());
-	Tools.Add(MakeShared<FClaireonMetaSoundTool_Save>());
-	Tools.Add(MakeShared<FClaireonMetaSoundTool_AddInput>());
-	Tools.Add(MakeShared<FClaireonMetaSoundTool_AddOutput>());
-	Tools.Add(MakeShared<FClaireonMetaSoundTool_AddNode>());
-	Tools.Add(MakeShared<FClaireonMetaSoundTool_SetDefault>());
-	Tools.Add(MakeShared<FClaireonMetaSoundTool_ConnectPins>());
 	Tools.Add(MakeShared<FClaireonMetaSoundTool_Create>());
 	Tools.Add(MakeShared<ClaireonMetaSoundTool_GetText>());
 	Tools.Add(MakeShared<ClaireonMetaSoundTool_ApplyDelta>());
-	Tools.Add(MakeShared<FClaireonMetaSoundTool_ApplySpec>());
 	// Stateless discoverability + session-recovery tools
-	Tools.Add(MakeShared<FClaireonMetaSoundTool_ListActiveSessions>());
 	Tools.Add(MakeShared<FClaireonMetaSoundTool_ListAvailableInterfaces>());
-	Tools.Add(MakeShared<FClaireonMetaSoundTool_DumpGraph>());
 #if WITH_GAMEPLAY_CAMERAS
 	// Camera Asset (13)
 	Tools.Add(MakeShared<FClaireonCameraAssetTool_Create>());
@@ -1929,7 +1482,6 @@ TArray<TSharedPtr<IClaireonTool>> FClaireonBuiltinToolProvider::GetTools() const
 	Tools.Add(MakeShared<FClaireonCameraAssetTool_SetNodeProperty>());
 #endif // WITH_GAMEPLAY_CAMERAS
 	// SoundClass (5)
-	Tools.Add(MakeShared<FClaireonSoundClassTool_SetProperty>());
 	Tools.Add(MakeShared<FClaireonSoundClassTool_AddChild>());
 	Tools.Add(MakeShared<FClaireonSoundClassTool_RemoveChild>());
 	Tools.Add(MakeShared<FClaireonSoundClassTool_Create>());
@@ -1942,11 +1494,9 @@ TArray<TSharedPtr<IClaireonTool>> FClaireonBuiltinToolProvider::GetTools() const
 	Tools.Add(MakeShared<FClaireonSoundMixTool_Create>());
 	Tools.Add(MakeShared<FClaireonSoundMixTool_ApplySpec>());
 	// Attenuation (3)
-	Tools.Add(MakeShared<FClaireonAttenuationTool_SetProperty>());
 	Tools.Add(MakeShared<FClaireonAttenuationTool_Create>());
 	Tools.Add(MakeShared<FClaireonAttenuationTool_ApplySpec>());
 	// Concurrency (3)
-	Tools.Add(MakeShared<FClaireonConcurrencyTool_SetProperty>());
 	Tools.Add(MakeShared<FClaireonConcurrencyTool_Create>());
 	Tools.Add(MakeShared<FClaireonConcurrencyTool_ApplySpec>());
 	// Data-asset / asset-exists / developer-settings (3)
@@ -1961,29 +1511,11 @@ TArray<TSharedPtr<IClaireonTool>> FClaireonBuiltinToolProvider::GetTools() const
 	Tools.Add(MakeShared<FClaireonCurveTool_ClearKeys>());
 
 	// PCG Graph MCP tools
-	Tools.Add(MakeShared<ClaireonTool_PCGGraphInspect>());
 
 	// PCG Graph editing (decomposed -- one tool per operation)
-	Tools.Add(MakeShared<ClaireonPCGGraphTool_Open>());
-	Tools.Add(MakeShared<ClaireonPCGGraphTool_Close>());
-	Tools.Add(MakeShared<ClaireonPCGGraphTool_GetState>());
-	Tools.Add(MakeShared<ClaireonPCGGraphTool_AddNode>());
-	Tools.Add(MakeShared<ClaireonPCGGraphTool_RemoveNode>());
-	Tools.Add(MakeShared<ClaireonPCGGraphTool_Connect>());
-	Tools.Add(MakeShared<ClaireonPCGGraphTool_Disconnect>());
-	Tools.Add(MakeShared<ClaireonPCGGraphTool_DisconnectAll>());
-	Tools.Add(MakeShared<ClaireonPCGGraphTool_SetNodeProperty>());
-	Tools.Add(MakeShared<ClaireonPCGGraphTool_GetNodeProperties>());
 	Tools.Add(MakeShared<ClaireonPCGGraphTool_ListNodeTypes>());
-	Tools.Add(MakeShared<ClaireonPCGGraphTool_Focus>());
-	Tools.Add(MakeShared<ClaireonPCGGraphTool_CursorBack>());
-	Tools.Add(MakeShared<ClaireonPCGGraphTool_Save>());
 	Tools.Add(MakeShared<ClaireonPCGGraphTool_Refresh>());
-	Tools.Add(MakeShared<ClaireonPCGGraphTool_ApplySpec>());
 	Tools.Add(MakeShared<ClaireonPCGGraphTool_Create>());
-	Tools.Add(MakeShared<ClaireonPCGGraphTool_SetSubgraph>());
-	Tools.Add(MakeShared<ClaireonPCGGraphTool_AddUserParameter>());
-	Tools.Add(MakeShared<ClaireonPCGGraphTool_SetSubgraphOverride>());
 	Tools.Add(MakeShared<ClaireonPCGGraphTool_Generate>());
 	Tools.Add(MakeShared<ClaireonPCGGraphTool_InspectData>());
 
@@ -2069,13 +1601,11 @@ TArray<TSharedPtr<IClaireonTool>> FClaireonBuiltinToolProvider::GetTools() const
 	Tools.Add(MakeShared<ClaireonTool_SetSplinePoints>());
 
 	// Blueprint CDO tools
-	Tools.Add(MakeShared<ClaireonTool_SetBlueprintCDOProperty>());
 	Tools.Add(MakeShared<ClaireonTool_AppendBlueprintCDOArrayInstanced>());
 	Tools.Add(MakeShared<ClaireonTool_SetBlueprintMetadata>());
 
 	// Meta tools
 	Tools.Add(MakeShared<ClaireonTool_SearchTools>());
-	Tools.Add(MakeShared<ClaireonTool_FeedbackSubmit>());
 	// Deep inspection of apply_spec tools includes their ApplySpecCatalog entry as spec_shape.
 
 	// Transaction management (decomposed -- one tool per operation)
@@ -2087,18 +1617,8 @@ TArray<TSharedPtr<IClaireonTool>> FClaireonBuiltinToolProvider::GetTools() const
 	Tools.Add(MakeShared<ClaireonTool_TransactionRollbackGroup>());
 
 	// Data Table MCP tools
-	Tools.Add(MakeShared<ClaireonTool_DataTableSearch>());
-	Tools.Add(MakeShared<ClaireonTool_DataTableGetInfo>());
-	Tools.Add(MakeShared<ClaireonTool_DataTableGetRows>());
-	Tools.Add(MakeShared<ClaireonTool_DataTableGetRowStructured>());
-	Tools.Add(MakeShared<ClaireonTool_DataTableFindRows>());
-	Tools.Add(MakeShared<ClaireonTool_DataTableAddRow>());
-	Tools.Add(MakeShared<ClaireonTool_DataTableRemoveRow>());
-	Tools.Add(MakeShared<ClaireonTool_DataTableDuplicateRow>());
 	Tools.Add(MakeShared<ClaireonTool_DataTableRenameRow>());
 	Tools.Add(MakeShared<ClaireonTool_DataTableMoveRow>());
-	Tools.Add(MakeShared<ClaireonTool_DataTableSetRowValues>());
-	Tools.Add(MakeShared<ClaireonTool_DataTableGetRowJson>());
 	Tools.Add(MakeShared<ClaireonTool_DataTableExportJson>());
 	Tools.Add(MakeShared<ClaireonTool_DataTableImportJson>());
 	Tools.Add(MakeShared<ClaireonTool_DataTableExportCsv>());
@@ -2154,12 +1674,7 @@ TArray<TSharedPtr<IClaireonTool>> FClaireonBuiltinToolProvider::GetTools() const
 	Tools.Add(MakeShared<ClaireonTool_ProxyTableSetEntryValue>());
 
 	// Animation Graph inspection MCP tools
-	Tools.Add(MakeShared<ClaireonTool_AnimGraphInspect>());
 	Tools.Add(MakeShared<ClaireonTool_AnimGraphGetText>());
-	Tools.Add(MakeShared<ClaireonTool_AnimGraphGetGraph>());
-	Tools.Add(MakeShared<ClaireonTool_AnimGraphGetNode>());
-	Tools.Add(MakeShared<ClaireonTool_AnimGraphGetStateMachine>());
-	Tools.Add(MakeShared<ClaireonTool_AnimGraphGetTransition>());
 	Tools.Add(MakeShared<ClaireonTool_AnimGraphAnalyze>());
 
 	// Animation Graph editing MCP tools — Lifecycle (stateless)
@@ -2172,45 +1687,18 @@ TArray<TSharedPtr<IClaireonTool>> FClaireonBuiltinToolProvider::GetTools() const
 	Tools.Add(MakeShared<ClaireonAnimGraphTool_Close>());
 	Tools.Add(MakeShared<ClaireonAnimGraphTool_Save>());
 	Tools.Add(MakeShared<ClaireonAnimGraphTool_Compile>());
-	Tools.Add(MakeShared<ClaireonAnimGraphTool_SwitchGraph>());
-	Tools.Add(MakeShared<ClaireonAnimGraphTool_GetState>());
 
 	// Animation Graph editing MCP tools — Node operations
-	Tools.Add(MakeShared<ClaireonAnimGraphTool_AddNode>());
-	Tools.Add(MakeShared<ClaireonAnimGraphTool_RemoveNode>());
-	Tools.Add(MakeShared<ClaireonAnimGraphTool_MoveNode>());
-	Tools.Add(MakeShared<ClaireonAnimGraphTool_SetNodeProperty>());
-	Tools.Add(MakeShared<ClaireonAnimGraphTool_ConnectPins>());
-	Tools.Add(MakeShared<ClaireonAnimGraphTool_DisconnectPin>());
 
 	// Animation Graph editing MCP tools — Pin & Binding operations
-	Tools.Add(MakeShared<ClaireonAnimGraphTool_ExposePin>());
-	Tools.Add(MakeShared<ClaireonAnimGraphTool_HidePin>());
-	Tools.Add(MakeShared<ClaireonAnimGraphTool_SetBinding>());
-	Tools.Add(MakeShared<ClaireonAnimGraphTool_RemoveBinding>());
 	Tools.Add(MakeShared<ClaireonAnimGraphTool_BindFunction>());
 
 	// Animation Graph editing MCP tools — State Machine operations
-	Tools.Add(MakeShared<ClaireonAnimGraphTool_AddState>());
-	Tools.Add(MakeShared<ClaireonAnimGraphTool_RemoveState>());
-	Tools.Add(MakeShared<ClaireonAnimGraphTool_RenameState>());
-	Tools.Add(MakeShared<ClaireonAnimGraphTool_SetEntryState>());
-	Tools.Add(MakeShared<ClaireonAnimGraphTool_AddTransition>());
-	Tools.Add(MakeShared<ClaireonAnimGraphTool_RemoveTransition>());
-	Tools.Add(MakeShared<ClaireonAnimGraphTool_SetTransitionProperties>());
 
 	// Animation Graph editing MCP tools — Batch graph construction
 	Tools.Add(MakeShared<ClaireonAnimGraphTool_ApplyDelta>());
 
 	// Animation Graph editing MCP tools — Variable, Function, Interface operations
-	Tools.Add(MakeShared<ClaireonAnimGraphTool_AddVariable>());
-	Tools.Add(MakeShared<ClaireonAnimGraphTool_RemoveVariable>());
-	Tools.Add(MakeShared<ClaireonAnimGraphTool_SetVariableProperties>());
-	Tools.Add(MakeShared<ClaireonAnimGraphTool_AddFunction>());
-	Tools.Add(MakeShared<ClaireonAnimGraphTool_AddFunctionOverride>());
-	Tools.Add(MakeShared<ClaireonAnimGraphTool_RemoveFunction>());
-	Tools.Add(MakeShared<ClaireonAnimGraphTool_AddInterface>());
-	Tools.Add(MakeShared<ClaireonAnimGraphTool_RemoveInterface>());
 
 	// Blueprint-to-C++ translation tools
 	Tools.Add(MakeShared<ClaireonTool_BlueprintTranslateScaffold>());

@@ -3290,8 +3290,8 @@ def run_stale_session_loop(tick_seconds: float = STALE_TICK_SECONDS) -> None:
 
 # Legacy alias retained for any external smoke that still imports
 # run_idle_exit_loop. The signature now ignores idle_ceiling_seconds and
-# treats it as 0 (D2 -- never auto-exit). claireon_proxy_test.py asserts
-# the contract that a 0 ceiling does not set SHUTDOWN_EVENT.
+# treats it as 0 (D2 -- never auto-exit).
+# A 0 ceiling does not set SHUTDOWN_EVENT.
 def run_idle_exit_loop(
     idle_ceiling_seconds: float = 0.0,
     tick_seconds: float = STALE_TICK_SECONDS,

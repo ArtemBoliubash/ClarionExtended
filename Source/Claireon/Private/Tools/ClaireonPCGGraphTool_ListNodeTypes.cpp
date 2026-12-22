@@ -11,7 +11,7 @@ FString ClaireonPCGGraphTool_ListNodeTypes::GetOperation() const { return TEXT("
 
 FString ClaireonPCGGraphTool_ListNodeTypes::GetDescription() const
 {
-	return TEXT("List available PCG settings classes that can be used with add_node by iterating "
+	return TEXT("List available PCG settings classes that a pcg_apply_delta script can use by iterating "
 				"UClass reflection. Read-only, stateless reflection query; no session_id required and "
 				"no editor session is opened. Supports optional substring filtering to narrow the "
 				"result set.");

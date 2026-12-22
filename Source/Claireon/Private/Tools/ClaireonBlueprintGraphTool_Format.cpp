@@ -12,7 +12,6 @@
 #include "Tools/ClaireonTransactionGroupState.h"
 #include "Dom/JsonValue.h"
 #include "Dom/JsonObject.h"
-#include "Tools/ClaireonSpecApplicator_Blueprint.h"
 #include "Tools/ClaireonBlueprintGraphEditToolBase_Internal.h"
 #include "ClaireonLog.h"
 #include "ClaireonSafeExec.h"
@@ -1890,7 +1889,7 @@ FToolResult ClaireonBlueprintGraphTool_Format::Execute(const TSharedPtr<FJsonObj
                          "is settle-tick position adjustment BlueprintAssist makes outside "
                          "any transaction, so transaction_undo cannot reverse it. Re-running "
                          "bp_format converges it (formatting is a fixed point), or reposition "
-                         "manually with bp_move_node."),
+                         "manually in the editor."),
                     MovedNodes));
         }
 

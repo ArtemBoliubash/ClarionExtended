@@ -6,7 +6,6 @@
 #include "Tools/FToolSchemaBuilder.h"
 #include "ClaireonBlueprintHelpers.h"
 #include "Dom/JsonObject.h"
-#include "Tools/ClaireonSpecApplicator_Blueprint.h"
 #include "Tools/ClaireonBlueprintGraphEditToolBase_Internal.h"
 #include "ClaireonLog.h"
 #include "ClaireonSafeExec.h"
@@ -187,7 +186,7 @@ FToolResult ClaireonBlueprintGraphTool_SplitPin::SplitPin_Impl(
 		}
 		return MakeErrorResult(FString::Printf(
 			TEXT("Pin '%s' has %d existing connection(s) (%s) and cannot be split safely. ")
-			TEXT("Split pins immediately after node creation (before connecting), or bp_disconnect_pin first and reconnect to the sub-pins after the split."),
+			TEXT("Split pins immediately after node creation (before connecting), or cut the link first and reconnect to the sub-pins after the split."),
 			*PinName, Pin->LinkedTo.Num(), *FString::Join(LinkDescs, TEXT(", "))));
 	}
 

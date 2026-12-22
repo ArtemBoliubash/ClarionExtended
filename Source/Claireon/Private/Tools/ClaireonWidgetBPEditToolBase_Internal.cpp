@@ -42,36 +42,6 @@ bool ParseBindingMode(const FString& ModeStr, EMVVMBindingMode& OutMode)
 	return false;
 }
 
-bool ParseCreationType(const FString& TypeStr, EMVVMBlueprintViewModelContextCreationType& OutType)
-{
-	if (TypeStr == TEXT("Manual"))
-	{
-		OutType = EMVVMBlueprintViewModelContextCreationType::Manual;
-		return true;
-	}
-	if (TypeStr == TEXT("CreateInstance"))
-	{
-		OutType = EMVVMBlueprintViewModelContextCreationType::CreateInstance;
-		return true;
-	}
-	if (TypeStr == TEXT("GlobalViewModelCollection"))
-	{
-		OutType = EMVVMBlueprintViewModelContextCreationType::GlobalViewModelCollection;
-		return true;
-	}
-	if (TypeStr == TEXT("PropertyPath"))
-	{
-		OutType = EMVVMBlueprintViewModelContextCreationType::PropertyPath;
-		return true;
-	}
-	if (TypeStr == TEXT("Resolver"))
-	{
-		OutType = EMVVMBlueprintViewModelContextCreationType::Resolver;
-		return true;
-	}
-	return false;
-}
-
 bool ResolvePropertyPath(
 	UWidgetBlueprint* WBP,
 	FMVVMBlueprintPropertyPath& Path,

@@ -6,7 +6,6 @@
 #include "Tools/FToolSchemaBuilder.h"
 #include "ClaireonBlueprintHelpers.h"
 #include "Dom/JsonObject.h"
-#include "Tools/ClaireonSpecApplicator_Blueprint.h"
 #include "Tools/ClaireonBlueprintGraphEditToolBase_Internal.h"
 #include "ClaireonLog.h"
 #include "ClaireonSafeExec.h"
@@ -111,7 +110,7 @@ TSharedPtr<FJsonObject> ClaireonBlueprintGraphTool_Create::GetInputSchema() cons
     FToolSchemaBuilder Builder;
     Builder.AddString(TEXT("asset_path"), TEXT("New Blueprint asset path."), true);
     Builder.AddString(TEXT("parent_class"), TEXT("Parent class path (e.g. /Script/Engine.Actor)."), true);
-    Builder.AddString(TEXT("blueprint_type"), TEXT("Optional: 'Normal' (default), 'MacroLibrary', or 'Interface'. MacroLibrary and Interface Blueprints have no EventGraph -- the session opens with no active graph until bp_add_macro or bp_add_function creates one. parent_class defaults to Actor, or Interface for blueprint_type='Interface'."));
+    Builder.AddString(TEXT("blueprint_type"), TEXT("Optional: 'Normal' (default), 'MacroLibrary', or 'Interface'. MacroLibrary and Interface Blueprints have no EventGraph -- the session opens with no active graph until bp_add_macro or a 'func' line of bp_apply_delta creates one. parent_class defaults to Actor, or Interface for blueprint_type='Interface'."));
     Builder.AddNumber(TEXT("timeout_minutes"), TEXT("Session inactivity timeout in minutes (default 10; every operation resets the clock)."));
     return Builder.Build();
 }
@@ -244,7 +243,7 @@ FToolResult ClaireonBlueprintGraphTool_Create::Execute(const TSharedPtr<FJsonObj
 	// MacroLibrary and Interface Blueprints get no ubergraph at all
 	// (FBlueprintEditorUtils::DoesSupportEventGraphs is false for both), so a missing
 	// EventGraph is only a failure for BPTYPE_Normal. The session opens with no active
-	// graph until bp_add_macro (or bp_add_function) creates one.
+	// graph until bp_add_macro or a func line creates one.
 	if (!IsValid(EventGraph) && BPType == BPTYPE_Normal)
 	{
 		return MakeErrorResult(TEXT("Failed to find EventGraph in newly created Blueprint"));

@@ -6,7 +6,6 @@
 #include "Tools/FToolSchemaBuilder.h"
 #include "ClaireonBlueprintHelpers.h"
 #include "Dom/JsonObject.h"
-#include "Tools/ClaireonSpecApplicator_Blueprint.h"
 #include "Tools/ClaireonBlueprintGraphEditToolBase_Internal.h"
 #include "ClaireonLog.h"
 #include "ClaireonSafeExec.h"
@@ -213,7 +212,7 @@ FToolResult ClaireonBlueprintGraphTool_SetVariableProperties::Execute(const TSha
 	FToolResult SetVarResult = BuildStateResponse(SessionId, Data);
 
 	// Surface the RepNotify handler graph name on the tool response so callers
-	// can immediately target it with bp_add_node.
+	// can immediately target it from a script.
 	if (!ApplyResult.RepNotifyHandlerGraph.IsNone())
 	{
 		if (!SetVarResult.Data.IsValid())

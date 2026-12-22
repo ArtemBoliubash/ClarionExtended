@@ -10,7 +10,6 @@
 #include "PCGComponent.h"
 #include "PCGGraph.h"
 #include "Tools/ClaireonPCGEditorSync.h"
-#include "Tools/ClaireonPCGGraphEditToolBase.h"
 #include "Tools/ClaireonPCGGraphHelpers.h"
 #include "Tools/FToolSchemaBuilder.h"
 #include "UObject/UObjectIterator.h"
@@ -99,15 +98,13 @@ FString ClaireonPCGGraphTool_Refresh::GetDescription() const
 	return TEXT("Refresh a PCG graph after MCP edits: notifies the graph, evicting the "
 				"compiled-graph cache recursively through subgraphs, rebuilds the open asset "
 				"editor's view so added nodes and wires appear, and optionally regenerates "
-				"dependent PCGComponents (opt-in, expensive). Pass session_id for an open pcg "
-				"session, or asset_path for a graph with none.");
+				"dependent PCGComponents (opt-in, expensive).");
 }
 
 TSharedPtr<FJsonObject> ClaireonPCGGraphTool_Refresh::GetInputSchema() const
 {
 	FToolSchemaBuilder S;
-	S.AddString(TEXT("session_id"), TEXT("Existing pcg edit session id (mutually exclusive with asset_path)."));
-	S.AddString(TEXT("asset_path"), TEXT("PCG Graph asset path, for a graph with no open session. Fail-on-missing."));
+	S.AddString(TEXT("asset_path"), TEXT("PCG Graph asset path"), true);
 	S.AddBoolean(TEXT("regenerate_components"), TEXT("Also dirty and regenerate placed PCGComponents that use this graph. Default false; expensive on heavy graphs."));
 	S.AddBoolean(TEXT("include_parent_graphs"), TEXT("Also check graphs that reference this one, so a subgraph edit reports the parent being viewed. Default true."));
 	return S.Build();
@@ -122,41 +119,13 @@ FToolResult ClaireonPCGGraphTool_Refresh::Execute(const TSharedPtr<FJsonObject>&
 		return MakeValidateError(TEXT("pcg_refresh: arguments object is null"));
 	}
 
-	FString SessionId;
 	FString AssetPath;
-	const bool bHasSessionId = Arguments->TryGetStringField(TEXT("session_id"), SessionId) && !SessionId.IsEmpty();
-	const bool bHasAssetPath = Arguments->TryGetStringField(TEXT("asset_path"), AssetPath) && !AssetPath.IsEmpty();
-
-	if (bHasSessionId == bHasAssetPath)
-	{
-		return MakeValidateError(bHasSessionId
-			? TEXT("pcg_refresh: provide exactly one of 'session_id' or 'asset_path', not both")
-			: TEXT("pcg_refresh: provide exactly one of 'session_id' or 'asset_path'"));
-	}
-
-	UPCGGraph* Graph = nullptr;
-	if (bHasSessionId)
-	{
-		FPCGGraphEditToolData* Data = ClaireonPCGGraphEditToolBase::ToolData.Find(SessionId);
-		if (!Data || !Data->IsValid())
-		{
-			return MakeValidateError(FString::Printf(TEXT("pcg_refresh: session_id '%s' not found"), *SessionId));
-		}
-		Graph = Data->PCGGraph.Get();
-	}
-	else
-	{
-		FString LoadError;
-		Graph = ClaireonPCGGraphHelpers::LoadPCGGraphAsset(AssetPath, LoadError);
-		if (!IsValid(Graph))
-		{
-			return MakeValidateError(LoadError);
-		}
-	}
-
+	Arguments->TryGetStringField(TEXT("asset_path"), AssetPath);
+	FString LoadError;
+	UPCGGraph* Graph = ClaireonPCGGraphHelpers::LoadPCGGraphAsset(AssetPath, LoadError);
 	if (!IsValid(Graph))
 	{
-		return MakeValidateError(TEXT("pcg_refresh: PCG Graph is no longer loaded"));
+		return MakeValidateError(LoadError);
 	}
 
 	bool bRegenerateComponents = false;

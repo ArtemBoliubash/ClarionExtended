@@ -278,7 +278,7 @@ IClaireonTool::FToolResult ClaireonTool_UObjectSetProperty::Execute(const TShare
 	// 5) Old value, for the response and the audit line. Read from the root with the
 	// same root-relative path the write uses -- not from OwnerObject, which the path is
 	// not relative to. A read failure is not fatal: the write can legitimately succeed
-	// where the export does not (the same tolerance bp_set_cdo_property applies).
+	// where the export does not.
 	FString OldValue;
 	{
 		FString ReadError;

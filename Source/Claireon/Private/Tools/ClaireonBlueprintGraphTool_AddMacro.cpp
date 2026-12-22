@@ -31,8 +31,8 @@ TArray<FString> ClaireonBlueprintGraphTool_AddMacro::GetSearchKeywords() const
 FString ClaireonBlueprintGraphTool_AddMacro::GetDescription() const
 {
     return TEXT("Create a macro graph on the Blueprint, including its entry/exit tunnel pair, and add the "
-                "requested input and output pins. The session's active graph becomes the new macro, so a "
-                "following bp_add_node builds the macro body. Instantiate it elsewhere with node_type='MacroInstance'. "
+                "requested input and output pins. The session's active graph becomes the new macro, bp_apply_delta "
+                "builds its body. Instantiate it elsewhere with 'm = MacroInstance macro_name=Name'. "
                 "Session-mode tool: pass session_id from bp_open, or asset_path to auto-open one.");
 }
 
@@ -42,7 +42,7 @@ TSharedPtr<FJsonObject> ClaireonBlueprintGraphTool_AddMacro::GetInputSchema() co
     Builder.AddString(TEXT("session_id"), TEXT("Session id from a prior open/create (or use asset_path to auto-open)."), false);
     Builder.AddString(TEXT("asset_path"), TEXT("Blueprint asset path (alternative to session_id)."), false);
     Builder.AddString(TEXT("macro_name"), TEXT("Name for the new macro graph. May contain spaces."), true);
-    Builder.AddArray(TEXT("inputs"), TEXT("Optional array of {name, type}. Each becomes an output pin on the macro's entry tunnel (values flow into the macro body). 'type' uses the same grammar as bp_add_variable: 'float', 'bool', 'int', 'string', 'Array<int>', a struct/class name, etc."));
+    Builder.AddArray(TEXT("inputs"), TEXT("Optional array of {name, type}. Each becomes an output pin on the macro's entry tunnel (values flow into the macro body). 'type' uses the same grammar as a 'var' line of bp_apply_delta: 'float', 'bool', 'int', 'string', 'Array<int>', a struct/class name, etc."));
     Builder.AddArray(TEXT("outputs"), TEXT("Optional array of {name, type}. Each becomes an input pin on the macro's exit tunnel (values flow out of the macro). Same 'type' grammar as inputs."));
     Builder.AddString(TEXT("response_mode"), TEXT("Response verbosity: 'full' | 'changed' | 'status' (default 'status')."));
     return Builder.Build();
@@ -251,15 +251,13 @@ FString ClaireonBlueprintGraphTool_AddMacro::GetFullDescription() const
         "AddMacroGraph), and each inputs[] entry becomes an OUTPUT pin on the entry "
         "tunnel while each outputs[] entry becomes an INPUT pin on the exit tunnel -- "
         "that is the direction data flows through a macro.\n\n"
-        "Pin types use the same string grammar as bp_add_variable / bp_add_function "
+        "Pin types use the same string grammar as the 'var' line of bp_apply_delta "
         "('float', 'bool', 'int', 'string', 'Array<int>', struct and class names). A "
         "type that fails to parse aborts before the graph is touched, so a rejected "
         "call leaves no half-built macro behind. A macro_name that already exists is "
         "an error rather than a silent rename.\n\n"
-        "On success the session's active graph becomes the new macro, so the next "
-        "bp_add_node / bp_connect_pins calls build the macro body with no bp_switch_graph "
-        "in between. Use node_type='MacroInstance' with macro_name to instantiate it, and "
-        "node_type='Tunnel' to find the terminators again later.\n\n"
+        "On success the session's active graph becomes the new macro, so a "
+        "bp_apply_delta script fills its body. 'm = MacroInstance macro_name=Name' instantiates it.\n\n"
         "Works on a MacroLibrary Blueprint (bp_create blueprint_type='MacroLibrary'), "
         "which has no EventGraph at all -- the session opens graph-less and this call "
         "gives it its first graph.");

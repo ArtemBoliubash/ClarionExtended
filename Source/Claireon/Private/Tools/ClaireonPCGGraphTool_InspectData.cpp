@@ -27,9 +27,7 @@ FString ClaireonPCGGraphTool_InspectData::GetOperation() const { return TEXT("in
 FString ClaireonPCGGraphTool_InspectData::GetDescription() const
 {
 	return TEXT("Retrieve the runtime data on a node's output pin after generation: point count, "
-				"density and Z ranges, and min/max/mean for each numeric attribute. pcg_inspect "
-				"reports static structure only, so checking whether a graph actually moved points "
-				"otherwise meant spawning meshes and measuring instance transforms. "
+				"density and Z ranges, and min/max/mean for each numeric attribute. "
 				"Stateless / non-session: generates first unless told not to, editor world only.");
 }
 
@@ -213,7 +211,7 @@ FToolResult ClaireonPCGGraphTool_InspectData::Execute(const TSharedPtr<FJsonObje
 		return MakeErrorResult(FString::Printf(
 			TEXT("No inspection data was recorded for %s.\"%s\". The node may not have executed on "
 				 "this generation -- a node downstream of a filter that rejected everything, or one "
-				 "on a branch that did not run, records nothing. Check pcg_inspect for the node's "
+				 "on a branch that did not run, records nothing. Check pcg_get_text for the node's "
 				 "connections, and confirm generate was not passed as false."),
 			*ClaireonPCGGraphHelpers::GetNodeDisplayName(Node), *Pin->Properties.Label.ToString()));
 	}

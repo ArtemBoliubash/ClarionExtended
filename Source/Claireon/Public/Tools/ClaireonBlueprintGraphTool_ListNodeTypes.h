@@ -5,12 +5,7 @@
 
 #include "Tools/ClaireonBlueprintGraphEditToolBase.h"
 
-/**
- * Enumerate every node_type bp_add_node accepts, with its required and optional
- * parameters, as structured data.
- *
- * Read-only and session-free: it describes the tool surface, not any asset.
- */
+/** Lists the node types a Blueprint script can make */
 class CLAIREON_API ClaireonBlueprintGraphTool_ListNodeTypes : public ClaireonBlueprintGraphEditToolBase
 {
 public:

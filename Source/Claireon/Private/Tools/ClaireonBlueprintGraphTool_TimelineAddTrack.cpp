@@ -29,7 +29,7 @@ TArray<FString> ClaireonBlueprintGraphTool_TimelineAddTrack::GetSearchKeywords()
 
 FString ClaireonBlueprintGraphTool_TimelineAddTrack::GetDescription() const
 {
-    return TEXT("Add a float/vector/event track (with curve keys) to an EXISTING timeline on the session Blueprint, post-creation. The bound K2Node_Timeline is reconstructed so the new track's output pin appears immediately. Complements bp_add_node's create-time float_tracks/vector_tracks/event_tracks arrays. Accepts session_id or asset_path; auto-opens when asset_path is supplied.");
+    return TEXT("Add a float/vector/event track (with curve keys) to an EXISTING timeline on the session Blueprint, post-creation. The bound K2Node_Timeline is reconstructed so the new track's output pin appears immediately. A script line of bp_apply_delta makes the timeline: 't = Timeline timeline_name=Fade'. Accepts session_id or asset_path; auto-opens when asset_path is supplied.");
 }
 
 TSharedPtr<FJsonObject> ClaireonBlueprintGraphTool_TimelineAddTrack::GetInputSchema() const
@@ -37,7 +37,7 @@ TSharedPtr<FJsonObject> ClaireonBlueprintGraphTool_TimelineAddTrack::GetInputSch
     FToolSchemaBuilder Builder;
     Builder.AddString(TEXT("session_id"), TEXT("Session id from a prior open/create (or use asset_path to auto-open)."), false);
     Builder.AddString(TEXT("asset_path"), TEXT("Blueprint asset path (alternative to session_id)."), false);
-    Builder.AddString(TEXT("timeline_name"), TEXT("Name of the existing timeline (as passed to add_node Timeline)."), true);
+    Builder.AddString(TEXT("timeline_name"), TEXT("Name of the existing timeline ."), true);
     Builder.AddString(TEXT("track_type"), TEXT("'float' | 'vector' | 'event' (default 'float')."));
     Builder.AddString(TEXT("track_name"), TEXT("Name of the new track. Errors if a track of this name already exists on the timeline."), true);
     Builder.AddString(TEXT("interpolation"), TEXT("'linear' | 'cubic' | 'constant' key interpolation (float/vector tracks; default 'linear')."));

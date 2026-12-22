@@ -2,10 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 #include "Tools/ClaireonStateTreeTool_ApplyDelta.h"
-#include "Tools/FClaireonDeltaApplicator_StateTree.h"
 #include "Tools/FToolSchemaBuilder.h"
 #include "Tools/ClaireonAssetUtils.h"
-#include "Tools/ClaireonStateTreeEditToolBase.h"
 #include "Tools/ClaireonStateTreeHelpers.h"
 #include "Tools/ClaireonStateTreeScript.h"
 #include "Tools/ClaireonTool_ApplyBlueprintDelta.h"
@@ -27,61 +25,35 @@ FString FClaireonStateTreeTool_ApplyDelta::GetDescription() const
 TSharedPtr<FJsonObject> FClaireonStateTreeTool_ApplyDelta::GetInputSchema() const
 {
 	FToolSchemaBuilder S;
-	S.AddString(TEXT("session_id"), TEXT("Existing statetree edit session id (mutually exclusive with asset_path)."));
-	S.AddString(TEXT("asset_path"), TEXT("StateTree asset path; opens a temporary session if no session_id is provided. Fail-on-missing."));
+	S.AddString(TEXT("asset_path"), TEXT("StateTree asset path"), true);
 	S.AddString(TEXT("script"), TEXT("Edits as text, the form statetree_get_text shows, indentation is the tree. 'State as Idle' makes a state, '#Idle' edits it, "
 		"under it nodes by class ('StateTreeDelayTask as Wait'), 'Transition' and more states. 'Name = value' sets a value, a transition goes to 'State = #Idle' or 'State = Succeeded', "
 		"'Duration <- #Wait.Duration' binds a property ('Duration <- None' cuts it), 'Duration <- AddFloat(Left=#Wait.Duration, Right=2)' through a property function, 'Speed -> Parameters.Speed' sends an output, 'Parameters.Speed:float = 3' makes a parameter. Not indented: global tasks, evaluators, "
-		"parameters and 'Schema.X = value'. '#id at 0' moves, 'del #id' removes, '# comment'."));
+		"parameters and 'Schema.X = value'. '#id at 0' moves, 'del #id' removes, '# comment'."), true);
 	S.AddBoolean(TEXT("compile"), TEXT("Compile and list messages."));
 	S.AddBoolean(TEXT("save"), TEXT("Save, a read-only file is checked out first."));
 	S.AddBoolean(TEXT("dry_run"), TEXT("Only check it."));
-	S.AddObject(TEXT("disconnect"), TEXT("Phase 1 entries: transition id strings (removes named transitions)."));
-	S.AddObject(TEXT("remove_nodes"), TEXT("Phase 2 entries: {kind: state|evaluator|global_task, id}. 'transition' is rejected here -- use disconnect[]."));
-	S.AddObject(TEXT("nodes"), TEXT("Phase 3 entries: kind-tagged union {kind, id, ...kind-specific fields}."));
-	S.AddObject(TEXT("connections"), TEXT("Phase 4 entries: transitions {id?, from_state, to_state, trigger?}."));
-	S.AddObject(TEXT("transitions"), TEXT("AR4 alternative-shape: top-level transitions[] is unioned with phase-4 connections[]; top-level wins on tie."));
 	return S.Build();
 }
 
 IClaireonTool::FToolResult FClaireonStateTreeTool_ApplyDelta::Execute(const TSharedPtr<FJsonObject>& Arguments)
 {
 	FString Script;
-	if (Arguments->TryGetStringField(TEXT("script"), Script))
+	Arguments->TryGetStringField(TEXT("script"), Script);
+	FToolResult Result = RunScript(Arguments, Script);
+	if (Result.bIsError)
 	{
-		FToolResult Result = RunScript(Arguments, Script);
-		if (Result.bIsError)
-		{
-			Result.ErrorMessage = ClaireonTool_ApplyBlueprintDelta::WithCode(Result.ErrorMessage);
-		}
-		return Result;
+		Result.ErrorMessage = ClaireonTool_ApplyBlueprintDelta::WithCode(Result.ErrorMessage);
 	}
-	FString Error;
-	if (FClaireonTreeText::HasScriptOption(Arguments, Error))
-	{
-		return MakeErrorResult(Error);
-	}
-	FClaireonDeltaApplicator_StateTree Applicator;
-	return Applicator.ApplyDelta(Arguments, TEXT("[Claireon] Apply StateTree Delta (batch)"));
+	return Result;
 }
 
 IClaireonTool::FToolResult FClaireonStateTreeTool_ApplyDelta::RunScript(const TSharedPtr<FJsonObject>& Arguments, const FString& Script)
 {
 	FString Error;
-	FString Id;
-	UStateTree* Tree = nullptr;
-	if (Arguments->TryGetStringField(TEXT("session_id"), Id) && !Id.IsEmpty())
-	{
-		const FStateTreeEditToolData* Session = ClaireonStateTreeEditToolBase::ToolData.Find(Id);
-		Tree = Session ? Session->StateTree.Get() : nullptr;
-		Error = FString::Printf(TEXT("session_id '%s' not found"), *Id);
-	}
-	else
-	{
-		FString Path;
-		Arguments->TryGetStringField(TEXT("asset_path"), Path);
-		Tree = ClaireonStateTreeHelpers::LoadStateTreeAsset(Path, Error);
-	}
+	FString Path;
+	Arguments->TryGetStringField(TEXT("asset_path"), Path);
+	UStateTree* Tree = ClaireonStateTreeHelpers::LoadStateTreeAsset(Path, Error);
 	if (!Tree || !ClaireonStateTreeHelpers::GetEditorData(Tree, Error))
 	{
 		return MakeErrorResult(Error);

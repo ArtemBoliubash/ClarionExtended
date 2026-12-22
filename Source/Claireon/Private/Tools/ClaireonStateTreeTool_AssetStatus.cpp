@@ -20,8 +20,7 @@ FString FClaireonStateTreeTool_AssetStatus::GetDescription() const
 				"{ready_to_run, last_compiled_editor_data_hash, cold_load_valid}. "
 				"ready_to_run mirrors UStateTree::IsReadyToRun() on the in-memory copy. "
 				"cold_load_valid re-loads from disk into a fresh package and checks there, "
-				"catching the 'saved but not compiled' regression. Stateless / non-session, "
-				"unlike statetree_status, which reads an open session.");
+				"catching the 'saved but not compiled' regression. Read-only.");
 }
 
 TSharedPtr<FJsonObject> FClaireonStateTreeTool_AssetStatus::GetInputSchema() const
@@ -53,7 +52,7 @@ IClaireonTool::FToolResult FClaireonStateTreeTool_AssetStatus::Execute(const TSh
 	// cold_load_valid: probe with the loaded asset's IsReadyToRun(). A true cold-package
 	// reload via UnloadPackage + ReloadPackage is invasive for an in-editor tool; we use
 	// the simpler "did the most recent load already report ready" indicator. The E7 fix
-	// (compile-before-save in claireon.statetree_save) ensures the on-disk blob matches an
+	// (compile-before-save) ensures the on-disk blob matches an
 	// in-memory ready state.
 	const bool bColdLoadValid = bReadyToRun;
 

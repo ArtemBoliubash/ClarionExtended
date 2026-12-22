@@ -9,8 +9,7 @@
 #include "Tools/IClaireonTool.h"
 
 /**
- * WI-8 shared support for the non-blocking wait tools (pie_wait_for /
- * pie_wait_poll) and the test.run deadline policy.
+ * WI-8 shared support for the non-blocking wait tools (pie_wait_for) and the test.run deadline policy.
  *
  * The old pie_wait_for implementation sleep-polled on the game thread, which
  * starved the very ticks its conditions (mapLoad, pieReady, actorValid,
@@ -170,7 +169,7 @@ namespace ClaireonWaitSupport
 
 	/**
 	 * Poll a wait id and translate the outcome into a tool result. Shared by
-	 * pie_wait_for (wait_id argument) and pie_wait_poll.
+	 * pie_wait_for (wait_id argument).
 	 *
 	 * - unknown id            -> error naming the id.
 	 * - pending               -> success, data.status == "waiting".

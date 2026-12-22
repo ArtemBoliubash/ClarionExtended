@@ -86,7 +86,7 @@ namespace ClaireonMacroShorthand
 	// Nearly every shorthand is spelled exactly like its graph, so passing the alias
 	// through was right often enough to look correct. "DoN" is the exception: the graph in
 	// StandardMacros is named "Do N", with a space, so the lookup searched for a graph
-	// that does not exist and bp_add_node could never create a Do N node -- even though
+	// that does not exist and a script could never create a Do N node -- even though
 	// the registry advertised the alias and this resolver accepted it. Caught by the first
 	// real execution of Claireon.EditBlueprintGraph.MacroShorthand.AllResolve.
 	static FString MacroGraphNameForAlias(const FString& Alias)
@@ -291,7 +291,7 @@ namespace ClaireonNodeTypeAlias
 		}
 
 		// Latent task spellings. These are not class names, so nothing below would
-		// resolve them, and bp_add_node's final else would reject the call outright.
+		// resolve them, and a script's final else would reject the call outright.
 		// Rewrite to the Generic + class_name route the factory already supports,
 		// choosing the node class by what the factory actually returns:
 		// UK2Node_LatentAbilityCall for UAbilityTask, UK2Node_LatentGameplayTaskCall

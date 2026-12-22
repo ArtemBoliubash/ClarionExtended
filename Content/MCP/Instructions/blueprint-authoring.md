@@ -123,7 +123,7 @@ Before authoring a Custom Event, know which of these you are actually doing:
   parent function, an interface function, a function graph in this Blueprint, or another
   event.
 
-`bp_add_node`, `bp_apply_delta` and `bp_apply_spec` all refuse a colliding Custom Event
+`bp_apply_delta` refuses a colliding Custom Event
 name now, and the error names the call to make instead. `bp_lint`'s
 `custom-event-shadows-function` reports graphs that already carry one.
 

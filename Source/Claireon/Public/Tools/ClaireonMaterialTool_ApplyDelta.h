@@ -5,10 +5,7 @@
 
 #include "Tools/IClaireonTool.h"
 
-/**
- * Material apply_delta MCP tool: a text script, or a batch of JSON
- * entries for FClaireonDeltaApplicator_Material.
- */
+/** Edits a material, material function or material instance with a text script */
 class CLAIREON_API FClaireonMaterialTool_ApplyDelta : public IClaireonTool
 {
 public:
@@ -17,7 +14,6 @@ public:
 	virtual FString GetDescription() const override;
 	virtual TSharedPtr<FJsonObject> GetInputSchema() const override;
 	virtual FToolResult Execute(const TSharedPtr<FJsonObject>& Arguments) override;
-	virtual EClaireonToolSessionMode GetSessionMode() const override { return EClaireonToolSessionMode::RequiresSession; }
 	virtual bool RequiresNoPIE() const override { return true; }
 
 	/** The material or material function of session_id or asset_path */

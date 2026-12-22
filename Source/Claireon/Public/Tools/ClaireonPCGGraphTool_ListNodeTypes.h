@@ -3,6 +3,15 @@
 
 #pragma once
 
-#include "Tools/ClaireonPCGGraphEditToolBase.h"
+#include "Tools/IClaireonTool.h"
 
-DECLARE_PCG_TOOL(ClaireonPCGGraphTool_ListNodeTypes);
+/** Lists the node classes of PCG graphs */
+class CLAIREON_API ClaireonPCGGraphTool_ListNodeTypes : public IClaireonTool
+{
+public:
+	virtual FString GetCategory() const override { return TEXT("pcg"); }
+	virtual FString GetOperation() const override;
+	virtual FString GetDescription() const override;
+	virtual TSharedPtr<FJsonObject> GetInputSchema() const override;
+	virtual FToolResult Execute(const TSharedPtr<FJsonObject>& Arguments) override;
+};

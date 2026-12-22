@@ -71,7 +71,7 @@ const TCHAR* NetModeName(int32 Flags)
 	return TEXT("None");
 }
 
-/** Network modes are reliable, matching bp_add_function creation semantics. */
+/** Network modes are reliable */
 bool NetFlagsForMode(const FString& Mode, int32& OutSetFlags)
 {
 	if (Mode == TEXT("None"))         { OutSetFlags = 0; return true; }
@@ -1113,8 +1113,7 @@ FToolResult ClaireonBlueprintGraphTool_SetFunctionProperties::Execute(const TSha
 		Net->SetBoolField(TEXT("net_reliable_after_entry"), (EntryFlagsAfter & FUNC_NetReliable) != 0);
 		Net->SetBoolField(TEXT("net_reliable_after_skeleton"), (FunctionFlagsAfter & FUNC_NetReliable) != 0);
 		Net->SetStringField(TEXT("reliability_note"),
-			TEXT("Server, Client and NetMulticast are reliable, matching what bp_add_function "
-			     "sets at creation; there is no separate reliability option. Moving to None "
+			TEXT("Server, Client and NetMulticast are reliable, there is no separate reliability option. Moving to None "
 			     "clears all five bits including FUNC_NetReliable, which the engine's own "
 			     "SetNetFlags (BlueprintDetailsCustomization.cpp:5094) does not."));
 		Result.Data->SetObjectField(TEXT("network_call"), Net);

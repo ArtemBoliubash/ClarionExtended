@@ -20,8 +20,6 @@
  * VariableGet/Set, Branch/Sequence/Cast/CustomEvent/Knot/Comment, Select, MakeArray/Set/Map,
  * GetArrayItem, MakeStruct/BreakStruct, Switch{Integer/String/Name/Enum},
  * ForEachElementInEnum, DoOnceMultiInput, Macro + named aliases, and Generic with class_name.
- * Rare types (Timeline, Delegate variants, EventOverride) are handled by the incremental
- * bp_add_node tool until the factory's typed dispatch is extended.
  */
 // Inherits the shared bp session base (rather than IClaireonTool directly) so
 // Execute can use BeginSessionOp: that is what makes the long-advertised

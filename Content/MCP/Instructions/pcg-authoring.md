@@ -35,7 +35,7 @@ Both have been reached this way on graphs that were fine.
 
 ## Asking what is actually on a pin
 
-`pcg_inspect` reports static structure. `pcg_inspect_data` reports the runtime data on a node's
+`pcg_get_text` shows the nodes, values and links. `pcg_inspect_data` reports the runtime data on a node's
 output pin -- point count, density and Z ranges, and min/max/mean for every numeric attribute.
 Reach for it before inferring anything from spawned meshes: measuring ISM transforms to find out
 whether a filter kept anything is indirect, asynchronous, and how most of the wrong conclusions
@@ -54,8 +54,7 @@ The symptom is unmistakable once you know it: node counts and instance counts th
 move across a change that certainly should have moved them.
 
 `pcg_refresh` evicts the cache; pass `regenerate_components` to also re-run the placed
-components. `pcg_save` emits a hint pointing here whenever live components are bound to the
-graph being saved.
+components.
 
 ## Graph parameters bind by GUID, not by name
 
@@ -73,14 +72,8 @@ Ensure condition failed: false [PCGEditorGraph.cpp:264]
 
 A graph that reads as wired and generates nothing.
 
-The supported sequence:
-
-1. `pcg_add_user_parameter` returns `property_guid`. It is the only way to obtain it -- the
-   graph's parameter bag is an `FInstancedPropertyBag` whose descriptors are not reachable
-   through Python reflection.
-2. `pcg_set_node_property` on `PropertyGuid` accepts either that GUID **or the parameter
-   name**, resolves it, syncs `PropertyName`, and rebuilds the pins.
-3. `pcg_connect` refuses to link from a getter bound to nothing, naming the fix.
+A `pcg_apply_delta` script sets `PropertyGuid` by the parameter name too: it resolves the name,
+syncs `PropertyName` and rebuilds the pins. A name the graph does not have is refused.
 
 ## Settings whose value does not mean what the name suggests
 
@@ -106,19 +99,17 @@ MeshSelectorParameters.MeshEntries =
   ((Descriptor=(StaticMesh="/Game/.../SM_X.SM_X"),Weight=3),(...))
 ```
 
-Attribute selectors round-trip in a discoverable way: `pcg_get_node_properties` prints
+Attribute selectors round-trip in a discoverable way: `pcg_get_text` prints
 `ValueTarget` as `PCGBegin($Density)PCGEnd`, which is the exact wrapper syntax to write
 back. A bare `$Position.Z` is correctly rejected.
 
 The graph Output node's **input** pin is labelled `"Out"`, not `"In"` -- so the closing edge of
 every graph is `MyNode."Out" -> Output."Out"`. `Output."In"` is the obvious first guess and it is
-wrong for every graph. `pcg_connect` says so precisely when you get it wrong, listing the pins
+wrong for every graph. The error lists the pins
 that do exist.
 
-`pcg_apply_spec` takes inline `properties` per node -- a whole multi-node graph including
-mesh tables lands in one call. Its `connections` resolve spec-local ids first and fall
-through to the same identifiers `pcg_connect` accepts, so `"Input"` and `"Output"` work and
-a spec can wire its own graph boundary.
+One `pcg_apply_delta` script makes a whole graph with values and links, `pcg_get_text` of a
+similar graph shows how the lines look.
 
 ## A volume with no brush is not an empty volume, it is a point
 

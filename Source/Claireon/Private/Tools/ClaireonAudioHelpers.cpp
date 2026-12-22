@@ -259,25 +259,6 @@ EClaireonAudioAssetKind AudioAssetKindFromString(FStringView Str)
 	return EClaireonAudioAssetKind::Unknown;
 }
 
-FString ClaireonAudioHelpers::JsonValueToString(const TSharedPtr<FJsonValue>& V)
-{
-	if (!V.IsValid()) return FString();
-	FString S;
-	if (V->TryGetString(S)) return S;
-	double N;
-	bool B;
-	if (V->TryGetNumber(N))
-	{
-		if (FMath::IsFinite(N) && FMath::Floor(N) == N && FMath::Abs(N) < 1e15)
-		{
-			return FString::Printf(TEXT("%lld"), (int64)N);
-		}
-		return FString::Printf(TEXT("%g"), N);
-	}
-	if (V->TryGetBool(B)) return B ? TEXT("true") : TEXT("false");
-	return FString();
-}
-
 EClaireonAudioAssetKind ResolveAudioAssetKindFromPath(const FString& AssetPath, FString& OutError)
 {
 	EClaireonAudioAssetKind Kind = EClaireonAudioAssetKind::Unknown;

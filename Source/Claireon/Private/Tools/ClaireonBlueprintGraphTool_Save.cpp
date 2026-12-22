@@ -6,7 +6,6 @@
 #include "Tools/FToolSchemaBuilder.h"
 #include "ClaireonBlueprintHelpers.h"
 #include "Dom/JsonObject.h"
-#include "Tools/ClaireonSpecApplicator_Blueprint.h"
 #include "Tools/ClaireonBlueprintGraphEditToolBase_Internal.h"
 #include "ClaireonLog.h"
 #include "ClaireonSafeExec.h"
@@ -106,7 +105,7 @@ TArray<FString> ClaireonBlueprintGraphTool_Save::GetSearchKeywords() const
 
 FString ClaireonBlueprintGraphTool_Save::GetDescription() const
 {
-    return TEXT("Compile and save the Blueprint package to disk for the current session. Per the per-node cycle, call save every 1-3 add_node operations to flush in-session edits. Most-common pitfall: skipping save until close, which loses progress on editor crash and forces a full re-author of the in-session graph. Accepts either session_id or asset_path; auto-opens a session when asset_path is supplied.");
+    return TEXT("Compile and save the Blueprint package to disk for the current session. Accepts either session_id or asset_path; auto-opens a session when asset_path is supplied.");
 }
 
 TSharedPtr<FJsonObject> ClaireonBlueprintGraphTool_Save::GetInputSchema() const

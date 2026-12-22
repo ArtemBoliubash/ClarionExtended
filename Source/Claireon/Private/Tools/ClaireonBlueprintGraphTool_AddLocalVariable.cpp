@@ -27,7 +27,7 @@ TArray<FString> ClaireonBlueprintGraphTool_AddLocalVariable::GetSearchKeywords()
 
 FString ClaireonBlueprintGraphTool_AddLocalVariable::GetDescription() const
 {
-    return TEXT("Add a function-local variable to a Blueprint function graph. Targets the session's current graph when it is a function graph, or pass function_name explicitly. Pair with bp_add_node VariableGet/Set member_scope to reference it. Accepts session_id or asset_path; auto-opens when asset_path is supplied.");
+    return TEXT("Add a function-local variable to a Blueprint function graph. Targets the session's current graph when it is a function graph, or pass function_name explicitly. Accepts session_id or asset_path; auto-opens when asset_path is supplied.");
 }
 
 TSharedPtr<FJsonObject> ClaireonBlueprintGraphTool_AddLocalVariable::GetInputSchema() const
@@ -38,7 +38,7 @@ TSharedPtr<FJsonObject> ClaireonBlueprintGraphTool_AddLocalVariable::GetInputSch
     Builder.AddString(TEXT("function_name"), TEXT("Function graph to declare the local in. Defaults to the session's current graph (which must be a function graph)."));
     Builder.AddString(TEXT("variable_name"), TEXT("Name of the new local variable."), true);
     Builder.AddString(TEXT("variable_type"), TEXT("Variable type (primitive name like 'bool'/'int'/'float', struct/class name, or full path). Required unless variable_type_spec is provided."));
-    Builder.AddObject(TEXT("variable_type_spec"), TEXT("Structured type spec (same grammar as bp_add_variable). Takes precedence over variable_type."));
+    Builder.AddObject(TEXT("variable_type_spec"), TEXT("Structured type spec (same grammar as a 'var' line of bp_apply_delta). Takes precedence over variable_type."));
     Builder.AddString(TEXT("default_value"), TEXT("Optional default value (string form)."));
     Builder.AddString(TEXT("response_mode"), TEXT("Response verbosity: 'full' | 'changed' | 'status' (default 'status')."));
     return Builder.Build();
@@ -99,7 +99,7 @@ FToolResult ClaireonBlueprintGraphTool_AddLocalVariable::Execute(const TSharedPt
 		}
 	}
 
-	// Parse the variable type via the shared helpers (same grammar as bp_add_variable).
+	// Parse the variable type via the shared helpers (same grammar as a 'var' line of bp_apply_delta).
 	FString VarType;
 	const TSharedPtr<FJsonObject>* TypeSpecObj = nullptr;
 	const bool bHasTypeSpec = Params->TryGetObjectField(TEXT("variable_type_spec"), TypeSpecObj) && TypeSpecObj && (*TypeSpecObj).IsValid();

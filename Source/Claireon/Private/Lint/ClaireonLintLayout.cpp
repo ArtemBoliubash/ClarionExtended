@@ -653,7 +653,7 @@ void RunLayoutRules(const FClaireonLintContext& Context, TArray<FClaireonLintFin
 				Finding.Evidence->SetStringField(TEXT("measurement"),
 					TEXT("Anchor bounding boxes, which understate real node extents; overlap detected here is real, absence is not proof of separation."));
 				Finding.Message = FString::Printf(
-					TEXT("Two unconnected blocks (%d and %d nodes) occupy overlapping rows, %.0f units of vertical overlap. Interleaved blocks read as one graph that makes no sense; bp_stack_islands translates each island as a rigid unit onto one column, which is what satisfies this rule."),
+					TEXT("Two unconnected blocks (%d and %d nodes) occupy overlapping rows, %.0f units of vertical overlap. Interleaved blocks read as one graph that makes no sense; bp_format stacks the blocks in one column."),
 					Islands[I].Nodes.Num(), Islands[J].Nodes.Num(), YOverlap);
 				OutFindings.Add(MoveTemp(Finding));
 			}
@@ -699,7 +699,7 @@ void RunLayoutRules(const FClaireonLintContext& Context, TArray<FClaireonLintFin
 			Finding.Evidence->SetNumberField(TEXT("node_count"), Island.Nodes.Num());
 			Finding.Evidence->SetStringField(TEXT("condition"), TEXT("off_rail"));
 			Finding.Message = FString::Printf(
-				TEXT("This block's entry sits %.0f units right of the island rail at x=%.0f (tolerance %.0f). bp_stack_islands translates each island as a rigid unit onto one column, which is what satisfies this rule."),
+				TEXT("This block's entry sits %.0f units right of the island rail at x=%.0f (tolerance %.0f). bp_format stacks the blocks in one column."),
 				Offset, RailX, Context.Thresholds.IslandRailTolerance);
 			OutFindings.Add(MoveTemp(Finding));
 		}

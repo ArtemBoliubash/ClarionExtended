@@ -109,7 +109,7 @@ Internal names are kept from Claireon: module `Claireon`, Python module `claireo
 - **Reroute knots and unchanged call arguments** are left out of the text, `node_detail_level=full` shows them.
 - **Every tool prints as short text.** `print(claireon.any_tool(...))` gives the summary, the text and the values as `name: value` lines, many equal rows become a table. The result stays a dict for scripts: `result["data"]["count"]`, `result.text`. `uobject_inspect` of an Actor Blueprint takes 8,220 characters, as a dict 17,485.
 - **An error is one readable message** with its details below, not an escaped dict.
-- **`tool_search`** gives a signature and one sentence per tool: 10 results take 1,837 characters, before 5,034. `tool_search(name=...)` explains one tool with a line per parameter, `detail=full` still gives the JSON schema. JSON parameters that a `script` replaces are not shown.
+- **`tool_search`** gives a signature and one sentence per tool: 10 results take 1,837 characters, before 5,034. `tool_search(name=...)` explains one tool with a line per parameter, `detail=full` still gives the JSON schema.
 
 ### Speed
 - **No ~280 ms wait** on every call. The editor throttled its frame rate in the background, and each request waited for the next tick.
@@ -131,8 +131,24 @@ Internal names are kept from Claireon: module `Claireon`, Python module `claireo
 - **`python_execute`** no longer breaks multiline strings in the sent code, and traceback line numbers match the code.
 - **Nothing is saved without being asked.** With "Save on Compile" in the editor settings every compile by a tool used to save the asset.
 - **Grey placeholder events** of a new Blueprint no longer block `event BeginPlay:` with "already exists".
+- **An asset deleted and made again** under the same path is edited, before the old session answered "no longer valid".
 - **A Blueprint class** is found by the path of its asset, `/Game/AI/BP_Enemy`.
 - **No crash without rendering (`-nullrhi`):** under automation the plugin does not open asset editor windows.
+
+### Removed from Claireon
+
+The step by step tools that a text script replaces are gone, so an agent picks from about 500 tools and not from 766, and there is one way to do an edit.
+
+| Removed | Use instead |
+|---|---|
+| `bp_add_node`, `bp_connect_pins`, `bp_set_pin_value`, `bp_add_variable`, `bp_add_function`, `bp_set_cdo_property`, cursor tools, `bp_apply_spec` | `bp_apply_delta` |
+| Open / close / add / remove / set tools of Behavior Trees, State Trees, Level Sequences, Niagara, PCG, MetaSounds, materials and material instances | `*_get_text` and `*_apply_delta` of the asset, `asset_create` for a new one |
+| Node, state, transition and variable tools of Anim Blueprints | `animbp_get_text`, `animbp_apply_delta` |
+| Widget, animation, binding and view model tools of Widget Blueprints | `widgetbp_get_text`, `widgetbp_apply_delta` |
+| Row tools of Data Tables, `set_property` of sound classes, attenuation and concurrency | `uobject_get_text`, `uobject_apply_script` |
+| `nodes` / `connections` / `disconnect` JSON arrays of the edit tools | their `script` |
+| `feedback_submit` and the reminder to call it | not needed |
+| Old Claireon tests and their assets | [Tests](#tests) |
 
 ## Reading a graph: JSON vs text
 
@@ -185,7 +201,7 @@ This text can be pasted back into `bp_apply_delta` as a script. Pasted into the 
 
 ## Editing a graph in one call
 
-Previously every node, link and pin value took its own call (`bp_add_node`, `bp_connect_pins`, `bp_set_pin_value`...). Each call cost ~280 ms plus tokens for the reply. Now it is one script:
+In Claireon every node, link and pin value took its own call. Each call cost ~280 ms plus tokens for the reply. Now it is one script:
 
 ```python
 claireon.bp_apply_delta(asset_path="/Game/BP_Enemy", graph_name="EventGraph", compile=True, script='''
@@ -216,6 +232,7 @@ del D16401A3
 - **Expressions:** `+ - * / %`, comparisons, `and` / `or` / `not`, calls (`Func(a, Pin=b)`, `Class.Func()`), members (`Target.Health`, `Target.GetActorLocation().Z`), `Cast(Class, obj)`, `self`.
 - **Statements:** `if` / `elif` / `else`, `for item in Array:`, `for i in 0 to 5:`, `while`, `break`, `return`, `let x = ...`, `Var = value`, `obj.Var = value`, `+=`, `-=`.
 - **Where statements go:** `event Name(Param: type):` starts an event, `after node:` or `after node.pin:` puts lines into an existing chain and keeps what ran next, `body:` fills the function named by `graph_name`.
+- **Component events, timelines and dispatchers:** `event Box.OnComponentBeginOverlap(OtherActor):`, `t = Timeline timeline_name=Fade length=2`, `b = AddDelegate delegate_name=OnDestroyed`.
 - **Async nodes** (`AsyncLoadPrimaryAsset`, `ListenForGameplayMessages` and others) are created by name, with their dedicated node class where the engine has one.
 - Replacing an expression or cutting a link removes the pure nodes nothing reads any more.
 - An error has a stable code and names the script line: `[unknown-pin] script line 12: ...`. The valid pins are listed.
@@ -600,7 +617,6 @@ del Menu.Old
 
 ## Other tools
 
-- `level_sequence_inspect` shows the arguments of event keys.
 - `uobject_inspect` with a `filter` returns `Name = value` lines.
 - `save_game=true` in a script `var` line or in `bp_set_variable_properties` sets the SaveGame flag.
 - `bp_get_properties(include_inherited=true)` lists components with the inherited ones marked.
@@ -616,11 +632,13 @@ Layout can be run by hand from the editor console, without an agent or tokens:
 
 ## Tests
 
-The parts added by Clarion Extended have their own automation tests. They run in one call, in about a minute:
+The parts added by Clarion Extended have their own automation tests. They take about two minutes. Many MCP clients wait only a minute for a reply, so run them group by group:
 
 ```python
-claireon.test_run(testFilter="ClarionExtended", immediate=True)
+claireon.test_run(testFilter="ClarionExtended.Script", immediate=True)
 ```
+
+The groups are `Script`, `Read`, `Layout`, `Tools`, `AnimBlueprint`, `BehaviorTree`, `Material`, `MetaSound`, `Niagara`, `PCG`, `Sequence`, `StateTree` and `Widget`. `claireon.test_run(testFilter="ClarionExtended")` runs all of them in the background, `test_poll` tells how it goes.
 
 They also show up in the Session Frontend under `ClarionExtended`.
 

@@ -432,7 +432,7 @@ namespace ClaireonBlueprintNodeSerializer
 				OutJson->SetStringField(TEXT("template_name"), Template->GetName());
 
 				// Class-CDO-diffed template values in ImportText form, replayable
-				// via bp_set_cdo_property(property_path="<template_name>.<Field>").
+				// via a default line.
 				// Same skip set as cdo_fields_text: transient/deprecated, delegate
 				// bindings, and owned-subobject pointers (unimportable paths).
 				UObject* ClassDefault = Template->GetClass()->GetDefaultObject();
@@ -750,7 +750,7 @@ namespace ClaireonBlueprintNodeSerializer
 		// the EnhancedInput plugin; K2Node_InputDebugKey's header is private):
 		//   K2Node_EnhancedInputAction / K2Node_GetInputActionValue -> input_action (asset path)
 		//   K2Node_InputDebugKey / K2Node_InputKey                  -> key (FKey name)
-		// These round-trip through bp_add_node's input_action/key params.
+		// These round-trip through the input_action and key params.
 		{
 			if (const FObjectPropertyBase* ActionProp = CastField<FObjectPropertyBase>(
 				Node->GetClass()->FindPropertyByName(TEXT("InputAction"))))

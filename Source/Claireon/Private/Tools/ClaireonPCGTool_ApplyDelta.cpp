@@ -3,11 +3,9 @@
 
 #include "Tools/ClaireonPCGTool_ApplyDelta.h"
 #include "Tools/ClaireonAssetUtils.h"
-#include "Tools/ClaireonPCGGraphEditToolBase.h"
 #include "Tools/ClaireonPCGGraphHelpers.h"
 #include "Tools/ClaireonPCGScript.h"
 #include "Tools/ClaireonTool_ApplyBlueprintDelta.h"
-#include "Tools/FClaireonDeltaApplicator_PCGGraph.h"
 #include "Tools/FToolSchemaBuilder.h"
 
 #include "PCGGraph.h"
@@ -24,51 +22,30 @@ FString FClaireonPCGTool_ApplyDelta::GetDescription() const
 TSharedPtr<FJsonObject> FClaireonPCGTool_ApplyDelta::GetInputSchema() const
 {
 	FToolSchemaBuilder S;
-	S.AddString(TEXT("session_id"), TEXT("Existing pcg edit session id (mutually exclusive with asset_path)."));
-	S.AddString(TEXT("asset_path"), TEXT("PCG Graph asset path; opens a temporary session if no session_id is provided. Fail-on-missing."));
+	S.AddString(TEXT("asset_path"), TEXT("PCG Graph asset path"), true);
 	S.AddString(TEXT("script"), TEXT("Edits as text, the form pcg_get_text shows. 'SurfaceSampler as Points' makes a node, '#Points' edits it, "
 		"indented under it 'PointsPerSquaredMeter = 0.2' sets a value and 'In <- #A.Out, #B.Out' makes these the links of a pin ('In <- None' cuts them). "
 		"'Output' and 'Input' are the ends of the graph. Not indented, 'Parameters.Density:double = 0.5' adds or sets a graph parameter, "
-		"'UserParameterGet' with 'Parameter = Density' reads it. A subgraph node takes 'Subgraph = /Game/Path' and 'Parameters.Name = value'. 'del #Points', '# comment'."));
+		"'UserParameterGet' with 'Parameter = Density' reads it. A subgraph node takes 'Subgraph = /Game/Path' and 'Parameters.Name = value'. 'del #Points', '# comment'."), true);
 	S.AddBoolean(TEXT("save"), TEXT("Save, a read-only file is checked out first."));
 	S.AddBoolean(TEXT("dry_run"), TEXT("Only check it."));
-	S.AddObject(TEXT("disconnect"), TEXT("Phase 1 entries: {source_node, source_pin, target_node, target_pin} (exact-match pin names)."));
-	S.AddObject(TEXT("remove_nodes"), TEXT("Phase 2 entries: node id strings or {id|name} objects."));
-	S.AddObject(TEXT("nodes"), TEXT("Phase 3 entries: {id, type, properties?}."));
-	S.AddObject(TEXT("connections"), TEXT("Phase 4 entries: {source_node, source_pin, target_node, target_pin} (exact-match)."));
 	return S.Build();
 }
 
 IClaireonTool::FToolResult FClaireonPCGTool_ApplyDelta::Execute(const TSharedPtr<FJsonObject>& Arguments)
 {
 	FString Script;
-	if (Arguments->TryGetStringField(TEXT("script"), Script))
+	Arguments->TryGetStringField(TEXT("script"), Script);
+	FToolResult Result = RunScript(Arguments, Script);
+	if (Result.bIsError)
 	{
-		FToolResult Result = RunScript(Arguments, Script);
-		if (Result.bIsError)
-		{
-			Result.ErrorMessage = ClaireonTool_ApplyBlueprintDelta::WithCode(Result.ErrorMessage);
-		}
-		return Result;
+		Result.ErrorMessage = ClaireonTool_ApplyBlueprintDelta::WithCode(Result.ErrorMessage);
 	}
-	FString Error;
-	if (FClaireonTreeText::HasScriptOption(Arguments, Error))
-	{
-		return MakeErrorResult(Error);
-	}
-	FClaireonDeltaApplicator_PCGGraph Applicator;
-	return Applicator.ApplyDelta(Arguments, TEXT("[Claireon] Apply PCG Delta (batch)"));
+	return Result;
 }
 
 UPCGGraph* FClaireonPCGTool_ApplyDelta::Load(const TSharedPtr<FJsonObject>& Arguments, FString& OutError)
 {
-	FString Id;
-	if (Arguments->TryGetStringField(TEXT("session_id"), Id) && !Id.IsEmpty())
-	{
-		const FPCGGraphEditToolData* Session = ClaireonPCGGraphEditToolBase::ToolData.Find(Id);
-		OutError = FString::Printf(TEXT("session_id '%s' not found"), *Id);
-		return Session ? Session->PCGGraph.Get() : nullptr;
-	}
 	FString Path;
 	Arguments->TryGetStringField(TEXT("asset_path"), Path);
 	return ClaireonPCGGraphHelpers::LoadPCGGraphAsset(Path, OutError);

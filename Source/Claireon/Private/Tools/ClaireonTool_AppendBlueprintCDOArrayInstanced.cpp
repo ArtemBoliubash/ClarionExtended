@@ -27,7 +27,7 @@ FString ClaireonTool_AppendBlueprintCDOArrayInstanced::GetDescription() const
 {
 	return TEXT("Append an inline (UPROPERTY(Instanced)) sub-object to a TArray<UObject*> property on a Blueprint CDO: "
 		"constructs an element_class instance and appends it at array_property_path. Returns the new index and "
-		"array size; write into the element with bp_set_cdo_property via `<array_property_path>[N].<sub_property>`. "
+		"array size; write into the element with a 'default' line of bp_apply_delta via `<array_property_path>[N].<sub_property>`. "
 		"Immediate-mode tool: writes by path, no open session required.");
 }
 

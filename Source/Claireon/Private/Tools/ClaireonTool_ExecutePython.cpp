@@ -443,7 +443,7 @@ FString ClaireonTool_ExecutePython::GetPatterns() const
 		TEXT("- WorldSettings: world.get_world_settings() (not world.get_editor_property('persistent_level') / 'world_settings' -- those are engine-protected and raise).\n")
 		TEXT("- Enum subscript naming: a C++ UENUM `EFooBar::CamelCase` is exposed in Python as `unreal.FooBar.UPPER_SNAKE_CASE`. Drop the leading `E`, convert each CamelCase token to UPPER_SNAKE_CASE (e.g. `EMyMode::OnePerHostAtATime` -> `unreal.MyMode.ONE_PER_HOST_AT_A_TIME`).\n")
 		TEXT("- MovieSceneObjectBindingID (UE upstream issue): the no-arg constructor + `set_editor_property('Guid', binding.get_id())` is the only working pattern; the FGuid-taking ctor exposed to Python is non-functional. Default-construct, then set Guid via reflection.\n")
-		TEXT("- LevelSequence binding removal: there is no `level_sequence.remove_possessable(guid)` Python API. Use `binding.remove()` on the FMovieSceneBinding (resolve binding via `for b in level_sequence.get_bindings(): if b.get_id() == guid: ...`). Claireon's session-mode tool `claireon.level_sequence_remove_possessable` wraps this.\n");
+		TEXT("- LevelSequence binding removal: there is no `level_sequence.remove_possessable(guid)` Python API. Use `binding.remove()` on the FMovieSceneBinding (resolve binding via `for b in level_sequence.get_bindings(): if b.get_id() == guid: ...`). `del` in a script of `claireon.level_sequence_apply_delta` does it too.\n");
 }
 
 TSharedPtr<FJsonObject> ClaireonTool_ExecutePython::GetInputSchema() const

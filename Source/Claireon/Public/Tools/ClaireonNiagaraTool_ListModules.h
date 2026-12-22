@@ -3,6 +3,15 @@
 
 #pragma once
 
-#include "Tools/ClaireonNiagaraEditToolBase.h"
+#include "Tools/IClaireonTool.h"
 
-DECLARE_NIAGARA_TOOL(ClaireonNiagaraTool_ListModules);
+/** Lists the Niagara module scripts */
+class CLAIREON_API ClaireonNiagaraTool_ListModules : public IClaireonTool
+{
+public:
+	virtual FString GetCategory() const override { return TEXT("niagara"); }
+	virtual FString GetOperation() const override;
+	virtual FString GetDescription() const override;
+	virtual TSharedPtr<FJsonObject> GetInputSchema() const override;
+	virtual FToolResult Execute(const TSharedPtr<FJsonObject>& Arguments) override;
+};

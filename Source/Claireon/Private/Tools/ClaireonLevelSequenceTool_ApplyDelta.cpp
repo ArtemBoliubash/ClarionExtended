@@ -2,10 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 #include "Tools/ClaireonLevelSequenceTool_ApplyDelta.h"
-#include "Tools/FClaireonDeltaApplicator_LevelSequence.h"
 #include "Tools/FToolSchemaBuilder.h"
 #include "Tools/ClaireonAssetUtils.h"
-#include "Tools/ClaireonLevelSequenceEditToolBase.h"
 #include "Tools/ClaireonSequenceHelpers.h"
 #include "Tools/ClaireonSequenceScript.h"
 #include "Tools/ClaireonTool_ApplyBlueprintDelta.h"
@@ -23,58 +21,35 @@ FString FClaireonLevelSequenceTool_ApplyDelta::GetDescription() const
 TSharedPtr<FJsonObject> FClaireonLevelSequenceTool_ApplyDelta::GetInputSchema() const
 {
 	FToolSchemaBuilder S;
-	S.AddString(TEXT("session_id"), TEXT("Existing level_sequence edit session id (mutually exclusive with asset_path)."));
-	S.AddString(TEXT("asset_path"), TEXT("LevelSequence asset path; opens a temporary session if no session_id is provided. Fail-on-missing."));
+	S.AddString(TEXT("asset_path"), TEXT("LevelSequence asset path"), true);
 	S.AddString(TEXT("script"), TEXT("Edits as text, the form level_sequence_get_text shows, indentation is the tree. 'Possessable:PointLight as Lamp' or 'Spawnable:CineCameraActor as Cam' makes a binding, "
 		"'#Lamp' or '#id' edits one, under it tracks by class ('3DTransformTrack', 'FloatTrack' with 'Property = Intensity', 'EventTrack'), under a track 'Section', not indented a track of the whole sequence. "
 		"Under a section: 'Range = 0..150', 'Location.X = 5' for the value without keys, 'Keys.Location.X = 0: 100 | 30: 200 linear' sets all keys, '+=' adds or replaces some, 'del Keys.Location.X[30]'. "
 		"Interpolation: nothing is smooth, linear, constant, user <slope>. A channel without a name is 'Keys = 30: OpenDoor(Speed=3)', an event that does not exist is made in the director Blueprint. "
-		"'0..20: 5' is a key on every frame. 'Actor = Label' binds an actor of the open level, a component is 'Possessable as ComponentName' under its actor, 'Template.X = value' is for a spawnable. 'Folder = Lights/Key' under a binding or a track puts it into a folder. 'Playback = 0..150', 'Marks = 30: \"Door\" | 60', 'del #id', '# comment'."));
+		"'0..20: 5' is a key on every frame. 'Actor = Label' binds an actor of the open level, a component is 'Possessable as ComponentName' under its actor, 'Template.X = value' is for a spawnable. 'Folder = Lights/Key' under a binding or a track puts it into a folder. 'Playback = 0..150', 'Marks = 30: \"Door\" | 60', 'del #id', '# comment'."), true);
 	S.AddBoolean(TEXT("save"), TEXT("Save, a read-only file is checked out first."));
 	S.AddBoolean(TEXT("dry_run"), TEXT("Only check it."));
-	S.AddObject(TEXT("remove_nodes"), TEXT("Phase 2 entries: composite-id refs {binding_label, track_name?, row_index?, start_frame?}. Sorted DEEPEST-FIRST before applying (M4)."));
-	S.AddObject(TEXT("nodes"), TEXT("Phase 3 entries: {kind: \"binding\", id, label, object_class}."));
 	return S.Build();
 }
 
 IClaireonTool::FToolResult FClaireonLevelSequenceTool_ApplyDelta::Execute(const TSharedPtr<FJsonObject>& Arguments)
 {
 	FString Script;
-	if (Arguments->TryGetStringField(TEXT("script"), Script))
+	Arguments->TryGetStringField(TEXT("script"), Script);
+	FToolResult Result = RunScript(Arguments, Script);
+	if (Result.bIsError)
 	{
-		FToolResult Result = RunScript(Arguments, Script);
-		if (Result.bIsError)
-		{
-			Result.ErrorMessage = ClaireonTool_ApplyBlueprintDelta::WithCode(Result.ErrorMessage);
-		}
-		return Result;
+		Result.ErrorMessage = ClaireonTool_ApplyBlueprintDelta::WithCode(Result.ErrorMessage);
 	}
-	FString Error;
-	if (FClaireonTreeText::HasScriptOption(Arguments, Error))
-	{
-		return MakeErrorResult(Error);
-	}
-	FClaireonDeltaApplicator_LevelSequence Applicator;
-	return Applicator.ApplyDelta(Arguments, TEXT("[Claireon] Apply LevelSequence Delta (batch)"));
+	return Result;
 }
 
 IClaireonTool::FToolResult FClaireonLevelSequenceTool_ApplyDelta::RunScript(const TSharedPtr<FJsonObject>& Arguments, const FString& Script)
 {
 	FString Error;
-	FString Id;
-	ULevelSequence* Sequence = nullptr;
-	if (Arguments->TryGetStringField(TEXT("session_id"), Id) && !Id.IsEmpty())
-	{
-		const FSequenceEditToolData* Session = ClaireonLevelSequenceEditToolBase::ToolData.Find(Id);
-		Sequence = Session ? Session->Sequence.Get() : nullptr;
-		Error = FString::Printf(TEXT("session_id '%s' not found"), *Id);
-	}
-	else
-	{
-		FString Path;
-		Arguments->TryGetStringField(TEXT("asset_path"), Path);
-		Sequence = FClaireonSequenceHelpers::LoadLevelSequenceAsset(Path, Error);
-	}
+	FString Path;
+	Arguments->TryGetStringField(TEXT("asset_path"), Path);
+	ULevelSequence* Sequence = FClaireonSequenceHelpers::LoadLevelSequenceAsset(Path, Error);
 	if (!Sequence || !Sequence->GetMovieScene())
 	{
 		return MakeErrorResult(Error);

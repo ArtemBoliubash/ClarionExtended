@@ -25,7 +25,7 @@ FString ClaireonStateTreeTool_Create::GetOperation() const { return TEXT("create
 
 FString ClaireonStateTreeTool_Create::GetDescription() const
 {
-	return TEXT("Create a new UStateTree asset at asset_path with the supplied schema class. Stateless / non-session: writes the new .uasset and returns {asset_path, schema_class, schema_class_path}. UStateTreeFactory::StateTreeSchemaClass is not EditAnywhere, so this tool is the only Python-reachable path for non-default schemas. Follow with statetree_open to begin editing.");
+	return TEXT("Create a new UStateTree asset at asset_path with the supplied schema class. Stateless / non-session: writes the new .uasset and returns {asset_path, schema_class, schema_class_path}. UStateTreeFactory::StateTreeSchemaClass is not EditAnywhere, so this tool is the only Python-reachable path for non-default schemas. statetree_apply_delta fills it.");
 }
 
 TSharedPtr<FJsonObject> ClaireonStateTreeTool_Create::GetInputSchema() const
@@ -92,7 +92,7 @@ FToolResult ClaireonStateTreeTool_Create::Execute(const TSharedPtr<FJsonObject>&
 	// /Game/__MCPTests/ST_Foo/ST_Foo -- a directory named after the asset with the
 	// asset nested inside it. The .uasset really was written, which is why the
 	// failure never looked like a save failure, but DoesAssetExist and every
-	// statetree_open / statetree_apply_spec lookup against the REQUESTED path
+	// a later lookup against the REQUESTED path
 	// missed it ("Failed to load asset at path"). Matches the convention in
 	// ClaireonSpecApplicator_Audio, which passes GetLongPackagePath(Canon).
 	// Pinned by Claireon.StateTreeCreate.HappyPathAssetIsLoadableAtRequestedPath.

@@ -47,20 +47,6 @@ bool FClaireonTreeText::ParseNodeLine(const FString& Text, FNodeLine& Out, FStri
 	return true;
 }
 
-bool FClaireonTreeText::HasScriptOption(const TSharedPtr<FJsonObject>& Arguments, FString& OutError)
-{
-	for (const TCHAR* Option : { TEXT("dry_run"), TEXT("save"), TEXT("compile") })
-	{
-		bool bOn = false;
-		if (Arguments->TryGetBoolField(Option, bOn) && bOn)
-		{
-			OutError = FString::Printf(TEXT("%s works only with 'script', nothing was changed"), Option);
-			return true;
-		}
-	}
-	return false;
-}
-
 bool FClaireonTreeText::IsFromOther(const FString& Script, TFunctionRef<bool(const FString& Id)> Has)
 {
 	TArray<FString> Lines;

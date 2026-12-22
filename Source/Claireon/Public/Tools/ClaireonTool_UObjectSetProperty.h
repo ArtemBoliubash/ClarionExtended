@@ -16,7 +16,7 @@
  *
  * Object-path resolution is literally shared with uobject_inspect
  * (ClaireonPathResolver::ResolveObjectFromPath), so any path that inspects
- * also writes. Property-path resolution is shared with bp_set_cdo_property
+ * also writes. Property paths are resolved by the shared resolver
  * and level_set_actor_property (ClaireonPropertyUtils), which is what gives
  * this tool dot paths, [N] indexing, and Blueprint-CDO SCS component
  * redirection for free.

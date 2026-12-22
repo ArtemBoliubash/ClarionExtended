@@ -9,5 +9,3 @@ DECLARE_ANIMBP_EDIT_TOOL(ClaireonAnimGraphTool_Open);
 DECLARE_ANIMBP_EDIT_TOOL(ClaireonAnimGraphTool_Close);
 DECLARE_ANIMBP_EDIT_TOOL(ClaireonAnimGraphTool_Save);
 DECLARE_ANIMBP_EDIT_TOOL(ClaireonAnimGraphTool_Compile);
-DECLARE_ANIMBP_EDIT_TOOL(ClaireonAnimGraphTool_SwitchGraph);
-DECLARE_ANIMBP_EDIT_TOOL(ClaireonAnimGraphTool_GetState);

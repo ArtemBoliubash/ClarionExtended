@@ -398,8 +398,7 @@ namespace ClaireonExtractQuiescence
 			     "the tool never named, and the gateway diff, which looks only at the named "
 			     "graph, would then report that nothing was produced. Refused BEFORE any "
 			     "mutation: no transaction was opened and no mutating API was called, so the "
-			     "asset is untouched. Focus the intended graph first (bp_switch_graph, which "
-			     "requests editor focus on the graph it switches to), then re-issue."),
+			     "asset is untouched. Focus the intended graph in the editor first, then re-issue."),
 			*FocusedName,
 			Resolved != nullptr ? *Resolved->GetName() : TEXT("(none)"));
 	}

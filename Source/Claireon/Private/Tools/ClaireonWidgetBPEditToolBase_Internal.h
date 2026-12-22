@@ -24,9 +24,6 @@ namespace ClaireonWidgetBPInternal
 	/** Parse a string into EMVVMBindingMode. Returns false if unrecognized. */
 	bool ParseBindingMode(const FString& ModeStr, EMVVMBindingMode& OutMode);
 
-	/** Parse a string into EMVVMBlueprintViewModelContextCreationType. Returns false if unrecognized. */
-	bool ParseCreationType(const FString& TypeStr, EMVVMBlueprintViewModelContextCreationType& OutType);
-
 	/**
 	 * Resolve a property path string (dot-separated) against a starting UClass.
 	 * Sets up the FMVVMBlueprintPropertyPath fields using SetPropertyPath/AppendPropertyPath.

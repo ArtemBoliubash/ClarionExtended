@@ -40,25 +40,9 @@ class CLAIREON_API FClaireonSequenceHelpers
 public:
 	// Asset API
 	static ULevelSequence* LoadLevelSequenceAsset(const FString& Path, FString& OutError);
-	static FString FormatSequenceStructure(const ULevelSequence* Sequence, bool bIncludeKeyframes, bool bIncludeSections);
 	static UClass* ResolveTrackClass(const FString& TypeName);
-	static FString FormatBinding(const FMovieSceneBinding& Binding, const UMovieScene* MovieScene);
-	/**
-	 * The user-facing name of a binding. FMovieSceneBinding::GetName() is deprecated from
-	 * UE 5.7 and returns an empty string there; the name lives on the possessable or
-	 * spawnable that owns the GUID on every engine version.
-	 */
-	static FString GetBindingName(const UMovieScene* MovieScene, const FGuid& BindingGuid);
-	static FString FormatTrack(const UMovieSceneTrack* Track, bool bIncludeSections);
-	static FString FormatSection(const UMovieSceneSection* Section);
-	static FString FormatKeyframe(const FKeyHandle& Handle, const FMovieSceneChannelProxy& Channels);
-	static bool CoerceKeyframeValue(UMovieSceneTrack* Track, const FString& JsonPayload, FFrameNumber Frame, FString& OutError);
-	static FFrameNumber SecondsToFrame(const ULevelSequence* Sequence, double Seconds);
-	static double FrameToSeconds(const ULevelSequence* Sequence, FFrameNumber Frame);
 
 	// Director-Blueprint API
 	/** The Blueprint at a path, or the director Blueprint when the path is a Level Sequence */
 	static UBlueprint* LoadBlueprintOrDirector(const FString& Path);
-	static UBlueprint* EnsureDirectorBlueprint(ULevelSequence* Sequence, FString& OutError);
-	static UFunction* CreateEventEndpointNode(UBlueprint* DirectorBlueprint, FName EndpointName, ESequenceEventEndpointSignature Signature, FString& OutError);
 };

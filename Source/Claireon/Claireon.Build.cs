@@ -51,7 +51,7 @@ public class Claireon : ModuleRules
 			"MovieSceneTools",   // Events in the director Blueprint of a sequence
 			"Sequencer",         // Refresh of the open sequence editor
 			"LevelSequenceEditor",
-			"CinematicCamera",   // ACineCameraActor (referenced by ClaireonLevelSequenceTests)
+			"CinematicCamera",   // ACineCameraActor
 
 			// PIE actor query and init state dependencies
 			"ModularGameplay",   // UGameFrameworkComponentManager, IGameFrameworkInitStateInterface
@@ -120,7 +120,7 @@ public class Claireon : ModuleRules
 			"MaterialEditor",     // UMaterialEditingLibrary, material compile helpers
 			"RenderCore",         // Substrate::IsSubstrateEnabled() in RenderUtils.h
 			"RHI",                // GMaxRHIFeatureLevel, GMaxRHIShaderPlatform
-			"EditorScriptingUtilities", // UEditorAssetLibrary (used by ClaireonMaterialTests for asset duplication + cleanup)
+			"EditorScriptingUtilities", // UEditorAssetLibrary
 
 			// PCG Graph tools dependencies
 			"PCG",               // UPCGGraph, UPCGNode, UPCGPin, UPCGEdge, UPCGSettings

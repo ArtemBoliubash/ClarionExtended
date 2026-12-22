@@ -35,18 +35,6 @@ namespace ClaireonPCGGraphHelpers
 	/** Resolve a settings class name to a UClass*. Accepts full, partial, or short names. */
 	UClass* ResolveSettingsClass(const FString& ClassName, FString& OutError);
 
-	/** Format the full graph structure as structured text. */
-	FString FormatGraphStructure(const UPCGGraph* Graph, const FString& DetailLevel);
-
-	/** Format a single node with its pins, connections, and optionally properties. */
-	FString FormatNodeDetail(const UPCGGraph* Graph, const UPCGNode* Node, int32 NodeIndex, bool bIncludeProperties);
-
-	/** Format pin info including connections. */
-	FString FormatPinConnections(const UPCGGraph* Graph, const UPCGPin* Pin);
-
-	/** Read all editable properties of a node's settings as formatted text. */
-	FString ReadNodeProperties(const UPCGNode* Node);
-
 	/**
 	 * Set a dotted, optionally subscripted property path via ImportText, then run
 	 * the engine settings-change path to rebuild pins. Refuse deprecated leaves: UHT
@@ -78,9 +66,6 @@ namespace ClaireonPCGGraphHelpers
 	/** Map operations to conservative change flags to avoid stale compiled graphs. */
 	EPCGChangeType GetChangeTypeForOp(EPCGGraphEditOp Op);
 
-	/** Human-readable flag list ("Edge|Structural"), for tool results and logs. */
-	FString ChangeTypeToString(EPCGChangeType ChangeType);
-
 	/**
 	 * Notify through ForceNotificationForEditor to invalidate compiled graphs and
 	 * dependent parents. Accumulate flags while FPCGGraphNotifyPauseScope is active.
@@ -108,9 +93,6 @@ namespace ClaireonPCGGraphHelpers
 		bool bPaused = false;
 	};
 
-	/** Assign the first free grid slot to a node at (0,0). Preserve other positions. */
-	void AssignDefaultNodePosition(UPCGGraph* Graph, UPCGNode* Node);
-
 	/**
 	 * Compute a deterministic display position for an unpositioned node without
 	 * dirtying the asset during editor-view reconstruction.
@@ -119,12 +101,6 @@ namespace ClaireonPCGGraphHelpers
 
 	/** List all available PCG settings class names. */
 	TArray<FString> GetAvailableSettingsClasses();
-
-	/**
-	 * Count valid, non-template, owned editor-world components using this graph,
-	 * including GraphInstance wrappers. Uses the pcg_refresh predicate without its cap.
-	 */
-	int32 CountLiveComponentsUsingGraph(const UPCGGraph* Graph);
 
 	/**
 	 * Collect valid, non-template, owned editor-world components using this graph.

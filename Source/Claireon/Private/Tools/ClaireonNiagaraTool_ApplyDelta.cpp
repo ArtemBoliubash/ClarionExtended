@@ -2,10 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 #include "Tools/ClaireonNiagaraTool_ApplyDelta.h"
-#include "Tools/FClaireonDeltaApplicator_Niagara.h"
 #include "Tools/FToolSchemaBuilder.h"
 #include "Tools/ClaireonAssetUtils.h"
-#include "Tools/ClaireonNiagaraEditToolBase.h"
 #include "Tools/ClaireonNiagaraHelpers.h"
 #include "Tools/ClaireonNiagaraScript.h"
 #include "Tools/ClaireonTool_ApplyBlueprintDelta.h"
@@ -23,59 +21,36 @@ FString FClaireonNiagaraTool_ApplyDelta::GetDescription() const
 TSharedPtr<FJsonObject> FClaireonNiagaraTool_ApplyDelta::GetInputSchema() const
 {
 	FToolSchemaBuilder S;
-	S.AddString(TEXT("session_id"), TEXT("Existing niagara edit session id (mutually exclusive with asset_path)."));
-	S.AddString(TEXT("asset_path"), TEXT("Niagara System asset path; opens a temporary session if no session_id is provided. Fail-on-missing."));
+	S.AddString(TEXT("asset_path"), TEXT("Niagara System asset path"), true);
 	S.AddString(TEXT("script"), TEXT("Edits as text, the form niagara_get_text shows, indentation is the tree. 'Emitter as Sparks' makes an empty emitter, an emitter asset name instead of 'Emitter' copies that one, '#Sparks' edits one. "
 		"Under it properties ('SimTarget = GPUComputeSim'), stacks ('EmitterSpawn', 'EmitterUpdate', 'ParticleSpawn', 'ParticleUpdate'), 'EventHandler', 'SimulationStage' and renderers ('SpriteRenderer'). 'SystemSpawn' and 'SystemUpdate' are not indented. "
 		"Under a stack modules by script name ('SpawnRate', 'InitializeParticle at 0'), '#id' edits one or moves it there. Under a module 'Input = value', 'Input <- User.Tint' links a parameter, 'Input <- RandomRangeFloat' is a dynamic input with its inputs below, "
 		"'Input <- hlsl \"expression\"', 'Curve <- NiagaraDataInterfaceCurve' with 'Curve = 0: 1 | 1: 0 linear' below, 'del Input' brings the default back. 'SetParameters' takes 'Particles.Size:float = 1'. "
-		"'User.Scale:float = 1' not indented is a user parameter. 'Enabled = false', 'del #id', '# comment'. niagara_get_text with defaults=true shows every input of a module."));
+		"'User.Scale:float = 1' not indented is a user parameter. 'Enabled = false', 'del #id', '# comment'. niagara_get_text with defaults=true shows every input of a module."), true);
 	S.AddBoolean(TEXT("compile"), TEXT("Wait for the compile and report its errors. Default: true"));
 	S.AddBoolean(TEXT("save"), TEXT("Save, a read-only file is checked out first. Not saved when it does not compile."));
 	S.AddBoolean(TEXT("dry_run"), TEXT("Only check it."));
-	S.AddObject(TEXT("remove_nodes"), TEXT("Phase 2 entries: strings or {name|id} objects. Per AR6, accepts both local-ids (resolved via id_map) and literal 'User.<Name>'."));
-	S.AddObject(TEXT("nodes"), TEXT("Phase 3 entries: {id, name, type, value?, kind?}. kind defaults to 'parameter'; anything else returns the L4 emitter-stub error (F1 backlog)."));
 	return S.Build();
 }
 
 IClaireonTool::FToolResult FClaireonNiagaraTool_ApplyDelta::Execute(const TSharedPtr<FJsonObject>& Arguments)
 {
 	FString Script;
-	if (Arguments->TryGetStringField(TEXT("script"), Script))
+	Arguments->TryGetStringField(TEXT("script"), Script);
+	FToolResult Result = RunScript(Arguments, Script);
+	if (Result.bIsError)
 	{
-		FToolResult Result = RunScript(Arguments, Script);
-		if (Result.bIsError)
-		{
-			Result.ErrorMessage = ClaireonTool_ApplyBlueprintDelta::WithCode(Result.ErrorMessage);
-		}
-		return Result;
+		Result.ErrorMessage = ClaireonTool_ApplyBlueprintDelta::WithCode(Result.ErrorMessage);
 	}
-	FString Error;
-	if (FClaireonTreeText::HasScriptOption(Arguments, Error))
-	{
-		return MakeErrorResult(Error);
-	}
-	FClaireonDeltaApplicator_Niagara Applicator;
-	return Applicator.ApplyDelta(Arguments, TEXT("[Claireon] Apply Niagara Delta (batch)"));
+	return Result;
 }
 
 IClaireonTool::FToolResult FClaireonNiagaraTool_ApplyDelta::RunScript(const TSharedPtr<FJsonObject>& Arguments, const FString& Script)
 {
 	FString Error;
-	FString Id;
-	UNiagaraSystem* System = nullptr;
-	if (Arguments->TryGetStringField(TEXT("session_id"), Id) && !Id.IsEmpty())
-	{
-		const FNiagaraEditToolData* Session = ClaireonNiagaraEditToolBase::ToolData.Find(Id);
-		System = Session ? Session->System.Get() : nullptr;
-		Error = FString::Printf(TEXT("session_id '%s' not found"), *Id);
-	}
-	else
-	{
-		FString Path;
-		Arguments->TryGetStringField(TEXT("asset_path"), Path);
-		System = ClaireonNiagaraHelpers::LoadNiagaraSystemAsset(Path, Error);
-	}
+	FString Path;
+	Arguments->TryGetStringField(TEXT("asset_path"), Path);
+	UNiagaraSystem* System = ClaireonNiagaraHelpers::LoadNiagaraSystemAsset(Path, Error);
 	if (!System)
 	{
 		return MakeErrorResult(Error);

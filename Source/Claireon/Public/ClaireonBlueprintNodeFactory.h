@@ -11,30 +11,7 @@ class UEdGraph;
 class UEdGraphNode;
 class UK2Node_Event;
 
-/**
- * Single source of truth for K2 Blueprint node construction from a typed JSON spec.
- *
- * Used by all three Blueprint node-creation call sites:
- *   - blueprint_graph_add_node (session-mode, ClaireonBlueprintGraphTool_AddNode::AddNode_Impl)
- *   - blueprint_graph_apply_spec (batch, ClaireonSpecApplicator_Blueprint::ApplyPass1_CreateEntities)
- *   - blueprint_apply_graph (batch direct, ClaireonTool_ApplyBlueprintGraph::Execute)
- *
- * Routes by node_type to typed branches that handle pin/property allocation,
- * AllocateDefaultPins, and (for dynamic-pin nodes) ReconstructNode.
- *
- * Factory responsibilities:
- *   1. Resolve node_type to a UK2Node class (typed dispatch, same surface as Operation_AddNode).
- *   2. Construct + configure the node (typed properties, struct/class/enum resolution).
- *   3. Add to graph, AllocateDefaultPins(), apply num_extra_pins.
- *
- * Callers remain responsible for: transaction wrapping, cursor updates, auto_connect,
- * MarkBlueprintAsStructurallyModified, response building.
- *
- * Node types not yet absorbed (handled inline in AddNode_Impl):
- *   EventOverride, FunctionEntry, FunctionResult, Tunnel, Timeline,
- *   AddDelegate, RemoveDelegate, ClearDelegate, CallDelegate, CreateDelegate,
- *   AssignDelegate, ComponentBoundEvent.
- */
+/** Makes Blueprint nodes of any type from the parameters of a script line */
 namespace ClaireonBlueprintNodeFactory
 {
 	/**

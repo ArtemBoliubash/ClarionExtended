@@ -13,11 +13,11 @@ Status: **In progress** - being worked on now, **Planned** - accepted, not start
 
 ## Text instead of JSON
 
-The MCP transport stays JSON-RPC. Everything an agent reads and writes moves to compact text: what a tool returns can be pasted back as an edit. JSON parameters stay for internal calls, but are no longer shown to agents.
+The MCP transport stays JSON-RPC. Everything an agent reads and writes moves to compact text: what a tool returns can be pasted back as an edit.
 
 | Issue | Workaround | Status |
 |---|---|---|
-| About 80 tools take JSON arrays or objects (`nodes`, `connections`, `user_defined_pins`, older specs) | Use the `script` of `bp_apply_delta`, `behaviortree_apply_delta`, `widgetbp_apply_delta`, `animbp_apply_delta`, `material_apply_delta`, `statetree_apply_delta`, `level_sequence_apply_delta`, `niagara_apply_delta`, `pcg_apply_delta`, `metasound_apply_delta` and `uobject_apply_script` | Planned |
+| EQS, blackboards, sound cues, sound mixes and enhanced input assets are still edited step by step with JSON parameters | Use their own tools, `uobject_apply_script` sets plain values | Planned |
 | Assets other than Blueprints, Anim Blueprints, Behavior Trees, State Trees, Level Sequences, Niagara, PCG, MetaSounds, widgets, materials, Data Assets and tables print as `name: value` lines, not as a script that can be pasted back | | Planned |
 | The Anim Blueprint script makes no shared transition rules, custom blend graphs, blend space sample graphs and anim layers | Make them in the editor, their graphs are read and edited as text | Planned |
 | The widget script has no events, conditions and custom resolvers of view models (MVVM) | Make them in the View Bindings window | Planned |
