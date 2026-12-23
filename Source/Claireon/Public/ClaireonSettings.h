@@ -86,11 +86,11 @@ public:
               EditCondition="bEnableAutoSave"))
     bool bAutoSaveBeforePythonExecution = false;
 
-    /** Save dirty packages before deferred world-transition actions (map load, PIE start, etc.). */
+    /** Save dirty packages before a map load or a PIE start asked for by a tool. When off, a map load is refused while there is unsaved work and PIE starts without a save. */
     UPROPERTY(Config, EditAnywhere, Category="Auto-Save",
         meta=(DisplayName="Auto-Save Before Deferred Actions",
               EditCondition="bEnableAutoSave"))
-    bool bAutoSaveBeforeDeferredActions = true;
+    bool bAutoSaveBeforeDeferredActions = false;
 
     /** Minimum seconds between auto-saves (debounce). Prevents save-spam during rapid tool calls. */
     UPROPERTY(Config, EditAnywhere, Category="Auto-Save",
@@ -164,6 +164,15 @@ public:
     UPROPERTY(Config, EditAnywhere, Category="Local Image Model",
         meta=(DisplayName="Model Folder"))
     FString ImageModelFolder;
+
+    // --- Security ---
+
+    /** Refuse calls without the token in Saved/Claireon/token.txt, sent as "Authorization: Bearer <token>".
+     *  The Claude Code button passes it on its own, other clients need the header in their config.
+     *  Web pages and other computers are refused without it too, it keeps out other users of this computer. */
+    UPROPERTY(Config, EditAnywhere, Category="Security",
+        meta=(DisplayName="Require Token"))
+    bool bRequireToken = false;
 
     // --- MCP Proxy ---
 

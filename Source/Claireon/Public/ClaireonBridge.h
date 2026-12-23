@@ -236,6 +236,9 @@ public:
 	 */
 	static TArray<FString> DrainDeferredActionAborts();
 
+	/** Set by Ctrl+. while a script runs: its next tool calls are refused and the script ends */
+	static std::atomic<bool> bStopRequested;
+
 	/** Rebuild the claireon Python module from the current tool registry. Called when bClaireonModuleStale is set. */
 	static void RebuildClaireonModule();
 

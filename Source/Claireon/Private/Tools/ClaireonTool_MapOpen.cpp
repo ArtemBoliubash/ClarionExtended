@@ -151,6 +151,15 @@ void ClaireonTool_MapOpen::ExecuteDeferredLoadMap(const FString& Payload)
 		}
 	}
 
+	// Checked before the reply goes out, so the call that asked for the map hears of a refusal
+	FString Refusal;
+	FClaireonBridge::RunWorldTransitionBarrier();
+	if (FClaireonBridge::ShouldAbortDeferredLoadMap(Refusal))
+	{
+		FClaireonBridge::ReportDeferredActionAbort(FString::Printf(TEXT("%s was not opened. %s"), *MapPath, *Refusal));
+		return;
+	}
+
 	// Defer to next tick — LoadMap triggers world destruction and GC,
 	// which asserts if called during a tick.
 	FString CapturedPath = MapPath;
@@ -186,11 +195,15 @@ void ClaireonTool_MapOpen::ExecuteDeferredLoadMap(const FString& Payload)
 			if (FClaireonBridge::ShouldAbortDeferredLoadMap(GuardError))
 			{
 				UE_LOG(LogClaireon, Error, TEXT("%s"), *GuardError);
-				FClaireonBridge::ReportDeferredActionAbort(GuardError);
+				FClaireonBridge::ReportDeferredActionAbort(FString::Printf(TEXT("%s was not opened. %s"), *CapturedPath, *GuardError));
 				return false; // do NOT call LoadMap
 			}
 
-			FEditorFileUtils::LoadMap(CapturedPath);
+			if (!FEditorFileUtils::LoadMap(CapturedPath))
+			{
+				FClaireonBridge::ReportDeferredActionAbort(FString::Printf(TEXT("%s was not opened, the engine could not load it, see the log"), *CapturedPath));
+				return false;
+			}
 
 			// Drain async asset compilation before the next frame renders the
 			// freshly-loaded world. Rendering mid-compile can fatally assert

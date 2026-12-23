@@ -5,6 +5,7 @@
 
 #include "Tools/IClaireonTool.h"
 #include "Tools/ClaireonAssetUtils.h"
+#include "Tools/ClaireonScriptTransaction.h"
 #include "Tools/ClaireonTool_ApplyBlueprintDelta.h"
 #include "Tools/FToolSchemaBuilder.h"
 #include "EdGraph/EdGraphNode.h"
@@ -51,16 +52,16 @@ public:
 			return IClaireonTool::MakeSuccessResult(MakeShared<FJsonObject>(), TEXT("dry run ok"));
 		}
 
-		const FScopedTransaction Transaction(NSLOCTEXT("Claireon", "ApplyAssetScript", "[Claireon] Apply Script"));
-		Asset->Modify();
+		FClaireonScriptTransaction Transaction({ Asset });
 		ScriptType Runner(Asset);
 		const bool bOk = Runner.Run(Script, Error);
 		Runner.Finish();
-		Asset->MarkPackageDirty();
 		if (!bOk)
 		{
-			return IClaireonTool::MakeErrorResult(ClaireonTool_ApplyBlueprintDelta::WithCode(Error));
+			return IClaireonTool::MakeErrorResult(ClaireonTool_ApplyBlueprintDelta::WithCode(Error + Transaction.RollBack()));
 		}
+		Transaction.End();
+		Asset->MarkPackageDirty();
 		FString Status = Runner.Report();
 		bool bSave = false;
 		bool bSaved = false;

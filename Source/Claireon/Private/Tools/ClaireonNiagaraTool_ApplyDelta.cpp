@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "Tools/ClaireonNiagaraTool_ApplyDelta.h"
+#include "Tools/ClaireonScriptTransaction.h"
 #include "Tools/FToolSchemaBuilder.h"
 #include "Tools/ClaireonAssetUtils.h"
 #include "Tools/ClaireonNiagaraHelpers.h"
@@ -74,12 +75,12 @@ IClaireonTool::FToolResult FClaireonNiagaraTool_ApplyDelta::RunScript(const TSha
 
 	FClaireonNiagaraScript Runner(System);
 	{
-		const FScopedTransaction Transaction(NSLOCTEXT("Claireon", "ApplyNiagaraScript", "[Claireon] Apply Script"));
+		FClaireonScriptTransaction Transaction({ System });
 		const bool bOk = Runner.Run(Script, Error);
 		Runner.Finish();
 		if (!bOk)
 		{
-			return MakeErrorResult(Error);
+			return MakeErrorResult(Error + Transaction.RollBack());
 		}
 	}
 	FString Status = Runner.Report();

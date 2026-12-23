@@ -26,6 +26,9 @@ public:
 	explicit FClaireonLogCapture(ELogVerbosity::Type InMinVerbosity = ELogVerbosity::Warning);
 	~FClaireonLogCapture();
 
+	/** After a caught crash no destructor has run, the captures left in GLog point into a dead stack */
+	static void DetachAll();
+
 	// Non-copyable, non-movable (attached to GLog)
 	FClaireonLogCapture(const FClaireonLogCapture&) = delete;
 	FClaireonLogCapture& operator=(const FClaireonLogCapture&) = delete;

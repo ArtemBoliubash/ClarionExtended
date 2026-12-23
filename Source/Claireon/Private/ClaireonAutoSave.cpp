@@ -3,13 +3,13 @@
 
 #include "ClaireonAutoSave.h"
 #include "ClaireonLog.h"
+#include "ClaireonSafeExec.h"
 #include "ClaireonSettings.h"
 #include "FileHelpers.h"
 #include "Editor.h"
 #include "HAL/PlatformTime.h"
 
 double FClaireonAutoSave::LastSaveTimeSeconds = 0.0;
-bool FClaireonAutoSave::bCrashFlag = false;
 
 int32 FClaireonAutoSave::SaveIfNeeded(bool bIsPythonExecution, TArray<FString>* OutSavedPackageNames)
 {
@@ -40,10 +40,10 @@ int32 FClaireonAutoSave::SaveIfNeeded(bool bIsPythonExecution, TArray<FString>* 
 		return 0;
 	}
 
-	// Crash flag -- do not save potentially corrupted state
-	if (bCrashFlag)
+	// Do not save potentially corrupted state
+	if (ClaireonSafeExec::HasCrashed())
 	{
-		UE_LOG(LogClaireon, Warning, TEXT("[AutoSave] Skipped -- crash flag is set. Clear with a successful execution."));
+		UE_LOG(LogClaireon, Warning, TEXT("[AutoSave] Skipped -- a tool crashed in this session, restart the editor."));
 		return 0;
 	}
 
@@ -106,24 +106,4 @@ int32 FClaireonAutoSave::SaveIfNeeded(bool bIsPythonExecution, TArray<FString>* 
 	// Still update timestamp to avoid retry-spam
 	LastSaveTimeSeconds = FPlatformTime::Seconds();
 	return 0;
-}
-
-void FClaireonAutoSave::SetCrashFlag()
-{
-	bCrashFlag = true;
-	UE_LOG(LogClaireon, Warning, TEXT("[AutoSave] Crash flag SET -- auto-save suppressed until cleared."));
-}
-
-void FClaireonAutoSave::ClearCrashFlag()
-{
-	if (bCrashFlag)
-	{
-		bCrashFlag = false;
-		UE_LOG(LogClaireon, Log, TEXT("[AutoSave] Crash flag cleared."));
-	}
-}
-
-bool FClaireonAutoSave::IsCrashFlagSet()
-{
-	return bCrashFlag;
 }

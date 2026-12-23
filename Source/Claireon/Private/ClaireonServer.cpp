@@ -2,17 +2,11 @@
 // SPDX-License-Identifier: MIT
 
 #include "ClaireonServer.h"
-#include "ClaireonAutoSave.h"
 #include "ClaireonLog.h"
 #include "ClaireonBridge.h"
 #include "ClaireonAstralJsonGuard.h"
 #include "ClaireonSafeExec.h"
 #include "Tools/IClaireonTool.h"
-#include "Tools/ClaireonTool_MapOpen.h"
-#include "Tools/ClaireonTool_MapDuplicate.h"
-#include "Tools/ClaireonTool_PIEStart.h"
-#include "Tools/ClaireonTool_PIEStop.h"
-#include "Tools/ClaireonTool_EditorLiveCodingReloadAsync.h"
 #include "Misc/ScopeExit.h"
 #include "HttpServerModule.h"
 #include "IHttpRouter.h"
@@ -24,7 +18,11 @@
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "HAL/FileManager.h"
+#include "Algo/AllOf.h"
 #include "Async/Async.h"
+#include "Framework/Notifications/NotificationManager.h"
+#include "IPAddress.h"
+#include "Widgets/Notifications/SNotificationList.h"
 #include "HAL/PlatformProcess.h"
 #include "Editor.h"
 #include "Editor/EditorEngine.h"
@@ -98,6 +96,8 @@ bool FClaireonServer::TryStart(uint16 Port)
 	}
 
 	FHttpServerModule& HttpModule = FHttpServerModule::Get();
+	// Before the router is made: until the listeners are on, the engine does not try the port and reports no failure
+	HttpModule.StartAllListeners();
 	TSharedPtr<IHttpRouter> Router = HttpModule.GetHttpRouter(
 		static_cast<uint32>(Port), /*bFailOnBindFailure=*/ true);
 	if (!Router.IsValid())
@@ -142,14 +142,6 @@ bool FClaireonServer::TryStart(uint16 Port)
 		{
 			RouteHandles.Add(Handle);
 		}
-	}
-
-	HttpModule.StartAllListeners();
-
-	// A background editor ticks at a few frames per second and the HTTP server answers once a frame
-	if (GEditor)
-	{
-		GEditor->ShouldDisableCPUThrottlingDelegates.Add(UEditorEngine::FShouldDisableCPUThrottling::CreateRaw(this, &FClaireonServer::IsClientActive));
 	}
 
 	bIsRunning = true;
@@ -319,6 +311,7 @@ void FClaireonServer::Stop()
 			return Delegate.IsBoundToObject(this);
 		});
 	}
+	bKeepsEditorAwake = false;
 
 	bIsRunning = false;
 	bInitialized = false;
@@ -404,6 +397,7 @@ void FClaireonServer::ActivateUserStop()
 	LastToolsCallTime = FPlatformTime::Seconds();
 	OnUserStopChanged.Broadcast(true);
 	UE_LOG(LogClaireon, Warning, TEXT("[MCP] User stop activated (Ctrl+.)"));
+	FSlateNotificationManager::Get().AddNotification(FNotificationInfo(INVTEXT("AI tools are stopped (Ctrl+.). They come back when no new call arrives for a while.")));
 
 	// Start cooldown timer
 	if (IsValid(GEditor))
@@ -442,12 +436,22 @@ bool FClaireonServer::HandlePostRequest(const FHttpServerRequest& Request, const
 	// Stamp activity time before any work so the toolbar "processing" blink fires
 	// even on instant rejections/failures. HTTP server dispatches on the game thread.
 	LastRequestTime = FPlatformTime::Seconds();
-
-	if (!ValidateRequestHeaders(Request))
+	// A background editor ticks at three frames per second and the HTTP server answers once a frame.
+	// Not at the start of the server, with -StartMCPServer it starts before GEditor exists
+	if (GEditor && !bKeepsEditorAwake)
 	{
+		GEditor->ShouldDisableCPUThrottlingDelegates.Add(UEditorEngine::FShouldDisableCPUThrottling::CreateRaw(this, &FClaireonServer::IsClientActive));
+		bKeepsEditorAwake = true;
+	}
+
+	const FString Problem = FindRequestProblem(Request);
+	if (!Problem.IsEmpty())
+	{
+		UE_LOG(LogClaireon, Warning, TEXT("[MCP] Rejected request: %s"), *Problem);
 		TSharedPtr<FJsonObject> ErrorResponse = FMCPJsonRpcResponse::MakeError(
-			nullptr, FMCPJsonRpcResponse::InvalidRequest, TEXT("Request rejected: invalid Origin or Host header"));
+			nullptr, FMCPJsonRpcResponse::InvalidRequest, TEXT("Request rejected: ") + Problem);
 		auto Response = FHttpServerResponse::Create(SerializeJson(ErrorResponse), TEXT("application/json"));
+		Response->Code = EHttpServerResponseCodes::Forbidden;
 		OnComplete(MoveTemp(Response));
 		return true;
 	}
@@ -984,78 +988,7 @@ TSharedPtr<FJsonObject> FClaireonServer::HandleToolsCall(const FMCPRequestContex
 			ToolResult = Future.Get();
 			if (AsyncExceptionCode.load(std::memory_order_acquire) != 0)
 			{
-				ClaireonSafeExec::SetCrashFlag();
-			}
-		}
-	}
-
-	// Drain deferred world-transition actions (map open, PIE start/stop, etc.).
-	// MCP direct tool calls bypass Python, so this dispatch happens here as well
-	// as in ExecutePython's post-execution hook.
-	if (FClaireonBridge::HasDeferredActions())
-	{
-		// Auto-save before world-transition actions (map load, PIE, etc.)
-		//
-		// P0-7: this writes every dirty world AND content package to disk with no
-		// prompt, no source-control consultation and no path filter. The return
-		// value used to be discarded here, so the only trace of a write was a log
-		// line -- which is how a throwaway actor placed by level_place_actor ended
-		// up persisted into a tracked LFS umap with a clean-looking result.
-		TArray<FString> AutoSavedPackages;
-		FClaireonAutoSave::SaveIfNeeded(/*bIsPythonExecution=*/false, &AutoSavedPackages);
-		if (AutoSavedPackages.Num() > 0)
-		{
-			TArray<TSharedPtr<FJsonValue>> SavedArray;
-			SavedArray.Reserve(AutoSavedPackages.Num());
-			for (const FString& PackageName : AutoSavedPackages)
-			{
-				SavedArray.Add(MakeShared<FJsonValueString>(PackageName));
-			}
-
-			if (!ToolResult.Data.IsValid())
-			{
-				ToolResult.Data = MakeShared<FJsonObject>();
-			}
-			ToolResult.Data->SetArrayField(TEXT("auto_saved_packages"), SavedArray);
-
-			// A warning, not only a data field: the caller who most needs this is
-			// the one who did not know a write was possible.
-			ToolResult.Warnings.Add(FString::Printf(
-				TEXT("Auto-save wrote %d package(s) to disk before the deferred action: %s. ")
-				TEXT("Disable with ClaireonSettings.bAutoSaveBeforeDeferredActions if this is unwanted."),
-				AutoSavedPackages.Num(), *FString::Join(AutoSavedPackages, TEXT(", "))));
-		}
-
-		TArray<FClaireonDeferredAction> Actions = FClaireonBridge::DrainDeferredActions();
-		for (const FClaireonDeferredAction& Action : Actions)
-		{
-			FClaireonSafeActionResult ActionResult = ClaireonSafeExec::ExecuteAction([&Action]()
-			{
-				switch (Action.Type)
-				{
-					case EClaireonDeferredActionType::LoadMap:
-						ClaireonTool_MapOpen::ExecuteDeferredLoadMap(Action.Payload);
-						break;
-					case EClaireonDeferredActionType::PIEStart:
-						ClaireonTool_PIEStart::ExecuteDeferredPIEStart(Action.Payload);
-						break;
-					case EClaireonDeferredActionType::PIEStop:
-						ClaireonTool_PIEStop::ExecuteDeferredPIEStop();
-						break;
-					case EClaireonDeferredActionType::LiveCodingReload:
-						ClaireonTool_EditorLiveCodingReloadAsync::ExecuteDeferredLiveCodingReload(Action.Payload);
-						break;
-					case EClaireonDeferredActionType::DuplicateAndOpenMap:
-						ClaireonTool_MapDuplicate::ExecuteDeferredDuplicateAndOpenMap(Action.Payload);
-						break;
-				}
-			});
-
-			if (ActionResult.bCaughtFatalException)
-			{
-				UE_LOG(LogClaireon, Error, TEXT("Deferred action %d crashed: %s"),
-					(int32)Action.Type, *ActionResult.ExceptionDescription);
-				break;
+				ClaireonSafeExec::SetCrashed(ToolResult.ErrorMessage);
 			}
 		}
 	}
@@ -1121,63 +1054,64 @@ TSharedPtr<FJsonObject> FClaireonServer::HandlePing(const FMCPRequestContext& Co
 	return FMCPJsonRpcResponse::MakeResult(Context.Request.Id, Result);
 }
 
-bool FClaireonServer::ValidateRequestHeaders(const FHttpServerRequest& Request) const
+FString FClaireonServer::GetHeader(const FHttpServerRequest& Request, const TCHAR* Name)
 {
-	// Loopback enforcement lives at the request layer because
-	// FHttpServerModule::GetHttpRouter(Port, bFailOnBindFailure) does not
-	// expose a bind-address parameter -- the listener always accepts any
-	// interface. See Engine/Source/Runtime/Online/HTTPServer/Public/
-	// HttpServerModule.h:55. The listener therefore could, in principle,
-	// receive a non-loopback request; we defend in depth via:
-	//   (1) Origin and Host header checks below, AND
-	//   (2) the bearer-token gate (ValidateBearerToken).
-	//
-	// UE 5.5's FHttpServerRequest does not expose a stable peer-address
-	// accessor (PeerAddress is not part of the public headers used by this
-	// plugin). Token gating + Origin/Host is therefore the security
-	// boundary. If/when a peer-address accessor becomes available this
-	// method should add a reject-if-not-127.0.0.1/::1 check.
-
-	// Check Origin header if present — must be localhost.
-	// Do NOT reject requests missing the Origin header (MCP clients are not browsers).
-	for (const auto& Header : Request.Headers)
+	for (const TPair<FString, TArray<FString>>& Header : Request.Headers)
 	{
-		if (Header.Key.Equals(TEXT("Origin"), ESearchCase::IgnoreCase))
+		if (Header.Key.Equals(Name, ESearchCase::IgnoreCase) && Header.Value.Num() > 0)
 		{
-			const TArray<FString>& Values = Header.Value;
-			if (Values.Num() > 0)
-			{
-				const FString& Origin = Values[0];
-				if (!Origin.Contains(TEXT("localhost")) && !Origin.Contains(TEXT("127.0.0.1")))
-				{
-					UE_LOG(LogClaireon, Warning, TEXT("[MCP] Rejected request with non-localhost Origin: %s"), *Origin);
-					return false;
-				}
-			}
-			break;
+			return Header.Value[0];
 		}
 	}
+	return FString();
+}
 
-	// Check Host header if present — must be localhost.
-	for (const auto& Header : Request.Headers)
+bool FClaireonServer::IsLocalHost(const FString& Host)
+{
+	FString Name = Host.TrimStartAndEnd();
+	int32 Colon = INDEX_NONE;
+	if (Name.FindLastChar(TEXT(':'), Colon) && !Name.EndsWith(TEXT("]")))
 	{
-		if (Header.Key.Equals(TEXT("Host"), ESearchCase::IgnoreCase))
+		const FString Port = Name.Mid(Colon + 1);
+		if (Port.IsEmpty() || Port.Len() > 5 || !Algo::AllOf(Port, [](const TCHAR Char) { return Char >= TEXT('0') && Char <= TEXT('9'); }))
 		{
-			const TArray<FString>& Values = Header.Value;
-			if (Values.Num() > 0)
-			{
-				const FString& Host = Values[0];
-				if (!Host.Contains(TEXT("localhost")) && !Host.Contains(TEXT("127.0.0.1")))
-				{
-					UE_LOG(LogClaireon, Warning, TEXT("[MCP] Rejected request with non-localhost Host: %s"), *Host);
-					return false;
-				}
-			}
-			break;
+			return false;
 		}
+		Name.LeftInline(Colon);
 	}
+	return Name.Equals(TEXT("localhost"), ESearchCase::IgnoreCase) || Name == TEXT("127.0.0.1") || Name == TEXT("[::1]");
+}
 
-	return true;
+FString FClaireonServer::FindRequestProblem(const FHttpServerRequest& Request)
+{
+	// The engine listens on the loopback address unless DefaultBindAddress in the project config says otherwise
+	const FString Peer = Request.PeerAddress.IsValid() ? Request.PeerAddress->ToString(false) : FString();
+	if (!Peer.IsEmpty() && !Peer.StartsWith(TEXT("127.")) && Peer != TEXT("::1") && !Peer.StartsWith(TEXT("::ffff:127.")))
+	{
+		return FString::Printf(TEXT("the caller %s is not this computer"), *Peer);
+	}
+	// A web page that points its own name at 127.0.0.1 still sends that name here
+	const FString Host = GetHeader(Request, TEXT("Host"));
+	if (!Host.IsEmpty() && !IsLocalHost(Host))
+	{
+		return FString::Printf(TEXT("the Host header '%s' is not localhost"), *Host);
+	}
+	// Only browsers send it, also as "null"
+	const FString Origin = GetHeader(Request, TEXT("Origin"));
+	FString Scheme;
+	FString OriginHost;
+	if (!Origin.IsEmpty() && (!Origin.Split(TEXT("://"), &Scheme, &OriginHost) || (Scheme != TEXT("http") && Scheme != TEXT("https")) || !IsLocalHost(OriginHost)))
+	{
+		return FString::Printf(TEXT("the Origin header '%s' is not localhost"), *Origin);
+	}
+	// A page can send plain text to any address without asking, JSON only after a check that this server never passes
+	FString Type = GetHeader(Request, TEXT("Content-Type"));
+	Type.Split(TEXT(";"), &Type, nullptr);
+	if (!Type.TrimStartAndEnd().Equals(TEXT("application/json"), ESearchCase::IgnoreCase))
+	{
+		return TEXT("the Content-Type header must be application/json");
+	}
+	return FString();
 }
 
 bool FClaireonServer::ValidateBearerToken(const FHttpServerRequest& Request) const
@@ -1188,19 +1122,7 @@ bool FClaireonServer::ValidateBearerToken(const FHttpServerRequest& Request) con
 		return true;
 	}
 
-	FString AuthHeader;
-	for (const auto& Header : Request.Headers)
-	{
-		if (Header.Key.Equals(TEXT("Authorization"), ESearchCase::IgnoreCase))
-		{
-			if (Header.Value.Num() > 0)
-			{
-				AuthHeader = Header.Value[0];
-			}
-			break;
-		}
-	}
-
+	const FString AuthHeader = GetHeader(Request, TEXT("Authorization"));
 	if (AuthHeader.IsEmpty())
 	{
 		UE_LOG(LogClaireon, Warning, TEXT("[MCP] Rejected request: missing Authorization header"));

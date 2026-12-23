@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "Tools/ClaireonMetaSoundTool_ApplyDelta.h"
+#include "Tools/ClaireonScriptTransaction.h"
 #include "Tools/ClaireonAssetUtils.h"
 #include "Tools/ClaireonMetaSoundScript.h"
 #include "Tools/ClaireonMetaSoundTool_GetText.h"
@@ -73,9 +74,7 @@ IClaireonTool::FToolResult ClaireonMetaSoundTool_ApplyDelta::Execute(const TShar
 	FMetaSoundFrontendDocumentBuilder& Builder = Metasound::Frontend::IDocumentBuilderRegistry::GetChecked().FindOrBeginBuilding(Asset);
 	FClaireonMetaSoundScript Runner(Asset, Builder);
 	{
-		const FScopedTransaction Transaction(NSLOCTEXT("Claireon", "ApplyMetaSoundScript", "[Claireon] Apply Script"));
-		Asset->SetFlags(RF_Transactional);
-		Asset->Modify();
+		FClaireonScriptTransaction Transaction({ Asset });
 		const bool bOk = Runner.Run(Script, Error);
 		Runner.PlaceNew();
 		Cast<IMetaSoundDocumentInterface>(Asset)->ConformObjectToDocument();
@@ -83,7 +82,7 @@ IClaireonTool::FToolResult ClaireonMetaSoundTool_ApplyDelta::Execute(const TShar
 		GEditor->GetEditorSubsystem<UMetaSoundEditorSubsystem>()->RegisterGraphWithFrontend(*Asset, true);
 		if (!bOk)
 		{
-			return MakeErrorResult(ClaireonTool_ApplyBlueprintDelta::WithCode(Error));
+			return MakeErrorResult(ClaireonTool_ApplyBlueprintDelta::WithCode(Error + Transaction.RollBack()));
 		}
 	}
 	Asset->MarkPackageDirty();

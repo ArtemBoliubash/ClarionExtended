@@ -169,9 +169,16 @@ bool SaveAsset(UObject* Asset, FString& OutError)
 		return false;
 	}
 
-	if (ClaireonSafeExec::DidLastExecutionCrash())
+	if (ClaireonSafeExec::HasCrashed())
 	{
 		OutError = TEXT("Save blocked: editor state may be corrupted after a previous crash. Restart the editor.");
+		return false;
+	}
+
+	const UBlueprint* Blueprint = Cast<UBlueprint>(Asset);
+	if (Blueprint && Blueprint->Status == BS_Error)
+	{
+		OutError = TEXT("the Blueprint does not compile, bp_compile lists the errors");
 		return false;
 	}
 
@@ -192,7 +199,7 @@ bool SaveAsset(UObject* Asset, FString& OutError)
 	FSavePackageResultStruct Result = UPackage::Save(Package, Asset, *PackageFileName, SaveArgs);
 	if (Result.Result != ESavePackageResult::Success)
 	{
-		OutError = FString::Printf(TEXT("Failed to save package '%s'"), *Package->GetName());
+		OutError = FString::Printf(TEXT("Failed to save package '%s', another editor may have the file open"), *Package->GetName());
 		return false;
 	}
 

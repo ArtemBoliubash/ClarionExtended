@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: MIT
 
 #include "Tools/ClaireonLevelSequenceTool_ApplyDelta.h"
+#include "Tools/ClaireonScriptTransaction.h"
+#include "MovieScene.h"
 #include "Tools/FToolSchemaBuilder.h"
 #include "Tools/ClaireonAssetUtils.h"
 #include "Tools/ClaireonSequenceHelpers.h"
@@ -73,12 +75,12 @@ IClaireonTool::FToolResult FClaireonLevelSequenceTool_ApplyDelta::RunScript(cons
 
 	FClaireonSequenceScript Runner(Sequence);
 	{
-		const FScopedTransaction Transaction(NSLOCTEXT("Claireon", "ApplySequenceScript", "[Claireon] Apply Script"));
+		FClaireonScriptTransaction Transaction({ Sequence, Sequence->GetMovieScene() });
 		const bool bOk = Runner.Run(Script, Error);
 		Runner.Finish();
 		if (!bOk)
 		{
-			return MakeErrorResult(Error);
+			return MakeErrorResult(Error + Transaction.RollBack());
 		}
 	}
 	FString Status = Runner.Report();

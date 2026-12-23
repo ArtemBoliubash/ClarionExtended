@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "Tools/ClaireonMaterialTool_ApplyDelta.h"
+#include "Tools/ClaireonScriptTransaction.h"
 #include "Tools/FToolSchemaBuilder.h"
 #include "Tools/ClaireonAssetUtils.h"
 #include "ClaireonPathResolver.h"
@@ -105,16 +106,13 @@ IClaireonTool::FToolResult FClaireonMaterialTool_ApplyDelta::RunScript(const TSh
 	}
 
 	UMaterial* Material = Cast<UMaterial>(Asset);
+	UMaterialFunction* Function = Cast<UMaterialFunction>(Asset);
+	UObject* EditorData = Instance ? static_cast<UObject*>(Instance->GetEditorOnlyData()) : Material ? static_cast<UObject*>(Material->GetEditorOnlyData()) : Function->GetEditorOnlyData();
+	FClaireonScriptTransaction Transaction({ Asset, EditorData });
 	bool bOk = false;
 	FString Status;
 	if (Instance)
 	{
-		const FScopedTransaction Transaction(NSLOCTEXT("Claireon", "ApplyMaterialInstanceScript", "[Claireon] Apply Script"));
-		for (UObject* Each : { static_cast<UObject*>(Instance), static_cast<UObject*>(Instance->GetEditorOnlyData()) })
-		{
-			Each->SetFlags(RF_Transactional);
-			Each->Modify();
-		}
 		FClaireonMaterialInstanceScript Runner(Instance);
 		bOk = Runner.Run(Script, Error);
 		Status = Runner.Report();
@@ -127,13 +125,8 @@ IClaireonTool::FToolResult FClaireonMaterialTool_ApplyDelta::RunScript(const TSh
 	else
 	{
 		FClaireonMaterialScript Runner(Asset);
-		const FScopedTransaction Transaction(NSLOCTEXT("Claireon", "ApplyMaterialScript", "[Claireon] Apply Script"));
-		Asset->SetFlags(RF_Transactional);
-		Asset->Modify();
 		if (Material)
 		{
-			Material->GetEditorOnlyData()->SetFlags(RF_Transactional);
-			Material->GetEditorOnlyData()->Modify();
 			// Expressions compile the material after every value otherwise
 			Material->bIsPreviewMaterial = true;
 			bOk = Runner.Run(Script, Error);
@@ -141,14 +134,13 @@ IClaireonTool::FToolResult FClaireonMaterialTool_ApplyDelta::RunScript(const TSh
 		}
 		else
 		{
-			UMaterialFunction* Function = CastChecked<UMaterialFunction>(Asset);
-			Function->GetEditorOnlyData()->SetFlags(RF_Transactional);
-			Function->GetEditorOnlyData()->Modify();
 			bOk = Runner.Run(Script, Error);
 		}
 		Runner.PlaceNew();
 		Status = Runner.Report();
 	}
+	const FString Left = bOk ? FString() : Transaction.RollBack();
+	Transaction.End();
 	if (Material)
 	{
 		Material->BuildEditorParameterList();
@@ -156,13 +148,13 @@ IClaireonTool::FToolResult FClaireonMaterialTool_ApplyDelta::RunScript(const TSh
 	}
 	else if (!Instance)
 	{
-		UMaterialEditingLibrary::UpdateMaterialFunction(CastChecked<UMaterialFunction>(Asset));
+		UMaterialEditingLibrary::UpdateMaterialFunction(Function);
 	}
-	Asset->MarkPackageDirty();
 	if (!bOk)
 	{
-		return MakeErrorResult(Error);
+		return MakeErrorResult(Error + Left);
 	}
+	Asset->MarkPackageDirty();
 
 	bool bCompile = false;
 	bool bSave = false;
@@ -182,7 +174,12 @@ IClaireonTool::FToolResult FClaireonMaterialTool_ApplyDelta::RunScript(const TSh
 	{
 		Status += TEXT("\na function has no shaders of its own, compile a material that uses it");
 	}
-	const bool bSaved = bSave && ClaireonAssetUtils::SaveAsset(Asset, Error);
+	const bool bBroken = Resource && !Resource->GetCompileErrors().IsEmpty();
+	if (bBroken)
+	{
+		Error = TEXT("it does not compile");
+	}
+	const bool bSaved = bSave && !bBroken && ClaireonAssetUtils::SaveAsset(Asset, Error);
 	if (bSave)
 	{
 		Status += bSaved ? TEXT("\nsaved") : *(TEXT("\nNOT saved: ") + Error);

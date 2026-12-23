@@ -84,6 +84,9 @@ public:
 	/** Return the active session token (empty when gating is disabled). */
 	const FString& GetSessionToken() const { return SessionToken; }
 
+	/** Why a request must be refused: another computer, a web page or a wrong content type. Empty when it is fine */
+	static FString FindRequestProblem(const FHttpServerRequest& Request);
+
 	/**
 	 * Unbind routes and delete the port file. The process-wide HTTP module retains the
 	 * listening socket until process exit; its stop API would stop all consumers.
@@ -346,8 +349,11 @@ private:
 	/** Build the runtime variable map used by prompt and resource templates (project.*, server.*). */
 	TMap<FString, FString> BuildRuntimeVariables() const;
 
-	/** Validate Origin and Host headers for localhost-only access */
-	bool ValidateRequestHeaders(const FHttpServerRequest& Request) const;
+	/** First value of a header, empty without one */
+	static FString GetHeader(const FHttpServerRequest& Request, const TCHAR* Name);
+
+	/** True for localhost, 127.0.0.1 and [::1] with or without a port, and for nothing that only contains them */
+	static bool IsLocalHost(const FString& Host);
 
 	/**
 	 * Constant-time bearer-token check against SessionToken.
@@ -422,6 +428,7 @@ private:
 
 	/** FPlatformTime::Seconds() of the most recent HandlePostRequest entry. Game-thread only. */
 	double LastRequestTime = 0.0;
+	bool bKeepsEditorAwake = false;
 
 	/** Whether the user has activated emergency stop (Ctrl+.). */
 	bool bUserStopActive = false;

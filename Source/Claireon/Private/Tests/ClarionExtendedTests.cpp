@@ -9,12 +9,18 @@
 #if WITH_DEV_AUTOMATION_TESTS && WITH_EDITOR
 
 #include "ClaireonBlueprintHelpers.h"
+#include "ClaireonBridge.h"
 #include "ClaireonModule.h"
 #include "ClaireonSafeExec.h"
 #include "ClaireonServer.h"
+#include "Tools/ClaireonAssetUtils.h"
+#include "Tools/ClaireonScriptTransaction.h"
+#include "Tools/ClaireonTool_ExecutePython.h"
 #include "Tools/IClaireonTool.h"
 
 #include "AssetToolsModule.h"
+#include "Async/Async.h"
+#include "HttpServerRequest.h"
 #include "BehaviorTree/BehaviorTree.h"
 #include "BehaviorTree/BlackboardData.h"
 #include "BehaviorTree/Blackboard/BlackboardKeyType_Object.h"
@@ -37,6 +43,7 @@
 #include "Editor.h"
 #include "Engine/Blueprint.h"
 #include "GameFramework/Actor.h"
+#include "ScopedTransaction.h"
 #include "HAL/FileManager.h"
 #include "HAL/PlatformFileManager.h"
 #include "K2Node_CallFunction.h"
@@ -3769,6 +3776,145 @@ bool FClarionPreviewTest::RunTest(const FString& Parameters)
 		Args->SetStringField(TEXT("asset_path"), TEXT("/Engine/EngineMaterials/WorldGridMaterial"));
 		Args->SetStringField(Wrong, TEXT("nope"));
 		TestTrue(FString::Printf(TEXT("Refused: %s"), Wrong), Call(TEXT("asset_preview"), Args).bIsError);
+	}
+	return true;
+}
+
+IMPLEMENT_CUSTOM_SIMPLE_AUTOMATION_TEST(FClarionRequestTest, FClarionExtendedTestBase, "ClarionExtended.Safety.Requests",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FClarionRequestTest::RunTest(const FString& Parameters)
+{
+	const auto Problem = [](const TCHAR* Host, const TCHAR* Origin, const TCHAR* Type)
+	{
+		FHttpServerRequest Request;
+		for (const TPair<const TCHAR*, const TCHAR*>& Header : { MakeTuple(TEXT("host"), Host), MakeTuple(TEXT("origin"), Origin), MakeTuple(TEXT("content-type"), Type) })
+		{
+			if (*Header.Value)
+			{
+				Request.Headers.Add(Header.Key, { Header.Value });
+			}
+		}
+		return FClaireonServer::FindRequestProblem(Request);
+	};
+	const TCHAR* Json = TEXT("application/json");
+	for (const TCHAR* Host : { TEXT(""), TEXT("localhost"), TEXT("LOCALHOST:52723"), TEXT("127.0.0.1:52723"), TEXT("[::1]:52723"), TEXT("[::1]") })
+	{
+		TestEqual(FString::Printf(TEXT("Host '%s' is fine"), Host), Problem(Host, TEXT(""), Json), FString());
+	}
+	for (const TCHAR* Host : { TEXT("localhost.evil.com"), TEXT("evil.com"), TEXT("127.0.0.1.evil.com:80"), TEXT("evil-localhost"), TEXT("localhost:80@evil.com"), TEXT("localhost:"), TEXT("192.168.0.5:52723") })
+	{
+		TestTrue(FString::Printf(TEXT("Host '%s' is refused"), Host), Problem(Host, TEXT(""), Json).Contains(TEXT("Host header")));
+	}
+	TestEqual(TEXT("A page of this computer"), Problem(TEXT("localhost:1"), TEXT("http://localhost:3000"), Json), FString());
+	for (const TCHAR* Origin : { TEXT("http://localhost.evil.com"), TEXT("https://evil.com"), TEXT("null"), TEXT("file://"), TEXT("ftp://localhost"), TEXT("http://evil.com/?localhost") })
+	{
+		TestTrue(FString::Printf(TEXT("Origin '%s' is refused"), Origin), Problem(TEXT("localhost"), Origin, Json).Contains(TEXT("Origin header")));
+	}
+	TestEqual(TEXT("A charset is fine"), Problem(TEXT("localhost"), TEXT(""), TEXT("application/json; charset=utf-8")), FString());
+	for (const TCHAR* Type : { TEXT(""), TEXT("text/plain"), TEXT("application/x-www-form-urlencoded"), TEXT("text/plain;application/json") })
+	{
+		TestTrue(FString::Printf(TEXT("Content type '%s' is refused"), Type), Problem(TEXT("localhost"), TEXT(""), Type).Contains(TEXT("Content-Type")));
+	}
+	return true;
+}
+
+IMPLEMENT_CUSTOM_SIMPLE_AUTOMATION_TEST(FClarionScriptErrorTest, FClarionExtendedTestBase, "ClarionExtended.Safety.ScriptErrors",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FClarionScriptErrorTest::RunTest(const FString& Parameters)
+{
+	const auto Run = [this](const TCHAR* Code)
+	{
+		const TSharedRef<FJsonObject> Args = MakeShared<FJsonObject>();
+		Args->SetStringField(TEXT("code"), Code);
+		Args->SetBoolField(TEXT("quiet"), true);
+		return Call(TEXT("python_execute"), Args);
+	};
+	const IClaireonTool::FToolResult Failed = Run(TEXT("print('before')\nraise ValueError('broken here')"));
+	TestTrue(TEXT("A failed script is an error: ") + Failed.ErrorMessage, Failed.bIsError && Failed.ErrorMessage.Contains(TEXT("line 2")) && Failed.ErrorMessage.Contains(TEXT("ValueError: broken here")));
+	TestTrue(TEXT("What it printed is there: ") + Failed.Logs, Failed.Logs.Contains(TEXT("before")));
+	TestTrue(TEXT("Its own frames only"), !Failed.ErrorMessage.Contains(TEXT("_mcp_user_code")));
+	TestTrue(TEXT("A syntax error"), Run(TEXT("x = (")).ErrorMessage.Contains(TEXT("SyntaxError")));
+	TestTrue(TEXT("The next one is clean"), !Run(TEXT("print(1)")).bIsError);
+	TestTrue(TEXT("sys.exit() is a normal end"), !Run(TEXT("import sys\nsys.exit()")).bIsError);
+	TestTrue(TEXT("sys.exit with a reason is not"), Run(TEXT("import sys\nsys.exit('no level')")).ErrorMessage.Contains(TEXT("no level")));
+
+	const IClaireonTool::FToolResult Dropped = Run(TEXT("claireon.map_open_async(mapPath='/Engine/Maps/Entry')\nraise ValueError('later')"));
+	TestTrue(TEXT("A failed script opens no map: ") + Dropped.ErrorMessage, Dropped.bIsError && Dropped.ErrorMessage.Contains(TEXT("1 queued map or PIE action(s) dropped")) && !FClaireonBridge::HasDeferredActions());
+
+	// The stop ends every running script, so also the one that started this test with immediate=true
+	if (ClaireonTool_ExecutePython::IsPythonExecutionInProgress())
+	{
+		return true;
+	}
+	// The same way as Ctrl+., the script swallows everything it can
+	FClaireonServer* Server = FModuleManager::GetModuleChecked<FClaireonModule>(TEXT("Claireon")).GetServer();
+	const TFuture<void> Key = Async(EAsyncExecution::Thread, []()
+	{
+		FPlatformProcess::Sleep(0.3f);
+		FClaireonBridge::bStopRequested = true;
+	});
+	const double Start = FPlatformTime::Seconds();
+	const IClaireonTool::FToolResult Stopped = Run(TEXT("import time\nend = time.time() + 20\nwhile time.time() < end:\n    try:\n        claireon.tool_search(tool_name='bp_save')\n    except Exception:\n        pass"));
+	Key.Wait();
+	TestTrue(TEXT("Stopped at once: ") + Stopped.ErrorMessage, Stopped.bIsError && Stopped.ErrorMessage.Contains(TEXT("Ctrl+.")) && FPlatformTime::Seconds() - Start < 3.0);
+	TestTrue(TEXT("New calls wait for the user"), Server->IsUserStopActive() && !FClaireonBridge::bStopRequested);
+	Server->ClearUserStop();
+	return true;
+}
+
+IMPLEMENT_CUSTOM_SIMPLE_AUTOMATION_TEST(FClarionUnsavedTest, FClarionExtendedTestBase, "ClarionExtended.Safety.UnsavedWork",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FClarionUnsavedTest::RunTest(const FString& Parameters)
+{
+	ON_SCOPE_EXIT { Cleanup(); };
+	if (!MakeBlueprint() || !ApplyOk(TEXT("p = PrintString")))
+	{
+		return false;
+	}
+	const TSharedRef<FJsonObject> Args = MakeShared<FJsonObject>();
+	Args->SetStringField(TEXT("code"), TEXT("claireon.map_open_async(mapPath='/Engine/Maps/Entry')"));
+	const IClaireonTool::FToolResult Open = Call(TEXT("python_execute"), Args);
+	TestTrue(TEXT("The call that asked for the map is told why it stays: ") + Open.ErrorMessage, Open.bIsError && Open.ErrorMessage.Contains(TEXT("/Engine/Maps/Entry")) && Open.ErrorMessage.Contains(AssetPath));
+	FString FileName;
+	TestFalse(TEXT("Nothing was saved on the way"), FPackageName::DoesPackageExist(AssetPath, &FileName));
+
+	// A spawn node without a class does not compile
+	AddExpectedError(TEXT("must have a"), EAutomationExpectedErrorFlags::Contains, 0);
+	Apply(TEXT("e = event Broken\ns = SpawnActorFromClass actor_class=Actor\ne -> s"));
+	for (const UEdGraphNode* Node : EventGraph()->Nodes)
+	{
+		if (UEdGraphPin* Class = Node->FindPin(TEXT("Class")))
+		{
+			Class->DefaultObject = nullptr;
+		}
+	}
+	const TSharedRef<FJsonObject> Save = MakeShared<FJsonObject>();
+	Save->SetStringField(TEXT("asset_path"), AssetPath);
+	const IClaireonTool::FToolResult Saved = Call(TEXT("bp_save"), Save);
+	TestTrue(TEXT("A Blueprint with compile errors is not saved: ") + Saved.ErrorMessage, Saved.bIsError && Saved.ErrorMessage.Contains(TEXT("does not compile")) && !FPackageName::DoesPackageExist(AssetPath, &FileName));
+	return true;
+}
+
+IMPLEMENT_CUSTOM_SIMPLE_AUTOMATION_TEST(FClarionRollBackTest, FClarionExtendedTestBase, "ClarionExtended.Safety.RollBack",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::ProductFilter)
+bool FClarionRollBackTest::RunTest(const FString& Parameters)
+{
+	ON_SCOPE_EXIT { Cleanup(); };
+	USoundClass* Sound = MakeAsset<USoundClass>(TEXT("/Game/__MCPTests/Auto/SC_RollBack"));
+	Sound->GetPackage()->SetDirtyFlag(false);
+	{
+		FClaireonScriptTransaction Transaction({ Sound });
+		Sound->Properties.Volume = 5.0f;
+		Sound->MarkPackageDirty();
+		const FString Left = Transaction.RollBack();
+		TestTrue(TEXT("Rolled back: ") + Left, Left.Contains(TEXT("nothing was changed")) && Sound->Properties.Volume == 1.0f && !Sound->GetPackage()->IsDirty());
+	}
+	{
+		FScopedTransaction Outer(INVTEXT("Clarion Extended test"));
+		FClaireonScriptTransaction Transaction({ Sound });
+		Sound->Properties.Volume = 5.0f;
+		const FString Left = Transaction.RollBack();
+		TestTrue(TEXT("Inside another step it says that the lines stay: ") + Left, Left.Contains(TEXT("stay")) && Sound->Properties.Volume == 5.0f);
 	}
 	return true;
 }

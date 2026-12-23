@@ -124,7 +124,7 @@ IClaireonTool::FToolResult ClaireonTool_AssetResave::Execute(const TSharedPtr<FJ
 		SaveArgs.TopLevelFlags = RF_Public | RF_Standalone;
 		SaveArgs.Error = GError;
 
-		if (ClaireonSafeExec::DidLastExecutionCrash())
+		if (ClaireonSafeExec::HasCrashed())
 		{
 			FailedArray.Add(MakeShared<FJsonValueString>(AssetPath));
 			UE_LOG(LogTemp, Warning, TEXT("ClaireonTool_AssetResave: Save blocked after crash for: %s"), *PackagePathStr);

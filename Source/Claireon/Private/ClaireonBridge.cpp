@@ -33,6 +33,8 @@ THIRD_PARTY_INCLUDES_END
 #include "IPythonScriptPlugin.h"
 #include "UObject/UObjectGlobals.h"
 #include "Editor.h"
+#include "Engine/Level.h"
+#include "Engine/LevelStreaming.h"
 #include "ClaireonWorldReadiness.h"
 #include "Engine/World.h"
 #include "UObject/Package.h"
@@ -123,6 +125,7 @@ TArray<FClaireonDeferredAction> FClaireonBridge::GDeferredActions;
 TArray<FClaireonAdvisory> FClaireonBridge::GInnerToolAdvisories;
 FDelegateHandle FClaireonBridge::ToolsChangedHandle;
 std::atomic<bool> FClaireonBridge::bClaireonModuleStale{false};
+std::atomic<bool> FClaireonBridge::bStopRequested{false};
 FString FClaireonBridge::GCurrentConversationId = TEXT("default");
 TArray<FString> FClaireonBridge::GDeferredActionAborts;
 TSet<FString> FClaireonBridge::PreviousNamespaces;
@@ -455,6 +458,12 @@ PyObject* FClaireonBridge::MCPCallTool(PyObject* /*Self*/, PyObject* Args)
 	if (!GServerInstance)
 	{
 		PyErr_SetString(PyExc_RuntimeError, "MCP server instance not set");
+		return nullptr;
+	}
+
+	if (bStopRequested)
+	{
+		PyErr_SetString(PyExc_KeyboardInterrupt, "the user stopped the script with Ctrl+.");
 		return nullptr;
 	}
 
@@ -1439,11 +1448,22 @@ bool FClaireonBridge::EnsureNoLeakedWorlds(TArray<FClaireonLeakedWorld>& OutRema
 {
 	OutRemaining.Reset();
 
-	// Identify the editor world's outer package once -- streaming
-	// sublevels of the active map share that package and must NOT
-	// be flagged as leaks.
+	// The open map, its sublevels and its level instances. Each of them is a World with a package of its own
 	UWorld* EditorWorld = IsValid(GEditor) ? GEditor->GetEditorWorldContext().World() : nullptr;
-	UPackage* EditorWorldPackage = IsValid(EditorWorld) ? EditorWorld->GetOutermost() : nullptr;
+	TSet<const UPackage*> OpenPackages;
+	if (IsValid(EditorWorld))
+	{
+		OpenPackages.Add(EditorWorld->GetOutermost());
+		for (const ULevel* Level : EditorWorld->GetLevels())
+		{
+			OpenPackages.Add(Level ? Level->GetPackage() : nullptr);
+		}
+		for (const ULevelStreaming* Streaming : EditorWorld->GetStreamingLevels())
+		{
+			const ULevel* Level = Streaming ? Streaming->GetLoadedLevel() : nullptr;
+			OpenPackages.Add(Level ? Level->GetPackage() : nullptr);
+		}
+	}
 
 	// Walk every loaded World and decide skip vs. candidate-for-unload.
 	// Exclude Unreachable/Garbage objects: this runs immediately after a GC
@@ -1475,10 +1495,8 @@ bool FClaireonBridge::EnsureNoLeakedWorlds(TArray<FClaireonLeakedWorld>& OutRema
 			continue;
 		}
 
-		// Skip Worlds whose outer package IS the editor world's
-		// package (streaming sublevels of the active map).
 		UPackage* WP = W->GetOutermost();
-		if (IsValid(WP) && WP == EditorWorldPackage) { continue; }
+		if (OpenPackages.Contains(WP)) { continue; }
 
 		// Skip transient Worlds (parity with EditorServer.cpp Map_Load).
 		if (WP == GetTransientPackage() || !IsValid(WP)) { continue; }
@@ -1551,7 +1569,7 @@ bool FClaireonBridge::EnsureNoLeakedWorlds(TArray<FClaireonLeakedWorld>& OutRema
 				|| Type == EWorldType::GamePreview
 				|| Type == EWorldType::EditorPreview) { continue; }
 			UPackage* WP = W->GetOutermost();
-			if (!IsValid(WP) || WP == EditorWorldPackage || WP == GetTransientPackage()) { continue; }
+			if (!IsValid(WP) || OpenPackages.Contains(WP) || WP == GetTransientPackage()) { continue; }
 			if (!ensureMsgf(IsValid(WP),
 				TEXT("[MCP Guard] UWorld has an invalid outer package post-GC; skipping"))) { continue; }
 			StillLoadedNames.Add(WP->GetName());

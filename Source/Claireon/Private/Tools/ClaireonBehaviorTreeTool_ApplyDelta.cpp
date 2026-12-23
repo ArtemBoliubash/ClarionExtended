@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "Tools/ClaireonBehaviorTreeTool_ApplyDelta.h"
+#include "Tools/ClaireonScriptTransaction.h"
 #include "Tools/FToolSchemaBuilder.h"
 #include "Tools/ClaireonAssetUtils.h"
 #include "Tools/ClaireonBehaviorTreeHelpers.h"
@@ -71,16 +72,15 @@ IClaireonTool::FToolResult FClaireonBehaviorTreeTool_ApplyDelta::RunScript(const
 		return MakeSuccessResult(MakeShared<FJsonObject>(), TEXT("dry run ok"));
 	}
 
-	const FScopedTransaction Transaction(NSLOCTEXT("Claireon", "ApplyTreeScript", "[Claireon] Apply Script"));
-	Tree->Modify();
-	Tree->BTGraph->Modify();
+	FClaireonScriptTransaction Transaction({ Tree, Tree->BTGraph });
 	FClaireonBehaviorTreeScript Runner(Tree);
 	const bool bOk = Runner.Run(Script, Error);
 	Runner.Finish();
 	if (!bOk)
 	{
-		return MakeErrorResult(Error);
+		return MakeErrorResult(Error + Transaction.RollBack());
 	}
+	Transaction.End();
 	FString Status = Runner.Report();
 	bool bSave = false;
 	bool bSaved = false;

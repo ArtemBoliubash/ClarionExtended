@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "Tools/ClaireonTool_EditorWaitSeconds.h"
+#include "ClaireonBridge.h"
 #include "Tools/ClaireonTool_ExecutePython.h"
 #include "ClaireonLog.h"
 
@@ -63,7 +64,7 @@ IClaireonTool::FToolResult ClaireonTool_EditorWaitSeconds::Execute(const TShared
 	const double StartTime = FPlatformTime::Seconds();
 	// Sleep yields to the OS, not the engine ticker; this loop holds the game thread.
 	const double PollIntervalSec = 0.05; // 50ms
-	while (FPlatformTime::Seconds() - StartTime < Seconds)
+	while (FPlatformTime::Seconds() - StartTime < Seconds && !FClaireonBridge::bStopRequested)
 	{
 		FPlatformProcess::Sleep(static_cast<float>(FMath::Min(PollIntervalSec, Seconds - (FPlatformTime::Seconds() - StartTime))));
 	}

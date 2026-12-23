@@ -96,7 +96,7 @@ bool SaveDataTable(UDataTable* DataTable, FString& OutError)
 
 	TArray<UPackage*> PackagesToSave;
 	PackagesToSave.Add(DataTable->GetPackage());
-	if (ClaireonSafeExec::DidLastExecutionCrash())
+	if (ClaireonSafeExec::HasCrashed())
 	{
 		OutError = TEXT("Save blocked: editor state may be corrupted after a previous crash. Restart the editor.");
 		return false;

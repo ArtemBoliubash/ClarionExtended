@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "Tools/ClaireonWidgetBPTool_ApplyDelta.h"
+#include "Tools/ClaireonScriptTransaction.h"
 #include "Tools/FToolSchemaBuilder.h"
 #include "Tools/ClaireonAssetUtils.h"
 #include "ClaireonPathResolver.h"
@@ -102,13 +103,9 @@ IClaireonTool::FToolResult FClaireonWidgetBPTool_ApplyDelta::RunScript(const TSh
 	}
 
 	FClaireonWidgetScript Runner(Blueprint, Blueprint->WidgetTree);
-	bool bOk = false;
 	{
-		const FScopedTransaction Transaction(NSLOCTEXT("Claireon", "ApplyWidgetScript", "[Claireon] Apply Script"));
-		Blueprint->Modify();
-		Blueprint->WidgetTree->SetFlags(RF_Transactional);
-		Blueprint->WidgetTree->Modify();
-		bOk = Runner.Run(Script, Error);
+		FClaireonScriptTransaction Transaction({ Blueprint, Blueprint->WidgetTree });
+		const bool bOk = Runner.Run(Script, Error);
 		if (Runner.ChangedTree())
 		{
 			FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(Blueprint);
@@ -117,10 +114,10 @@ IClaireonTool::FToolResult FClaireonWidgetBPTool_ApplyDelta::RunScript(const TSh
 		{
 			FBlueprintEditorUtils::MarkBlueprintAsModified(Blueprint);
 		}
-	}
-	if (!bOk)
-	{
-		return MakeErrorResult(Error);
+		if (!bOk)
+		{
+			return MakeErrorResult(Error + Transaction.RollBack());
+		}
 	}
 
 	FString Status = Runner.Report();

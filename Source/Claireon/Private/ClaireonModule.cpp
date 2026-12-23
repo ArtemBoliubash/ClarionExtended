@@ -17,6 +17,8 @@
 #include "Widgets/Text/STextBlock.h"
 #include "Widgets/SToolTip.h"
 #include "ClaireonBridge.h"
+#include "Framework/Application/SlateApplication.h"
+#include "Framework/Application/IInputProcessor.h"
 #include "ClaireonDiagnosticsWidget.h"
 #include "ClaireonSettings.h"
 #include "ClaireonToolSearchIndex.h"
@@ -534,7 +536,7 @@ namespace ClaireonLaunch
 	 * Returns an empty string only if JSON serialization fails (should never
 	 * happen in practice).
 	 */
-	static FString TransientMcpConfig_BuildJson(const FString& ExistingMcpJsonContent, uint32 Port)
+	static FString TransientMcpConfig_BuildJson(const FString& ExistingMcpJsonContent, uint32 Port, const FString& Token)
 	{
 		const TSharedRef<FJsonObject> Servers = MakeShared<FJsonObject>();
 
@@ -576,6 +578,12 @@ namespace ClaireonLaunch
 		const TSharedRef<FJsonObject> ClaireonServer = MakeShared<FJsonObject>();
 		ClaireonServer->SetStringField(TEXT("type"), TEXT("http"));
 		ClaireonServer->SetStringField(TEXT("url"), McpUrl);
+		if (!Token.IsEmpty())
+		{
+			const TSharedRef<FJsonObject> Headers = MakeShared<FJsonObject>();
+			Headers->SetStringField(TEXT("Authorization"), TEXT("Bearer ") + Token);
+			ClaireonServer->SetObjectField(TEXT("headers"), Headers);
+		}
 		Servers->SetObjectField(TEXT("claireon"), ClaireonServer);
 
 		const TSharedRef<FJsonObject> Root = MakeShared<FJsonObject>();
@@ -603,7 +611,7 @@ namespace ClaireonLaunch
 		const FString ProjectMcpPath = FPaths::Combine(FPaths::ProjectDir(), TEXT(".mcp.json"));
 		FFileHelper::LoadFileToString(ExistingMcpJson, *ProjectMcpPath);
 
-		const FString Out = TransientMcpConfig_BuildJson(ExistingMcpJson, Port);
+		const FString Out = TransientMcpConfig_BuildJson(ExistingMcpJson, Port, UClaireonSettings::Get()->bRequireToken ? FClaireonModule::LoadToken() : FString());
 		if (Out.IsEmpty())
 		{
 			return FString();
@@ -1306,6 +1314,26 @@ TArray<TSharedPtr<IClaireonTool>> FClaireonBuiltinToolProvider::GetTools() const
 FClaireonModule::FClaireonModule() = default;
 FClaireonModule::~FClaireonModule() = default;
 
+/** Ctrl+. in any window of the editor stops the AI tools, a running script looks at the key itself */
+class FClaireonStopKey : public IInputProcessor
+{
+public:
+	virtual void Tick(const float DeltaTime, FSlateApplication& SlateApp, TSharedRef<ICursor> Cursor) override
+	{
+	}
+
+	virtual bool HandleKeyDownEvent(FSlateApplication& SlateApp, const FKeyEvent& Event) override
+	{
+		FClaireonServer* Server = FClaireonModule::Get().GetServer();
+		if (Event.GetKey() == EKeys::Period && Event.IsControlDown() && !Event.IsRepeat() && Server && Server->IsRunning())
+		{
+			Server->ActivateUserStop();
+		}
+		// The editor may have its own use of the key
+		return false;
+	}
+};
+
 void FClaireonModule::StartupModule()
 {
 	// Register before the commandlet return so fuzz fixtures can load their tags.
@@ -1393,6 +1421,12 @@ void FClaireonModule::StartupModule()
 			TEXT("[MCP Bootstrap] IPythonScriptPlugin not available at module load -- bridge will register lazily."));
 	}
 
+	if (FSlateApplication::IsInitialized())
+	{
+		StopKey = MakeShared<FClaireonStopKey>();
+		FSlateApplication::Get().RegisterInputPreProcessor(StopKey);
+	}
+
 	// Check for -StartMCPServer command-line flag
 	if (FParse::Param(FCommandLine::Get(), TEXT("StartMCPServer")))
 	{
@@ -1405,6 +1439,11 @@ void FClaireonModule::ShutdownModule()
 {
 	// Reset transaction group state (safety net for module shutdown)
 	ClaireonTransactionGroupState::ResetGroupState();
+
+	if (StopKey.IsValid() && FSlateApplication::IsInitialized())
+	{
+		FSlateApplication::Get().UnregisterInputPreProcessor(StopKey);
+	}
 
 	FClaireonImageModel::Get().Stop();
 
@@ -1460,6 +1499,18 @@ void FClaireonModule::ShutdownModule()
 	}
 }
 
+FString FClaireonModule::LoadToken()
+{
+	const FString Path = FPaths::ProjectSavedDir() / TEXT("Claireon/token.txt");
+	FString Token;
+	if (!FFileHelper::LoadFileToString(Token, *Path) || Token.TrimStartAndEnd().Len() < 32)
+	{
+		Token = FGuid::NewGuid().ToString(EGuidFormats::Digits) + FGuid::NewGuid().ToString(EGuidFormats::Digits);
+		FFileHelper::SaveStringToFile(Token, *Path);
+	}
+	return Token.TrimStartAndEnd();
+}
+
 void FClaireonModule::StartServer()
 {
 	if (!Server.IsValid())
@@ -1513,6 +1564,12 @@ void FClaireonModule::StartServer()
 		SessionToken = FGuid::NewGuid().ToString(EGuidFormats::Digits)
 			+ FGuid::NewGuid().ToString(EGuidFormats::Digits);
 		Server->SetSessionToken(SessionToken);
+	}
+
+	else
+	{
+		const UClaireonSettings* Settings = UClaireonSettings::Get();
+		Server->SetSessionToken(Settings && Settings->bRequireToken ? LoadToken() : FString());
 	}
 
 	// Bridge registration is now driven by IPythonScriptPlugin::OnPythonInitialized
@@ -1682,14 +1739,20 @@ void FClaireonModule::StartServer()
 
 	if (!ProxyClient->PingProxyHealth())
 	{
-		UE_LOG(LogClaireon, Error,
-			TEXT("[MCP] Port %u is held by an unknown process and no Claireon ")
-			TEXT("proxy is running on 43017. Free the port (stop the stale ")
-			TEXT("owner process) and relaunch the editor."),
-			static_cast<uint32>(PreferredPort));
-		FClaireonBridge::SetToolRegistry(nullptr);
-		Server.Reset();
+		// Usually a second editor of the same project. The port file stays with the first one
 		ProxyClient.Reset();
+		EffectivePublicPort = Server->StartEphemeral();
+		CurrentMcpMode = EffectivePublicPort ? EClaireonMcpMode::DirectConnect : EClaireonMcpMode::Unstarted;
+		const FString Text = EffectivePublicPort
+			? FString::Printf(TEXT("Port %u is taken, probably by a second editor of this project. AI tools of this editor listen on port %u."), PreferredPort, EffectivePublicPort)
+			: FString::Printf(TEXT("Port %u is taken and no other is free. Close the other editor and press Start in the Claireon window."), PreferredPort);
+		UE_LOG(LogClaireon, Warning, TEXT("[MCP] %s"), *Text);
+		if (FSlateApplication::IsInitialized())
+		{
+			FNotificationInfo Info(FText::FromString(Text));
+			Info.ExpireDuration = 15.0f;
+			FSlateNotificationManager::Get().AddNotification(Info);
+		}
 		return;
 	}
 
@@ -1700,8 +1763,6 @@ void FClaireonModule::StartServer()
 	{
 		UE_LOG(LogClaireon, Error,
 			TEXT("[MCP] Failed to bind ephemeral listener for proxy mode."));
-		FClaireonBridge::SetToolRegistry(nullptr);
-		Server.Reset();
 		ProxyClient.Reset();
 		return;
 	}

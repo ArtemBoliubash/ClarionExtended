@@ -60,7 +60,7 @@ Measured in the same UE 5.7 project: 2249 Blueprints, the largest EventGraph has
 | What | Claireon | Clarion Extended |
 |---|---|---|
 | Empty call (`ping`) | ~280 ms | 5-15 ms |
-| `python_execute` with no tools | ~290 ms | ~23 ms |
+| `python_execute` with no tools | ~290 ms | ~19 ms |
 | 10-node graph, reply size | 18,627 chars of JSON | 435 chars of text |
 | 40-node graph, reply size | 43,150 chars of JSON | 4,417 chars of text |
 | Anim Blueprint with 27 graphs | 27 calls, ~93,000 chars of JSON | 1 call, 15,362 chars of text |
@@ -72,18 +72,20 @@ Measured in the same UE 5.7 project: 2249 Blueprints, the largest EventGraph has
 | Searching for text that is nowhere | 3.4-27 s | 0.2 s |
 | Layout after an agent edit | a mess, manual cleanup needed | tidy, only the changed part |
 
-And next to the MCP server that ships with Unreal Engine 5.9, median time of a call over HTTP on the same PC:
+Speed of the original, of this plugin and of the MCP server that ships with Unreal Engine 5.9, median time over HTTP on the same PC:
 
-| What | Unreal 5.9 | Clarion Extended |
-|---|---|---|
-| New Blueprint: 4 variables, 3 events, ~30 nodes, compile | 198 ms, 7 calls | 96 ms, 1 call |
-| Edit of a graph | 92 ms | 34 ms |
-| Edit and compile | 131 ms, 2 calls | 93 ms, 1 call |
-| Read a graph | 17 ms | 28 ms |
-| Smallest call | 17 ms | 23 ms |
+| What | Claireon 2.2.0 | Clarion Extended | Unreal 5.9 |
+|---|---|---|---|
+| New Blueprint: 4 variables, 3 events, ~30 nodes, compile | hangs, 220 ms with the workaround | 78 ms, 1 call | 198 ms, 7 calls |
+| Edit of a graph | 67 ms | 25 ms | 92 ms |
+| Edit and compile | hangs, 167 ms with the workaround | 70 ms, 1 call | 131 ms, 2 calls |
+| Read a graph | 76 ms | 20 ms | 17 ms |
+| Smallest call | 64 ms | 19 ms | 17 ms |
 
-- 5.9 ran in an empty project with background throttling off, the plugin in a large game project. With the default editor settings every 5.9 call waits for a throttled frame, about 330 ms.
-- The edits are not the same: in 5.9 a number of an existing node changes, here an event with 7 nodes and a variable is added and laid out.
+- **Hangs:** with the default engine settings Claireon 2.2.0 froze the editor on a compile from Python in both runs. The numbers after it are with `gc.AllowParallelGC 0`, which avoids that deadlock.
+- Claireon 2.2.0 and this plugin ran in the same large game project, 5.9 in an empty one. The original does not lay out what it adds, this plugin does.
+- Background throttling did not slow these runs. With the default editor settings every call of the original and of 5.9 waits for a throttled frame while the editor is in the background, about 280-330 ms. This plugin turns the throttling off while a client is active.
+- The edits are not the same: in 5.9 a number of an existing node changes, in the other two an event with 7 nodes and a variable is added.
 - Not counted: the first edit after the editor starts takes up to 2 s, the first edit of a large graph up to 0.5 s, its nodes are measured then.
 
 ## Installation
@@ -153,6 +155,17 @@ Internal names are kept from Claireon: module `Claireon`, Python module `claireo
 - **An asset deleted and made again** under the same path is edited, before the old session answered "no longer valid".
 - **A Blueprint class** is found by the path of its asset, `/Game/AI/BP_Enemy`.
 - **No crash without rendering (`-nullrhi`):** under automation the plugin does not open asset editor windows.
+
+### Safety
+- **A web page cannot talk to the server.** Host and Origin are compared exactly, `localhost.example.com` no longer passes, only `application/json` is accepted, and the connection has to come from this PC. With "Require Token" in the settings a client also needs the token from `Saved/Claireon/token.txt`.
+- **After a caught crash the tools are off until the editor is restarted**, and they save nothing. The editor shows a notification.
+- **A script that fails is an error** with its traceback, not "Execution completed". The map or Play In Editor it asked for is not started.
+- **Unsaved work stops a map change** instead of being saved without a question. Play In Editor starts without a save. The old way is a setting.
+- **`map_open` leaves the sublevels of the open map alone**, and a refusal comes back to the call that asked for the map.
+- **A text script that fails is rolled back** for every asset kind. When something cannot be undone, the reply says so.
+- **Broken assets are not saved:** Blueprints, Widget Blueprints, State Trees and materials with compile errors.
+- **Ctrl+. stops a running script** from any editor window, even one that catches every exception.
+- **A second editor of the same project** gets a free port and says which one. Before it reported the taken port as its own and took over the port file.
 
 ### Removed from Claireon
 

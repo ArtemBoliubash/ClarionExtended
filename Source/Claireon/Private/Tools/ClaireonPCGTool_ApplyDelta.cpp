@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "Tools/ClaireonPCGTool_ApplyDelta.h"
+#include "Tools/ClaireonScriptTransaction.h"
 #include "Tools/ClaireonAssetUtils.h"
 #include "Tools/ClaireonPCGGraphHelpers.h"
 #include "Tools/ClaireonPCGScript.h"
@@ -77,15 +78,13 @@ IClaireonTool::FToolResult FClaireonPCGTool_ApplyDelta::RunScript(const TSharedP
 
 	FClaireonPCGScript Runner(Graph);
 	{
-		const FScopedTransaction Transaction(NSLOCTEXT("Claireon", "ApplyPCGScript", "[Claireon] Apply Script"));
-		Graph->SetFlags(RF_Transactional);
-		Graph->Modify();
+		FClaireonScriptTransaction Transaction({ Graph });
 		const bool bOk = Runner.Run(Script, Error);
 		Runner.PlaceNew();
 		ClaireonPCGGraphHelpers::NotifyGraphChanged(Graph, ClaireonPCGGraphHelpers::EPCGGraphEditOp::Batch);
 		if (!bOk)
 		{
-			return MakeErrorResult(Error);
+			return MakeErrorResult(Error + Transaction.RollBack());
 		}
 	}
 	Graph->MarkPackageDirty();

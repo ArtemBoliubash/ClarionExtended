@@ -238,28 +238,11 @@ FToolResult ClaireonAnimGraphTool_Save::Execute(const TSharedPtr<FJsonObject>& A
 	// Compile first
 	FKismetEditorUtilities::CompileBlueprint(AnimBP, EBlueprintCompileOptions::SkipGarbageCollection);
 
-	// Save — use direct UPackage::SavePackage for AnimBPs (ClaireonAssetUtils::SaveAsset
-	// uses the CDO lookup path which fails for newly created AnimBPs)
-	UPackage* Package = AnimBP->GetOutermost();
-	// The shared resolver already handles both cases -- existing file, or a new package whose
-	// filename has to be synthesized -- and picks the extension from the package rather than
-	// assuming the asset one.
-	FString PackageFileName;
-	FString ResolveError;
-	if (!ClaireonAssetUtils::ResolvePackageSaveFilename(Package, PackageFileName, ResolveError))
+	AnimBP->GetOutermost()->SetIsExternallyReferenceable(true);
+	FString SaveError;
+	if (!ClaireonAssetUtils::SaveAsset(AnimBP, SaveError))
 	{
-		return MakeErrorResult(ResolveError);
-	}
-
-	Package->SetIsExternallyReferenceable(true);
-	Package->MarkPackageDirty();
-
-	FSavePackageArgs SaveArgs;
-	SaveArgs.TopLevelFlags = RF_Public | RF_Standalone;
-	bool bSaveOk = UPackage::SavePackage(Package, AnimBP, *PackageFileName, SaveArgs);
-	if (!bSaveOk)
-	{
-		return MakeErrorResult(FString::Printf(TEXT("Save failed for package: %s"), *Package->GetName()));
+		return MakeErrorResult(TEXT("NOT saved: ") + SaveError);
 	}
 
 	// No explicit refresh — compile already notifies the editor via standard mechanisms

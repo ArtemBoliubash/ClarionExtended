@@ -3,15 +3,32 @@
 
 #include "ClaireonLogCapture.h"
 
+static FCriticalSection LiveCS;
+static TArray<FClaireonLogCapture*> Live;
+
 FClaireonLogCapture::FClaireonLogCapture(ELogVerbosity::Type InMinVerbosity)
 	: MinVerbosity(InMinVerbosity)
 {
+	FScopeLock Lock(&LiveCS);
+	Live.Add(this);
 	GLog->AddOutputDevice(this);
 }
 
 FClaireonLogCapture::~FClaireonLogCapture()
 {
+	FScopeLock Lock(&LiveCS);
+	Live.RemoveSingleSwap(this);
 	GLog->RemoveOutputDevice(this);
+}
+
+void FClaireonLogCapture::DetachAll()
+{
+	FScopeLock Lock(&LiveCS);
+	for (FClaireonLogCapture* Capture : Live)
+	{
+		GLog->RemoveOutputDevice(Capture);
+	}
+	Live.Reset();
 }
 
 void FClaireonLogCapture::Serialize(const TCHAR* V, ELogVerbosity::Type Verbosity, const FName& Category)

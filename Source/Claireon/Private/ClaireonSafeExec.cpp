@@ -3,13 +3,25 @@
 
 #include "ClaireonSafeExec.h"
 #include "ClaireonLog.h"
+#include "ClaireonLogCapture.h"
 
 #include "BlueprintEditorLibrary.h"
 #include "BlueprintEditorSettings.h"
 #include "Dom/JsonObject.h"
 #include "Engine/Blueprint.h"
+#include "Framework/Application/SlateApplication.h"
+#include "Framework/Notifications/NotificationManager.h"
+#include "Widgets/Notifications/SNotificationList.h"
 
-static bool bLastExecutionCrashed = false;
+#include <atomic>
+
+THIRD_PARTY_INCLUDES_START
+#include "Python.h"
+THIRD_PARTY_INCLUDES_END
+
+// Set by the first caught crash, only a restart of the editor clears it. The watchdog thread reads the flag
+static std::atomic<bool> bCrashed{false};
+static FString CrashText;
 
 // ---------------------------------------------------------------------------
 // Declared-vs-supplied argument validation (P1-2 / T1).
@@ -235,6 +247,7 @@ __declspec(noinline) static uint32 GuardedCallSEH(
 	TCHAR* OutExceptionMsg,
 	int32 ExceptionMsgLen)
 {
+	const int bHadGil = PyGILState_Check();
 	__try
 	{
 		Fn(FnContext);
@@ -243,6 +256,11 @@ __declspec(noinline) static uint32 GuardedCallSEH(
 	__except (EXCEPTION_EXECUTE_HANDLER)
 	{
 		uint32 Code = GetExceptionCode();
+		// No destructor has run: a Python lock kept by the dead call would hang the next garbage collection
+		if (!bHadGil && PyGILState_Check())
+		{
+			PyEval_SaveThread();
+		}
 		FCString::Strncpy(OutExceptionMsg, GErrorHist, ExceptionMsgLen);
 		return Code;
 	}
@@ -254,6 +272,12 @@ FClaireonSafeExecResult ClaireonSafeExec::ExecuteTool(
 	const TSharedPtr<FJsonObject>& Arguments)
 {
 	FClaireonSafeExecResult Result;
+	// Memory may be broken after a crash, so nothing runs and nothing is saved until a restart
+	if (HasCrashed())
+	{
+		Result.ToolResult = IClaireonTool::MakeErrorResult(TEXT("[crashed] a tool crashed in this editor session and memory may be damaged, so tools are off until the editor is restarted. The crash: ") + CrashText);
+		return Result;
+	}
 	// With "Save on Compile" in the editor settings every compile would save the asset, a tool saves only when asked
 	const TGuardValue<TEnumAsByte<ESaveOnCompile>> NoSave(GetMutableDefault<UBlueprintEditorSettings>()->SaveOnCompile, SoC_Never);
 	TCHAR ExceptionMsg[2048] = {};
@@ -292,14 +316,7 @@ FClaireonSafeExecResult ClaireonSafeExec::ExecuteTool(
 		Result.ToolResult.Data.Reset();
 		Result.ToolResult.Warnings.Empty();
 
-		bLastExecutionCrashed = true;
-
-		UE_LOG(LogClaireon, Error, TEXT("ClaireonSafeExec: Caught SEH exception 0x%08X: %s"),
-			ExceptionCode, ExceptionMsg);
-	}
-	else
-	{
-		bLastExecutionCrashed = false;
+		SetCrashed(FString::Printf(TEXT("SEH exception 0x%08X: %s"), ExceptionCode, ExceptionMsg));
 	}
 
 	return Result;
@@ -319,15 +336,8 @@ FClaireonSafeActionResult ClaireonSafeExec::ExecuteAction(TFunctionRef<void()> A
 		Result.bCaughtFatalException = true;
 		Result.ExceptionDescription = FString::Printf(
 			TEXT("SEH exception 0x%08X: %s"), ExceptionCode, ExceptionMsg);
-		bLastExecutionCrashed = true;
-
-		UE_LOG(LogClaireon, Error, TEXT("ClaireonSafeExec: Caught SEH exception 0x%08X: %s"),
-			ExceptionCode, ExceptionMsg);
+		SetCrashed(FString::Printf(TEXT("SEH exception 0x%08X: %s"), ExceptionCode, ExceptionMsg));
 	}
-	// Note: ExecuteAction does NOT clear bLastExecutionCrashed on success.
-	// Only ExecuteTool clears the flag (deliberate -- a successful deferred action
-	// does not indicate the editor has recovered from a tool execution crash).
-
 	return Result;
 }
 
@@ -358,9 +368,7 @@ FClaireonGeneratedClassLookupResult ClaireonSafeExec::ExecuteGeneratedClassLooku
 			TEXT("SEH exception 0x%08X during BlueprintEditorLibrary::GeneratedClass: %s"),
 			ExceptionCode, ExceptionMsg);
 		Result.OutClass = nullptr;
-		bLastExecutionCrashed = true;
-
-		UE_LOG(LogClaireon, Error, TEXT("ClaireonSafeExec: %s"), *Result.ExceptionDescription);
+		SetCrashed(Result.ExceptionDescription);
 	}
 	else
 	{
@@ -377,6 +385,12 @@ FClaireonSafeExecResult ClaireonSafeExec::ExecuteTool(
 	const TSharedPtr<FJsonObject>& Arguments)
 {
 	FClaireonSafeExecResult Result;
+	// Memory may be broken after a crash, so nothing runs and nothing is saved until a restart
+	if (HasCrashed())
+	{
+		Result.ToolResult = IClaireonTool::MakeErrorResult(TEXT("[crashed] a tool crashed in this editor session and memory may be damaged, so tools are off until the editor is restarted. The crash: ") + CrashText);
+		return Result;
+	}
 	// With "Save on Compile" in the editor settings every compile would save the asset, a tool saves only when asked
 	const TGuardValue<TEnumAsByte<ESaveOnCompile>> NoSave(GetMutableDefault<UBlueprintEditorSettings>()->SaveOnCompile, SoC_Never);
 
@@ -393,7 +407,6 @@ FClaireonSafeExecResult ClaireonSafeExec::ExecuteTool(
 	try
 	{
 		Result.ToolResult = Tool->Execute(Arguments);
-		bLastExecutionCrashed = false;
 	}
 	catch (...)
 	{
@@ -401,9 +414,7 @@ FClaireonSafeExecResult ClaireonSafeExec::ExecuteTool(
 		Result.ExceptionDescription = TEXT("Caught unknown C++ exception during tool execution.");
 		Result.ToolResult.bIsError = true;
 		Result.ToolResult.ErrorMessage = Result.ExceptionDescription;
-		bLastExecutionCrashed = true;
-
-		UE_LOG(LogClaireon, Error, TEXT("ClaireonSafeExec: %s"), *Result.ExceptionDescription);
+		SetCrashed(Result.ExceptionDescription);
 	}
 	return Result;
 }
@@ -420,11 +431,8 @@ FClaireonSafeActionResult ClaireonSafeExec::ExecuteAction(TFunctionRef<void()> A
 		Result.bSuccess = false;
 		Result.bCaughtFatalException = true;
 		Result.ExceptionDescription = TEXT("Caught unknown C++ exception during action execution.");
-		bLastExecutionCrashed = true;
-
-		UE_LOG(LogClaireon, Error, TEXT("ClaireonSafeExec: %s"), *Result.ExceptionDescription);
+		SetCrashed(Result.ExceptionDescription);
 	}
-	// Note: ExecuteAction does NOT clear bLastExecutionCrashed on success.
 	return Result;
 }
 
@@ -440,26 +448,34 @@ FClaireonGeneratedClassLookupResult ClaireonSafeExec::ExecuteGeneratedClassLooku
 		Result.bCaughtFatalException = true;
 		Result.ExceptionDescription = TEXT("Caught unknown C++ exception in BlueprintEditorLibrary::GeneratedClass.");
 		Result.OutClass = nullptr;
-		bLastExecutionCrashed = true;
-
-		UE_LOG(LogClaireon, Error, TEXT("ClaireonSafeExec: %s"), *Result.ExceptionDescription);
+		SetCrashed(Result.ExceptionDescription);
 	}
 	return Result;
 }
 
 #endif // PLATFORM_WINDOWS
 
-bool ClaireonSafeExec::DidLastExecutionCrash()
+bool ClaireonSafeExec::HasCrashed()
 {
-	return bLastExecutionCrashed;
+	return bCrashed;
 }
 
-void ClaireonSafeExec::SetCrashFlag()
+void ClaireonSafeExec::SetCrashed(const FString& Text)
 {
-	bLastExecutionCrashed = true;
-}
-
-void ClaireonSafeExec::ClearCrashFlag()
-{
-	bLastExecutionCrashed = false;
+	// Before the first line in the log
+	FClaireonLogCapture::DetachAll();
+	UE_LOG(LogClaireon, Error, TEXT("ClaireonSafeExec: %s, tools are off until a restart"), *Text.TrimStartAndEnd());
+	CrashText = Text.TrimStartAndEnd();
+	bCrashed = true;
+	if (IsInGameThread() && FSlateApplication::IsInitialized())
+	{
+		FNotificationInfo Info(INVTEXT("An AI tool crashed inside the editor. Its memory may be damaged: check your unsaved work and restart the editor. AI tools are off until then."));
+		Info.bFireAndForget = false;
+		Info.ExpireDuration = 0.0f;
+		const TSharedPtr<SNotificationItem> Item = FSlateNotificationManager::Get().AddNotification(Info);
+		if (Item.IsValid())
+		{
+			Item->SetCompletionState(SNotificationItem::CS_Fail);
+		}
+	}
 }

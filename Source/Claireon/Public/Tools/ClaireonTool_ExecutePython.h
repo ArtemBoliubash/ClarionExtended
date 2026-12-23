@@ -60,6 +60,9 @@ private:
 	/** Maximum allowed script size in bytes */
 	static constexpr int32 MaxScriptSizeBytes = 64 * 1024;
 
+	/** True while Ctrl+. is held in a window of this editor, works from any thread */
+	static bool IsStopKeyDown();
+
 	/** Generate the Python prefix code (tools namespace wrapper) */
 	static FString GetPythonPrefix();
 

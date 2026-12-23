@@ -5,10 +5,8 @@
 #include "Tools/FToolSchemaBuilder.h"
 #include "Dom/JsonObject.h"
 #include "WidgetBlueprint.h"
-#include "ClaireonSafeExec.h"
-#include "UObject/Package.h"
-#include "Misc/PackageName.h"
-#include "UObject/SavePackage.h"
+#include "Kismet2/KismetEditorUtilities.h"
+#include "Tools/ClaireonAssetUtils.h"
 #include "Serialization/JsonWriter.h"
 #include "Serialization/JsonSerializer.h"
 
@@ -44,21 +42,11 @@ FToolResult ClaireonWidgetBPTool_Save::Execute(const TSharedPtr<FJsonObject>& Ar
 		return MakeErrorResult(TEXT("Widget Blueprint is no longer valid"));
 	}
 
-	UPackage* Package = WBP->GetOutermost();
-	FString PackageFilename = FPackageName::LongPackageNameToFilename(
-		Package->GetName(),
-		FPackageName::GetAssetPackageExtension());
-
-	if (ClaireonSafeExec::DidLastExecutionCrash())
+	FKismetEditorUtilities::CompileBlueprint(WBP, EBlueprintCompileOptions::SkipSave);
+	FString SaveError;
+	if (!ClaireonAssetUtils::SaveAsset(WBP, SaveError))
 	{
-		return MakeErrorResult(TEXT("Save blocked: editor state may be corrupted after a previous crash. Restart the editor."));
-	}
-	FSavePackageArgs SaveArgs;
-	const bool bSaved = UPackage::SavePackage(Package, WBP, *PackageFilename, SaveArgs);
-
-	if (!bSaved)
-	{
-		return MakeErrorResult(FString::Printf(TEXT("Failed to save package: %s"), *PackageFilename));
+		return MakeErrorResult(TEXT("NOT saved: ") + SaveError);
 	}
 
 	Data->bModified = false;

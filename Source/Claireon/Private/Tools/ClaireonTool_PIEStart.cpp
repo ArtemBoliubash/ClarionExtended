@@ -171,7 +171,11 @@ IClaireonTool::FToolResult ClaireonTool_PIEStart::Execute(const TSharedPtr<FJson
 	// Reuses EnsureNoUnsavedWork rather than re-enumerating: it already builds
 	// exactly this list with bIsMapPackage flags.
 	TArray<FClaireonUnsavedPackage> DirtyPackages;
-	FClaireonBridge::EnsureNoUnsavedWork(DirtyPackages);
+	const UClaireonSettings* Settings = UClaireonSettings::Get();
+	if (Settings->bEnableAutoSave && Settings->bAutoSaveBeforeDeferredActions)
+	{
+		FClaireonBridge::EnsureNoUnsavedWork(DirtyPackages);
+	}
 	if (DirtyPackages.Num() > 0)
 	{
 		TArray<TSharedPtr<FJsonValue>> PendingArray;
@@ -262,12 +266,21 @@ void ClaireonTool_PIEStart::ExecuteDeferredPIEStart(const FString& Payload)
 		// barrier and this site.
 		FClaireonBridge::RunWorldTransitionBarrier();
 
-		TArray<FClaireonLeakedWorld> Remaining;
-		if (!FClaireonBridge::EnsureNoLeakedWorlds(Remaining))
+		// Another map would replace the open one, so unsaved work stops it too
+		FString Refusal;
+		TArray<FClaireonLeakedWorld> Leaks;
+		if (!MapPath.IsEmpty())
 		{
-			const FString Msg = FClaireonBridge::FormatLeakedWorldError(Remaining);
-			UE_LOG(LogClaireon, Error, TEXT("%s"), *Msg);
-			FClaireonBridge::ReportDeferredActionAbort(Msg);
+			FClaireonBridge::ShouldAbortDeferredLoadMap(Refusal);
+		}
+		else if (!FClaireonBridge::EnsureNoLeakedWorlds(Leaks))
+		{
+			Refusal = FClaireonBridge::FormatLeakedWorldError(Leaks);
+		}
+		if (!Refusal.IsEmpty())
+		{
+			UE_LOG(LogClaireon, Error, TEXT("%s"), *Refusal);
+			FClaireonBridge::ReportDeferredActionAbort(TEXT("PIE was not started. ") + Refusal);
 			return; // do NOT load map and do NOT start PIE
 		}
 	}
@@ -275,7 +288,11 @@ void ClaireonTool_PIEStart::ExecuteDeferredPIEStart(const FString& Payload)
 	// Optional: load a map first.
 	if (!MapPath.IsEmpty())
 	{
-		FEditorFileUtils::LoadMap(MapPath);
+		if (!FEditorFileUtils::LoadMap(MapPath))
+		{
+			FClaireonBridge::ReportDeferredActionAbort(FString::Printf(TEXT("PIE was not started, the engine could not load %s, see the log"), *MapPath));
+			return;
+		}
 	}
 
 	// Drain async asset compilation before PIE. Must run AFTER any map load, since loading is

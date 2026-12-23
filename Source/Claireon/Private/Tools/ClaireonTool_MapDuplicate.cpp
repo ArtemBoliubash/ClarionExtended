@@ -161,6 +161,15 @@ void ClaireonTool_MapDuplicate::ExecuteDeferredDuplicateAndOpenMap(const FString
 	FString Source = PayloadObj->GetStringField(TEXT("source"));
 	FString Dest = PayloadObj->GetStringField(TEXT("destination"));
 
+	// Checked before the reply goes out, so the call that asked for the map hears of a refusal
+	FString Refusal;
+	FClaireonBridge::RunWorldTransitionBarrier();
+	if (FClaireonBridge::ShouldAbortDeferredLoadMap(Refusal))
+	{
+		FClaireonBridge::ReportDeferredActionAbort(FString::Printf(TEXT("%s was not duplicated. %s"), *Source, *Refusal));
+		return;
+	}
+
 	// Two-phase deferred execution:
 	// Phase 1: Duplicate the asset, save it to disk, and fully unload it from memory.
 	//          DuplicateAsset loads the result into memory — if we don't unload it,
@@ -195,6 +204,7 @@ void ClaireonTool_MapDuplicate::ExecuteDeferredDuplicateAndOpenMap(const FString
 		if (!IsValid(DuplicatedAsset))
 		{
 			UE_LOG(LogClaireon, Error, TEXT("[MCP MapDuplicate] Failed to duplicate %s to %s"), *Source, *Dest);
+			FClaireonBridge::ReportDeferredActionAbort(FString::Printf(TEXT("%s could not be duplicated to %s, see the log"), *Source, *Dest));
 			return false;
 		}
 
@@ -205,7 +215,7 @@ void ClaireonTool_MapDuplicate::ExecuteDeferredDuplicateAndOpenMap(const FString
 			FString PackageFilename;
 			if (FPackageName::TryConvertLongPackageNameToFilename(Package->GetName(), PackageFilename, FPackageName::GetMapPackageExtension()))
 			{
-				if (!ClaireonSafeExec::DidLastExecutionCrash())
+				if (!ClaireonSafeExec::HasCrashed())
 				{
 					UPackage::SavePackage(Package, DuplicatedAsset, *PackageFilename,
 						FSavePackageArgs());
@@ -237,12 +247,11 @@ void ClaireonTool_MapDuplicate::ExecuteDeferredDuplicateAndOpenMap(const FString
 			// Belt-and-suspenders: Phase 1 already unloaded the duplicated
 			// package, but if any World is still loaded here we must abort
 			// rather than crash in EditorDestroyWorld(). [RESOLVED] D1.
-			TArray<FClaireonLeakedWorld> Remaining;
-			if (!FClaireonBridge::EnsureNoLeakedWorlds(Remaining))
+			FString LateRefusal;
+			if (FClaireonBridge::ShouldAbortDeferredLoadMap(LateRefusal))
 			{
-				const FString Msg = FClaireonBridge::FormatLeakedWorldError(Remaining);
-				UE_LOG(LogClaireon, Error, TEXT("%s"), *Msg);
-				FClaireonBridge::ReportDeferredActionAbort(Msg);
+				UE_LOG(LogClaireon, Error, TEXT("%s"), *LateRefusal);
+				FClaireonBridge::ReportDeferredActionAbort(FString::Printf(TEXT("The copy %s was made but not opened. %s"), *MapPath, *LateRefusal));
 				return false; // do NOT call LoadMap
 			}
 

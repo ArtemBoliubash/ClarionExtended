@@ -76,7 +76,7 @@ namespace ClaireonSafeExec
 	// reflection path directly.
 	FClaireonGeneratedClassLookupResult ExecuteGeneratedClassLookup(UBlueprint* Blueprint);
 
-	bool DidLastExecutionCrash();
-	void SetCrashFlag();
-	void ClearCrashFlag();
+	/** True from the first caught crash until the editor is restarted */
+	CLAIREON_API bool HasCrashed();
+	void SetCrashed(const FString& Text);
 } // namespace ClaireonSafeExec

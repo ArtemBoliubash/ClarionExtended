@@ -156,48 +156,15 @@ bool ClaireonBlueprintGraphEditToolBase::CompileAndSaveSession(
 	Package->SetIsExternallyReferenceable(true);
 	Package->MarkPackageDirty();
 
-	const FString PackageFileName = FPackageName::LongPackageNameToFilename(
-		Package->GetName(), FPackageName::GetAssetPackageExtension());
-
-	UE_LOG(LogClaireon, Log, TEXT("%s Attempting to save to %s"),
-		*BPEditBase_SaveLogPrefix(Blueprint, TEXT("save")), *PackageFileName);
-
-	if (!ClaireonAssetUtils::MakeWritable(PackageFileName, OutSavedPathOrError))
+	FString Error;
+	if (!ClaireonAssetUtils::SaveAsset(Blueprint, Error))
 	{
+		UE_LOG(LogClaireon, Warning, TEXT("%s NOT saved: %s"), *BPEditBase_SaveLogPrefix(Blueprint, TEXT("save")), *Error);
+		OutSavedPathOrError = TEXT("NOT saved: ") + Error;
 		return false;
 	}
-	if (ClaireonSafeExec::DidLastExecutionCrash())
-	{
-		OutSavedPathOrError = TEXT("Save blocked: editor state may be corrupted after a previous crash. Restart the editor.");
-		return false;
-	}
-
-	FSavePackageArgs SaveArgs;
-	SaveArgs.TopLevelFlags = RF_Public | RF_Standalone;
-	SaveArgs.SaveFlags = SAVE_None;
-
-	if (UPackage::SavePackage(Package, Blueprint, *PackageFileName, SaveArgs))
-	{
-		UE_LOG(LogClaireon, Log, TEXT("%s Successfully saved Blueprint to %s"),
-			*BPEditBase_SaveLogPrefix(Blueprint, TEXT("save")), *PackageFileName);
-		OutSavedPathOrError = PackageFileName;
-		return true;
-	}
-
-	UE_LOG(LogClaireon, Error, TEXT("%s Failed to save Blueprint to %s"),
-		*BPEditBase_SaveLogPrefix(Blueprint, TEXT("save")), *PackageFileName);
-
-	// A sharing violation can indicate another editor still holds the asset; report the file and recovery procedure.
-	const FString PathHint = FString::Printf(
-		TEXT(" If this is a 'sharing violation' or 'file in use' error, a previously-"
-			 "crashed UnrealEditor process may still be holding %s. Run "
-			 "`Get-Process UnrealEditor` (Windows) or `ps aux | grep UnrealEditor` "
-			 "(Linux) and stop any stale processes, then retry. As a stronger fix, "
-			 "call claireon.proxy with command='launch_editor' to rebuild+relaunch."),
-		*PackageFileName);
-	OutSavedPathOrError = FString::Printf(
-		TEXT("Failed to save Blueprint to %s.%s"), *PackageFileName, *PathHint);
-	return false;
+	OutSavedPathOrError = Package->GetName();
+	return true;
 }
 
 FToolResult ClaireonBlueprintGraphEditToolBase::BuildStateResponse(const FString& SessionId, FBlueprintEditToolData* Data)

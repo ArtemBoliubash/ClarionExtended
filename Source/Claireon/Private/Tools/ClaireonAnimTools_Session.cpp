@@ -140,7 +140,7 @@ IClaireonTool::FToolResult ClaireonAnimTool_Close::Execute(const TSharedPtr<FJso
 				*SessionId));
 		}
 
-		if (ClaireonSafeExec::DidLastExecutionCrash())
+		if (ClaireonSafeExec::HasCrashed())
 		{
 			return MakeErrorResult(FString::Printf(
 				TEXT("save_first failed: save of %s was skipped because a previous tool execution crashed (ClaireonSafeExec crash flag is set) and editor state may be corrupted. The asset was NOT saved and session %s is still open. Verify editor state (restart if needed) and retry, or close with save_first=false to discard in-session edits."),

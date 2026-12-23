@@ -68,6 +68,9 @@ public:
 	/** Current ingress mode for diagnostics-tab display. */
 	EClaireonMcpMode GetMcpMode() const { return CurrentMcpMode; }
 
+	/** Token of Require Token, made on first use and kept in Saved/Claireon/token.txt */
+	static FString LoadToken();
+
 	/** SHA-derived public ingress port set at StartServer time. Zero until StartServer succeeds. */
 	uint16 GetEffectivePublicPort() const { return EffectivePublicPort; }
 
@@ -142,6 +145,9 @@ private:
 	 *  editor's local BoundPort is an ephemeral port the proxy forwards to.
 	 *  Zero until StartServer succeeds. */
 	uint16 EffectivePublicPort = 0;
+
+	/** Listens for Ctrl+. in the whole editor */
+	TSharedPtr<class IInputProcessor> StopKey;
 
 	/** Handle for IPythonScriptPlugin::OnPythonInitialized subscription.
 	 *  Bound in StartupModule when Python is not yet initialised; released in ShutdownModule. */

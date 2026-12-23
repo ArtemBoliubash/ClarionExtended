@@ -137,7 +137,7 @@ FToolResult ClaireonStateTreeTool_Create::Execute(const TSharedPtr<FJsonObject>&
 	// success. Mirror ClaireonDataAssetTool_Create, whose
 	// DataAssetCreate.FreshPathCreatesAndSavesToDisk is green: register with the asset
 	// registry, mark dirty, then save through ClaireonAssetUtils::SaveAsset and REPORT
-	// failure. SaveAsset checks ClaireonSafeExec::DidLastExecutionCrash() internally
+	// failure. SaveAsset checks ClaireonSafeExec::HasCrashed() internally
 	// and calls UPackage::Save directly, so the explicit crash guard here is redundant.
 	FAssetRegistryModule::AssetCreated(NewStateTree);
 	NewStateTree->GetOutermost()->MarkPackageDirty();

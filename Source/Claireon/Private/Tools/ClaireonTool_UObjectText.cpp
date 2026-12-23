@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "Tools/ClaireonTool_UObjectText.h"
+#include "Tools/ClaireonScriptTransaction.h"
 #include "Tools/ClaireonAssetUtils.h"
 #include "Tools/ClaireonCameraText.h"
 #include "Tools/ClaireonChooserText.h"
@@ -335,13 +336,14 @@ IClaireonTool::FToolResult ClaireonTool_UObjectApplyScript::Execute(const TShare
 
 	{
 		// Proxy tables build their runtime data when it ends, before the save
-		const FScopedTransaction Transaction(NSLOCTEXT("Claireon", "ApplyScript", "[Claireon] Apply Script"));
+		TArray<UObject*> Assets;
+		Copies.GetKeys(Assets);
+		FClaireonScriptTransaction Transaction(Assets);
 		for (const FPart& Part : Parts)
 		{
-			Part.Asset->Modify();
 			if (!RunLines(Part.Asset, Part, false, Error))
 			{
-				return MakeErrorResult(ClaireonTool_ApplyBlueprintDelta::WithCode(Error));
+				return MakeErrorResult(ClaireonTool_ApplyBlueprintDelta::WithCode(Error + Transaction.RollBack()));
 			}
 			Part.Asset->MarkPackageDirty();
 		}

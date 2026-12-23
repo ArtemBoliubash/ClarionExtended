@@ -38,6 +38,9 @@
 THIRD_PARTY_INCLUDES_START
 #include "Python.h"
 THIRD_PARTY_INCLUDES_END
+#if PLATFORM_WINDOWS
+#include "Windows/WindowsHWrapper.h"
+#endif
 
 TAtomic<int32> ClaireonTool_ExecutePython::TempFileCounter(0);
 
@@ -70,7 +73,7 @@ bool ClaireonTool_ExecutePython::IsPythonExecutionInProgress()
 //     reading it from any thread is safe.
 //   - The callback runs on the game thread with the GIL held (CPython
 //     guarantees this) so calling PyErr_SetString there is safe.
-//   - SPythonExecNonce is a static atomic bumped once per Execute() call.
+//   - SPythonExecNonce holds the number of the running Execute() call, 0 without one.
 //     The callback receives a heap-allocated copy of the nonce at fire time;
 //     it frees the allocation and is a no-op if the nonce no longer matches
 //     the current execution (stale pending-call from a previous timeout).
@@ -95,10 +98,28 @@ static int ClaireonPy_WatchdogRaiseTimeout(void* Arg)
 		return 0;
 	}
 
+	if (FClaireonBridge::bStopRequested)
+	{
+		// No "except Exception" of the script takes this one
+		PyErr_SetString(PyExc_KeyboardInterrupt, "the user stopped the script with Ctrl+.");
+		return -1;
+	}
 	PyErr_SetString(PyExc_TimeoutError,
 		"claireon python_execute timed out -- increase PythonExecutionTimeoutSeconds "
 		"in Editor Preferences > Plugins > Claireon, or break the script into smaller steps");
 	return -1; // -1 tells CPython to raise the current exception
+}
+
+bool ClaireonTool_ExecutePython::IsStopKeyDown()
+{
+#if PLATFORM_WINDOWS
+	// The editor gets no key events while a script runs, so the keyboard is asked directly
+	DWORD Process = 0;
+	::GetWindowThreadProcessId(::GetForegroundWindow(), &Process);
+	return Process == ::GetCurrentProcessId() && (::GetAsyncKeyState(VK_CONTROL) & 0x8000) && (::GetAsyncKeyState(VK_OEM_PERIOD) & 0x8000);
+#else
+	return false;
+#endif
 }
 
 // Forward declaration of internal helper used by the public BuildHintFromLogs
@@ -530,6 +551,9 @@ IClaireonTool::FToolResult ClaireonTool_ExecutePython::Execute(const TSharedPtr<
 	// Preserve outer invocation counters and advisory state across nested Python execution.
 	FClaireonBridgeInvocationScope InvocationScope;
 
+	// A map that did not open after the reply of an earlier call, told as such and not as an error of this script
+	const TArray<FString> LateAborts = FClaireonBridge::DrainDeferredActionAborts();
+
 	const FString PythonDir = FPaths::ProjectSavedDir() / TEXT("MCP") / TEXT("Python");
 	IFileManager::Get().MakeDirectory(*PythonDir, true);
 
@@ -548,7 +572,7 @@ IClaireonTool::FToolResult ClaireonTool_ExecutePython::Execute(const TSharedPtr<
 	}
 
 	// Build the full script: prefix + try-wrapped user code + except + suffix.
-	// The except block prints the traceback so it appears in PythonCommand.LogOutput.
+	// The except block leaves the traceback in sys.claireon_error, the call reads it from there and answers with an error
 	// Variables live on between calls, each client has its own. Unreal objects are dropped after the call,
 	// a reference to one would keep its map loaded
 	// Printed lines go to the log through a stream of its own, the one of the engine writes the log file to disk after each line
@@ -585,17 +609,15 @@ IClaireonTool::FToolResult ClaireonTool_ExecutePython::Execute(const TSharedPtr<
 		+ FString::Printf(TEXT("_mcp_vars = _mcp_sys.modules.setdefault('_claireon_vars', _mcp_types.ModuleType('_claireon_vars')).__dict__.setdefault('%s', {'__name__': '__main__'})\n"),
 			*FClaireonBridge::GetCurrentConversationId().ReplaceCharWithEscapedChar().Replace(TEXT("'"), TEXT("")))
 		+ TEXT("_mcp_vars.update(unreal=unreal, claireon=claireon)\n")
-		+ TEXT("_mcp_error_handled = False\n")
 		+ TEXT("try:\n")
 		+ TEXT("    _mcp_sys.stdout = _mcp_out\n")
 		+ FString::Printf(TEXT("    with open(r'%s', encoding='utf-8') as _mcp_user_file:\n"), *UserFilePath)
 		+ FString::Printf(TEXT("        _mcp_user_code = compile(_mcp_user_file.read(), r'%s', 'exec')\n"), *UserFilePath)
 		+ TEXT("    exec(_mcp_user_code, _mcp_vars)\n")
-		+ TEXT("except Exception as _mcp_user_error:\n")
-		+ TEXT("    import traceback as _tb\n")
-		+ TEXT("    _mcp_error_msg = _tb.format_exc()\n")
-		+ TEXT("    print(_mcp_error_msg)\n")
-		+ TEXT("    _mcp_error_handled = True\n")
+		+ TEXT("except BaseException as _mcp_user_error:\n")
+		+ TEXT("    if not isinstance(_mcp_user_error, SystemExit) or _mcp_user_error.code:\n")
+		+ TEXT("        import traceback as _tb\n")
+		+ TEXT("        _mcp_sys.claireon_error = ''.join(_tb.format_exception(type(_mcp_user_error), _mcp_user_error, _mcp_user_error.__traceback__.tb_next))\n")
 		+ TEXT("finally:\n")
 		+ TEXT("    _mcp_sys.stdout = _mcp_out.old\n")
 		+ TEXT("    if _mcp_out.rest:\n")
@@ -630,46 +652,61 @@ IClaireonTool::FToolResult ClaireonTool_ExecutePython::Execute(const TSharedPtr<
 	// Read the timeout from settings (0 = watchdog disabled).
 	// Bump the execution nonce so any stale pending-call from a previous
 	// timed-out run is a no-op if it fires at the start of this execution.
-	const uint64_t ThisNonce = SPythonExecNonce.fetch_add(1, std::memory_order_acq_rel) + 1;
+	// A nested run gives the nonce of the outer one back, the outer one can still be stopped then
+	static uint64_t LastNonce = 0;
+	const uint64_t ThisNonce = ++LastNonce;
+	const uint64_t OuterNonce = SPythonExecNonce.exchange(ThisNonce, std::memory_order_acq_rel);
 	const float WatchdogTimeoutSeconds = UClaireonSettings::Get()->PythonExecutionTimeoutSeconds;
 	const bool bWatchdogEnabled = (WatchdogTimeoutSeconds > 0.f);
 
 	// Shared flags between Execute() (game thread) and the watchdog (pool thread).
-	// Both live on the stack; WatchdogFuture.Wait() below ensures the watchdog
-	// exits before Execute() returns, so these references are always valid.
-	std::atomic<bool> bWatchdogFired{false};
-	FEventRef WatchdogStop(EEventMode::ManualReset);
-
-	TFuture<void> WatchdogFuture;
-	if (bWatchdogEnabled)
+	// Not on the stack: after a caught crash the watchdog outlives this call
+	struct FWatch
 	{
-		// A thread of its own, the pool can be full of shader work and the join below would wait for it
-		WatchdogFuture = Async(EAsyncExecution::Thread,
-			[WatchdogTimeoutSeconds, ThisNonce, &WatchdogStop, &bWatchdogFired]()
+		std::atomic<bool> bFired{false};
+		FEventRef Stop{EEventMode::ManualReset};
+	};
+	const TSharedRef<FWatch> Watch = MakeShared<FWatch>();
+
+	// A thread of its own, the pool can be full of shader work and the join below would wait for it
+	const TFuture<void> WatchdogFuture = Async(EAsyncExecution::Thread,
+		[bWatchdogEnabled, WatchdogTimeoutSeconds, ThisNonce, Watch]()
+		{
+			const auto Raise = [ThisNonce]()
 			{
-				if (WatchdogStop->Wait(FTimespan::FromSeconds(WatchdogTimeoutSeconds)))
+				// The callback owns and frees the nonce, even if execution already ended by the time it fires
+				uint64_t* Nonce = new uint64_t(ThisNonce);
+				if (Py_AddPendingCall(&ClaireonPy_WatchdogRaiseTimeout, Nonce) == 0)
 				{
-					return;
+					return true;
 				}
-				// Allocate the nonce arg on the heap; the callback owns and
-				// frees it (even if execution already ended by the time it fires).
-				uint64_t* pNonce = new uint64_t(ThisNonce);
-				if (Py_AddPendingCall(&ClaireonPy_WatchdogRaiseTimeout, pNonce) == 0)
+				// The queue of CPython is full (32 slots), the next round tries again
+				delete Nonce;
+				return false;
+			};
+			const double Started = FPlatformTime::Seconds();
+			double StopRaised = 0.0;
+			while (!Watch->Stop->Wait(FTimespan::FromMilliseconds(50)) && !ClaireonSafeExec::HasCrashed())
+			{
+				const double Now = FPlatformTime::Seconds();
+				if (IsStopKeyDown())
 				{
-					bWatchdogFired.store(true, std::memory_order_release);
+					FClaireonBridge::bStopRequested = true;
 				}
-				else
+				// Again every second, a script can swallow the first one
+				if (FClaireonBridge::bStopRequested)
 				{
-					// CPython's pending-call queue is full (max 32 slots); unlikely
-					// but recoverable.  Free the allocation and log; the script
-					// will run until it finishes or the editor is killed.
-					delete pNonce;
-					UE_LOG(LogClaireon, Warning,
-						TEXT("[MCP Execute] Watchdog: Py_AddPendingCall queue full -- "
-							 "timeout injection skipped for this invocation"));
+					if (Now - StopRaised > 1.0 && Raise())
+					{
+						StopRaised = Now;
+					}
 				}
-			});
-	}
+				else if (bWatchdogEnabled && !Watch->bFired.load(std::memory_order_relaxed) && Now - Started >= WatchdogTimeoutSeconds)
+				{
+					Watch->bFired.store(Raise(), std::memory_order_release);
+				}
+			}
+		});
 
 	// Capture engine logs across the script and its inner tool calls.
 	FClaireonLogCapture EngineLogCapture;
@@ -683,13 +720,35 @@ IClaireonTool::FToolResult ClaireonTool_ExecutePython::Execute(const TSharedPtr<
 	const double DurationMs = (FPlatformTime::Seconds() - StartTimeSeconds) * 1000.0;
 
 	// Join before reading watchdog results or releasing its referenced stack locals.
-	WatchdogStop->Trigger();
-	if (WatchdogFuture.IsValid())
+	Watch->Stop->Trigger();
+	WatchdogFuture.Wait();
+	SPythonExecNonce.store(OuterNonce, std::memory_order_release);
+
+	const bool bTimedOut = Watch->bFired.load(std::memory_order_acquire);
+	const bool bStopped = FClaireonBridge::bStopRequested;
+	if (bStopped && !IsPythonExecutionInProgress())
 	{
-		WatchdogFuture.Wait();
+		FClaireonBridge::bStopRequested = false;
+		FClaireonModule::Get().GetServer()->ActivateUserStop();
 	}
 
-	const bool bTimedOut = bWatchdogFired.load(std::memory_order_acquire);
+	// The traceback of the script, empty when it went through
+	FString ScriptError;
+	{
+		const PyGILState_STATE Gil = PyGILState_Ensure();
+		if (PyObject* Text = PySys_GetObject("claireon_error"))
+		{
+			const char* Utf8 = PyUnicode_AsUTF8(Text);
+			ScriptError = Utf8 ? UTF8_TO_TCHAR(Utf8) : TEXT("the script failed with an error that is no valid text");
+			PyErr_Clear();
+			PySys_SetObject("claireon_error", nullptr);
+		}
+		PyGILState_Release(Gil);
+	}
+
+	// What a failed script queued was meant for the state it did not reach
+	const bool bFailed = bStopped || bTimedOut || !bPythonSuccess || !ScriptError.IsEmpty();
+	const int32 DroppedActions = bFailed ? FClaireonBridge::DrainDeferredActions().Num() : 0;
 
 	// Step 7b: Dispatch any deferred world-transition actions.
 	// The barrier runs inside each deferred action's lambda (right before the
@@ -760,15 +819,6 @@ IClaireonTool::FToolResult ClaireonTool_ExecutePython::Execute(const TSharedPtr<
 	UE_LOG(LogClaireon, Verbose, TEXT("[MCP Execute] Side-band advisories: %d surfaced (%d raw)"),
 		InnerAdvisories.Num(), InnerAdvisoriesRaw.Num());
 
-	if (!bPythonSuccess)
-	{
-		FClaireonAutoSave::SetCrashFlag();
-	}
-	else
-	{
-		FClaireonAutoSave::ClearCrashFlag();
-	}
-
 	IFileManager::Get().Delete(*TempFilePath);
 	IFileManager::Get().Delete(*UserFilePath);
 
@@ -786,10 +836,19 @@ IClaireonTool::FToolResult ClaireonTool_ExecutePython::Execute(const TSharedPtr<
 			AutoSavedPackages.Num(), *FString::Join(AutoSavedPackages, TEXT(", "))));
 	}
 
-	// Scan on both result paths: the script wrapper can catch an exception and still report execution success.
-	FinalResult.AddHint(ClaireonPyExec_ComputeSessionHint(Logs, Code, bQuietHints));
+	for (const FString& Abort : LateAborts)
+	{
+		FinalResult.Warnings.Add(TEXT("From an earlier call, not from this script: ") + Abort);
+	}
 
-	if (bTimedOut)
+	FinalResult.AddHint(ClaireonPyExec_ComputeSessionHint(Logs + TEXT("\n") + ScriptError, Code, bQuietHints));
+
+	if (bStopped)
+	{
+		FinalResult.bIsError = true;
+		FinalResult.ErrorMessage = TEXT("The user stopped the script with Ctrl+. - wait for the user before you go on.");
+	}
+	else if (bTimedOut)
 	{
 		FinalResult.bIsError = true;
 		FinalResult.ErrorMessage = FString::Printf(
@@ -835,6 +894,11 @@ IClaireonTool::FToolResult ClaireonTool_ExecutePython::Execute(const TSharedPtr<
 		}
 		FinalResult.ErrorMessage = ErrorMsg;
 	}
+	else if (!ScriptError.IsEmpty())
+	{
+		FinalResult.bIsError = true;
+		FinalResult.ErrorMessage = ScriptError.TrimEnd();
+	}
 	else if (DeferredAborts.Num() > 0)
 	{
 		// A deferred world-transition action was refused by the leaked-World
@@ -859,6 +923,18 @@ IClaireonTool::FToolResult ClaireonTool_ExecutePython::Execute(const TSharedPtr<
 		if (ToolCallCount > 0)
 		{
 			FinalResult.Summary += FString::Printf(TEXT(" (%d tool call(s) made)"), ToolCallCount);
+		}
+	}
+
+	if (bFailed)
+	{
+		if (ToolCallCount > 0)
+		{
+			FinalResult.ErrorMessage += FString::Printf(TEXT("\n(%d tool call(s) made before the end, the changes of the finished ones stay)"), ToolCallCount);
+		}
+		if (DroppedActions > 0)
+		{
+			FinalResult.ErrorMessage += FString::Printf(TEXT("\n(%d queued map or PIE action(s) dropped, nothing was opened or started)"), DroppedActions);
 		}
 	}
 
@@ -909,7 +985,7 @@ IClaireonTool::FToolResult ClaireonTool_ExecutePython::Execute(const TSharedPtr<
 
 	UE_LOG(LogClaireon, Log, TEXT("[MCP Execute] Completed in %.1fms (success=%s, timeout=%s, tool_calls=%d)"),
 		DurationMs,
-		bPythonSuccess ? TEXT("true") : TEXT("false"),
+		bFailed ? TEXT("false") : TEXT("true"),
 		bTimedOut ? TEXT("true") : TEXT("false"),
 		ToolCallCount);
 

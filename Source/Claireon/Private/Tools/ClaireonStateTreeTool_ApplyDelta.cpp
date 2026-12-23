@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "Tools/ClaireonStateTreeTool_ApplyDelta.h"
+#include "Tools/ClaireonScriptTransaction.h"
 #include "Tools/FToolSchemaBuilder.h"
 #include "Tools/ClaireonAssetUtils.h"
 #include "Tools/ClaireonStateTreeHelpers.h"
@@ -77,32 +78,35 @@ IClaireonTool::FToolResult FClaireonStateTreeTool_ApplyDelta::RunScript(const TS
 
 	FClaireonStateTreeScript Runner(Tree);
 	{
-		const FScopedTransaction Transaction(NSLOCTEXT("Claireon", "ApplyStateTreeScript", "[Claireon] Apply Script"));
-		Tree->Modify();
+		FClaireonScriptTransaction Transaction({ Tree });
 		const bool bOk = Runner.Run(Script, Error);
 		Runner.Finish();
 		if (!bOk)
 		{
-			return MakeErrorResult(Error);
+			return MakeErrorResult(Error + Transaction.RollBack());
 		}
 	}
 	FString Status = Runner.Report();
 	bool bCompile = false;
-	if (Arguments->TryGetBoolField(TEXT("compile"), bCompile) && bCompile)
+	bool bSave = false;
+	Arguments->TryGetBoolField(TEXT("compile"), bCompile);
+	Arguments->TryGetBoolField(TEXT("save"), bSave);
+	bool bCompiled = false;
+	if (bCompile || bSave)
 	{
 		FStateTreeCompilerLog Log;
-		const bool bCompiled = UStateTreeEditingSubsystem::CompileStateTree(Tree, Log);
+		bCompiled = UStateTreeEditingSubsystem::CompileStateTree(Tree, Log);
 		Status += bCompiled ? TEXT("\ncompiled") : TEXT("\nNOT compiled");
 		for (const TSharedRef<FTokenizedMessage>& Message : Log.ToTokenizedMessages())
 		{
 			Status += TEXT("\n  ") + Message->ToText().ToString();
 		}
 	}
-	bool bSave = false;
 	bool bSaved = false;
-	if (Arguments->TryGetBoolField(TEXT("save"), bSave) && bSave)
+	if (bSave)
 	{
-		bSaved = ClaireonAssetUtils::SaveAsset(Tree, Error);
+		Error = TEXT("it does not compile");
+		bSaved = bCompiled && ClaireonAssetUtils::SaveAsset(Tree, Error);
 		Status += bSaved ? TEXT("\nsaved") : *(TEXT("\nNOT saved: ") + Error);
 	}
 	const TSharedPtr<FJsonObject> Data = MakeShared<FJsonObject>();
