@@ -292,7 +292,7 @@ TSharedPtr<FJsonObject> ClaireonTool_ApplyBlueprintDelta::GetInputSchema() const
 	S.AddString(TEXT("revision"), TEXT("The 'revision' of the graph as bp_get_graph or the last edit gave it. The edit is refused when the graph changed since."), false);
 	S.AddBoolean(TEXT("dry_run"), TEXT("Run and check every step, report it with the changed text, then take it all back. The Blueprint stays as it was."));
 	S.AddString(TEXT("script"), TEXT("Edits as text, one per line, '#' starts a comment. Node refs: local id, GUID (prefix) or \"Quoted Title\"; pins by name or shown name, quote ones with spaces.\n"
-		"p = KismetSystemLibrary.PrintString   (also: g = get Var or get Var@Class, s = set Var, u = parent Func, f = SelfFunc, d = Delay, e = event ReceiveBeginPlay, h = event TakeHit in=Amount:float, o = event Box.OnComponentBeginOverlap, t = Timeline timeline_name=Fade length=1, b = Branch, c = Cast target_class=X, extra key=value or @x,y)\n"
+		"p = KismetSystemLibrary.PrintString   (also: g = get Var or get Var@Class, s = set Var, u = parent Func, f = SelfFunc, d = Delay, e = event ReceiveBeginPlay, h = event TakeHit in=Amount:float, o = event Box.OnComponentBeginOverlap, t = Timeline timeline_name=Fade length=1, b = Branch, c = Cast target_class=X, y = K2Node_GetSubsystem subsystem_class=X, extra key=value or @x,y)\n"
 		"p.InString = Hello   (pin default, rest of line)\n"
 		"\"Event BeginPlay\" -> b -> p   (exec chain, bare nodes use then/execute, a middle pin is the output it leaves by: b.else)\n"
 		"g -> p.\"In String\"   (data, a bare source with one output uses it)\n"

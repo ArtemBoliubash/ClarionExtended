@@ -670,6 +670,12 @@ IMPLEMENT_CUSTOM_SIMPLE_AUTOMATION_TEST(FClarionScriptAsyncTest, FClarionExtende
 bool FClarionScriptAsyncTest::RunTest(const FString& Parameters)
 {
 	ON_SCOPE_EXIT { Cleanup(); };
+	if (MakeBlueprint() && ApplyOk(TEXT("s = K2Node_GetSubsystem subsystem_class=EnhancedInputWorldSubsystem")))
+	{
+		const TObjectPtr<UEdGraphNode>* Subsystem = EventGraph()->Nodes.FindByPredicate([](const UEdGraphNode* Node) { return Node->GetClass()->GetName() == TEXT("K2Node_GetSubsystem"); });
+		const UEdGraphPin* Out = Subsystem ? (*Subsystem)->FindPin(UEdGraphSchema_K2::PN_ReturnValue) : nullptr;
+		TestTrue(TEXT("The subsystem node returns its class"), Out && GetNameSafe(Out->PinType.PinSubCategoryObject.Get()) == TEXT("EnhancedInputWorldSubsystem"));
+	}
 	if (!MakeBlueprint() || !ApplyOk(TEXT("e = event Go\na = AsyncLoadPrimaryAsset\np = PrintString\ne -> a\na.Completed -> p")))
 	{
 		return false;

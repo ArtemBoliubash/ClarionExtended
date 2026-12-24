@@ -30,6 +30,7 @@
 #include "K2Node_DynamicCast.h"
 #include "K2Node_FunctionEntry.h"
 #include "K2Node_FunctionResult.h"
+#include "K2Node_GetSubsystem.h"
 #include "K2Node_MacroInstance.h"
 #include "K2Node_VariableSet.h"
 
@@ -2009,6 +2010,11 @@ FString ClaireonTool_GetBlueprintGraph::BuildGraphText(const UEdGraph* Graph, co
 		{
 			const FString Alias = ClaireonBlueprintHelpers::GetNodeTypeAliasForClass(Node->GetClass());
 			Member = FString::Printf(TEXT(" {%s}"), Alias.IsEmpty() ? *Node->GetClass()->GetName() : *Alias);
+			if (Node->IsA<UK2Node_GetSubsystem>())
+			{
+				const FClassProperty* const Subsystem = FindFProperty<FClassProperty>(Node->GetClass(), TEXT("CustomClass"));
+				Member += TEXT(" subsystem_class=") + GetNameSafe(Subsystem ? Subsystem->GetObjectPropertyValue_InContainer(Node) : nullptr);
+			}
 		}
 
 		Out += IdOf(Node) + TEXT(" ") + Node->GetNodeTitle(ENodeTitleType::ListView).ToString().Replace(TEXT("\n"), TEXT(" ")) + Member;

@@ -69,6 +69,7 @@
 #include "K2Node_Composite.h"
 #include "K2Node_FunctionEntry.h"
 #include "K2Node_FunctionResult.h"
+#include "K2Node_GetSubsystem.h"
 #include "K2Node_Tunnel.h"
 #include "GameplayTagsK2Node_SwitchGameplayTag.h"
 #include "GameplayTagContainer.h"
@@ -80,6 +81,7 @@
 #include "Kismet2/KismetEditorUtilities.h"
 #include "Kismet/BlueprintAsyncActionBase.h"
 #include "Misc/PackageName.h"
+#include "Subsystems/Subsystem.h"
 #include "UObject/PropertyPortFlags.h"
 
 #include "Dom/JsonValue.h"
@@ -1597,6 +1599,24 @@ namespace ClaireonBlueprintNodeFactory
 
 			NewNode = NewObject<UEdGraphNode>(Graph, C);
 			Desc = FString::Printf(TEXT("Generic: %s"), *ClassName);
+
+			// Without a class the node compiles to nothing, its title says so and nobody else does
+			if (UK2Node_GetSubsystem* const SubsystemNode = Cast<UK2Node_GetSubsystem>(NewNode))
+			{
+				FString SubsystemClass;
+				if (!Params->TryGetStringField(TEXT("subsystem_class"), SubsystemClass))
+				{
+					Params->TryGetStringField(TEXT("target_class"), SubsystemClass);
+				}
+				ClaireonNameResolver::FNameResolveResult SubsystemResult;
+				UClass* const Subsystem = SubsystemClass.IsEmpty() ? nullptr : ClaireonNameResolver::ResolveClassName(SubsystemClass, USubsystem::StaticClass(), SubsystemResult);
+				if (!Subsystem)
+				{
+					Out.Error = SubsystemClass.IsEmpty() ? ClassName + TEXT(": missing required field 'subsystem_class'") : SubsystemResult.Error;
+					return Out;
+				}
+				SubsystemNode->Initialize(Subsystem);
+			}
 
 			// Async-task subclasses (e.g. project K2Node_FSFlowprintAwait_*) accept
 			// function_name + function_class and get their proxy fields initialized
