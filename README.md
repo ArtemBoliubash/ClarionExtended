@@ -312,6 +312,7 @@ Root
 - `@Class` adds a decorator or a service.
 - Nodes are placed without overlaps, loose service and decorator copies are cleaned up.
 - The script runs on a copy first, a mistake leaves the tree as it was. `dry_run=True` stops there.
+- Trees made by a version before 24 December 2026 are empty in a cooked build. The next edit repairs them, a script with only the line `Root` is enough, then save the tree.
 
 ### State Trees
 

@@ -336,8 +336,8 @@ UBehaviorTreeGraphNode* ClaireonBehaviorTreeHelpers::CreateGraphNodeForClass(UBe
 	NewGraphNode->NodePosX = static_cast<int32>(Position.X);
 	NewGraphNode->NodePosY = static_cast<int32>(Position.Y);
 
-	// Create the runtime BT node instance
-	UBTNode* NewNodeInstance = NewObject<UBTNode>(NewGraphNode, NodeClass);
+	// The runtime node is owned by the tree, the graph and all in it is left out of a cooked build
+	UBTNode* NewNodeInstance = NewObject<UBTNode>(Graph->GetOuter(), NodeClass, NAME_None, RF_Transactional);
 	NewGraphNode->ClassData = FGraphNodeClassData(NodeClass, FString());
 	NewGraphNode->NodeInstance = NewNodeInstance;
 

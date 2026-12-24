@@ -44,4 +44,5 @@ private:
 	int32 ValuesSet = 0;
 	int32 Removed = 0;
 	int32 LooseRemoved = 0;
+	int32 OwnersRepaired = 0;
 };

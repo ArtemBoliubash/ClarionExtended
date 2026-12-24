@@ -310,6 +310,15 @@ void FClaireonBehaviorTreeScript::Remove(UBehaviorTreeGraphNode* Node)
 void FClaireonBehaviorTreeScript::Finish()
 {
 	LooseRemoved = ClaireonBehaviorTreeHelpers::RemoveLooseSubNodes(Graph);
+	// Earlier versions left the runtime nodes in the graph, a cooked build has no graph
+	for (const UBehaviorTreeGraphNode* Node : AllNodes())
+	{
+		if (Node->NodeInstance && Node->NodeInstance->GetOuter() != Tree)
+		{
+			Node->NodeInstance->Rename(nullptr, Tree, REN_DontCreateRedirectors);
+			++OwnersRepaired;
+		}
+	}
 	TSet<UBehaviorTreeGraphNode*> Created;
 	for (UBehaviorTreeGraphNode* Node : NewNodes)
 	{
@@ -337,6 +346,10 @@ FString FClaireonBehaviorTreeScript::Report() const
 	if (LooseRemoved > 0)
 	{
 		Out += FString::Printf(TEXT(", %d loose service or decorator copies cleaned"), LooseRemoved);
+	}
+	if (OwnersRepaired > 0)
+	{
+		Out += FString::Printf(TEXT(", %d node(s) of an earlier version repaired, save the tree to have them in a cooked build"), OwnersRepaired);
 	}
 	for (const UBehaviorTreeGraphNode* Node : NewNodes)
 	{

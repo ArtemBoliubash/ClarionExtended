@@ -1558,6 +1558,26 @@ bool FClarionBehaviorTreeScriptTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("Overlaps of a new tree"), Overlaps(), 0);
 	TestTrue(TEXT("Runtime tree"), Tree->RootNode && Tree->RootNode->Children.Num() == 2 && Tree->RootNode->Services.Num() == 1);
 
+	// A node owned by the graph is missing in a cooked build
+	const auto OwnedByGraph = [&]
+	{
+		TArray<UObject*> Inner;
+		GetObjectsWithOuter(Tree->BTGraph, Inner, true);
+		return Inner.FilterByPredicate([](const UObject* Object) { return Object->IsA<UBTNode>(); }).Num();
+	};
+	TestEqual(TEXT("Runtime nodes owned by the graph"), OwnedByGraph(), 0);
+	if (Tree->RootNode)
+	{
+		TestTrue(TEXT("Owner of the runtime root"), Tree->RootNode->GetOuter() == Tree);
+
+		// As earlier versions saved it
+		Tree->RootNode->Rename(nullptr, Tree->BTGraph->Nodes[0], REN_DontCreateRedirectors);
+		TestEqual(TEXT("Runtime nodes owned by the graph in an old tree"), OwnedByGraph(), 1);
+		const IClaireonTool::FToolResult Repaired = Run(TEXT("Root\n"));
+		TestFalse(TEXT("Repair an old tree: ") + Repaired.ErrorMessage, Repaired.bIsError);
+		TestEqual(TEXT("Runtime nodes owned by the graph after the repair"), OwnedByGraph(), 0);
+	}
+
 	// The text that was read is a script that changes nothing
 	const IClaireonTool::FToolResult Again = Run(Text);
 	TestFalse(TEXT("Run the same text: ") + Again.ErrorMessage, Again.bIsError);
